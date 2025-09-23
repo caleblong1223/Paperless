@@ -1,0 +1,436 @@
+// Pallet management routes for automated pallet tracking
+// API endpoints for pallet generation and management
+
+import express from 'express';
+import { asyncHandler } from '../middleware/errorHandler.js';
+import palletGenerationService from '../services/palletGenerationService.js';
+import palletDataService from '../services/palletDataService.js';
+import palletSheetService from '../services/palletSheetService.js';
+// import { palletController } from '../controllers/index.js'; // Will be implemented in Task 12
+
+const router = express.Router();
+
+/**
+ * @route   GET /api/v1/pallets
+ * @desc    Get pallets with filtering and pagination
+ * @access  Private (All roles)
+ * @query   ?status=active|completed|shipped&moId=number&limit=50&offset=0
+ */
+router.get('/', asyncHandler(async (req, res) => {
+  // TODO: Implement in Task 12 - Pallet Management System
+  res.status(501).json({
+    success: false,
+    error: 'Pallet routes not yet implemented',
+    code: 'NOT_IMPLEMENTED',
+    message: 'Pallet listing will be implemented in Task 12',
+    queryParams: {
+      status: 'active | completed | shipped | cancelled (optional)',
+      moId: 'Manufacturing Order ID (optional)',
+      dateRange: 'ISO date range (optional)',
+      limit: 'Results per page (default: 50, max: 100)',
+      offset: 'Pagination offset (default: 0)'
+    },
+    expectedResponse: {
+      pallets: ['array of pallet objects'],
+      pagination: {
+        total: 'number',
+        limit: 'number',
+        offset: 'number',
+        hasMore: 'boolean'
+      }
+    }
+  });
+}));
+
+/**
+ * @route   POST /api/v1/pallets
+ * @desc    Create new pallet (automatic or manual)
+ * @access  Private (Inspector/Supervisor roles)
+ * @body    { moId: number, capacity?: number, manual?: boolean }
+ */
+router.post('/', asyncHandler(async (req, res) => {
+  const { moId, capacity, manual = false } = req.body;
+  const createdBy = req.user?.id || 'SYSTEM';
+
+  // Validation
+  if (!moId) {
+    return res.status(400).json({
+      success: false,
+      error: 'Missing required field: moId',
+      code: 'MISSING_MO_ID'
+    });
+  }
+
+  if (isNaN(moId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid moId: must be a number',
+      code: 'INVALID_MO_ID'
+    });
+  }
+
+  try {
+    let result;
+    
+    if (manual) {
+      // Create manual pallet
+      result = await palletGenerationService.createManualPallet(moId, {
+        capacity,
+        createdBy
+      });
+    } else {
+      // Trigger automatic pallet generation
+      const activeMOs = await palletGenerationService.getActiveManufacturingOrders();
+      const targetMO = activeMOs.find(mo => mo.id === parseInt(moId));
+      
+      if (!targetMO) {
+        return res.status(404).json({
+          success: false,
+          error: 'Manufacturing order not found or not active',
+          code: 'MO_NOT_FOUND'
+        });
+      }
+      
+      await palletGenerationService.processManufacturingOrderForPalletGeneration(targetMO);
+      
+      result = {
+        message: 'Automatic pallet generation triggered',
+        moId: parseInt(moId),
+        status: 'PROCESSING'
+      };
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: result
+    });
+
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to create pallet',
+      code: 'PALLET_CREATION_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
+ * @route   POST /api/v1/pallets/generate-automatic
+ * @desc    Trigger automatic pallet generation for all active manufacturing orders
+ * @access  Private (Supervisor role)
+ */
+router.post('/generate-automatic', asyncHandler(async (req, res) => {
+  try {
+    await palletGenerationService.checkForAutomaticGeneration();
+    
+    const statistics = await palletGenerationService.getGenerationStatistics();
+    
+    return res.status(200).json({
+      success: true,
+      data: {
+        message: 'Automatic pallet generation completed',
+        statistics
+      }
+    });
+
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to trigger automatic pallet generation',
+      code: 'AUTOMATIC_GENERATION_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/pallets/:palletId/data
+ * @desc    Get comprehensive pallet data compilation
+ * @access  Private (All roles)
+ * @param   palletId - Pallet ID (numeric)
+ */
+router.get('/:palletId/data', asyncHandler(async (req, res) => {
+  const palletId = parseInt(req.params.palletId);
+  
+  if (isNaN(palletId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid pallet ID: must be a number',
+      code: 'INVALID_PALLET_ID'
+    });
+  }
+  
+  try {
+    const palletData = await palletDataService.compilePalletData(palletId);
+    
+    return res.status(200).json({
+      success: true,
+      data: palletData
+    });
+    
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to compile pallet data',
+      code: 'PALLET_DATA_COMPILATION_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/pallets/:palletId/summary
+ * @desc    Get pallet data summary for quick access
+ * @access  Private (All roles)
+ * @param   palletId - Pallet ID (numeric)
+ */
+router.get('/:palletId/summary', asyncHandler(async (req, res) => {
+  const palletId = parseInt(req.params.palletId);
+  
+  if (isNaN(palletId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid pallet ID: must be a number',
+      code: 'INVALID_PALLET_ID'
+    });
+  }
+  
+  try {
+    const summary = await palletDataService.getPalletDataSummary(palletId);
+    
+    if (!summary) {
+      return res.status(404).json({
+        success: false,
+        error: 'Pallet not found',
+        code: 'PALLET_NOT_FOUND'
+      });
+    }
+    
+    return res.status(200).json({
+      success: true,
+      data: summary
+    });
+    
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get pallet summary',
+      code: 'PALLET_SUMMARY_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
+ * @route   POST /api/v1/pallets/:palletId/generate-sheet
+ * @desc    Generate pallet sheet PDF
+ * @access  Private (All roles)
+ * @param   palletId - Pallet ID (numeric)
+ * @body    { options?: object } - Optional generation options
+ */
+router.post('/:palletId/generate-sheet', asyncHandler(async (req, res) => {
+  const palletId = parseInt(req.params.palletId);
+  const { options = {} } = req.body;
+  
+  if (isNaN(palletId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid pallet ID: must be a number',
+      code: 'INVALID_PALLET_ID'
+    });
+  }
+  
+  try {
+    const result = await palletSheetService.generatePalletSheet(palletId, options);
+    
+    return res.status(201).json({
+      success: true,
+      data: result
+    });
+    
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to generate pallet sheet',
+      code: 'PALLET_SHEET_GENERATION_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/pallets/:palletId/sheet/download
+ * @desc    Download generated pallet sheet PDF
+ * @access  Private (All roles)
+ * @param   palletId - Pallet ID (numeric)
+ */
+router.get('/:palletId/sheet/download', asyncHandler(async (req, res) => {
+  const palletId = parseInt(req.params.palletId);
+  
+  if (isNaN(palletId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid pallet ID: must be a number',
+      code: 'INVALID_PALLET_ID'
+    });
+  }
+  
+  try {
+    const sheetInfo = palletSheetService.getGeneratedSheetInfo(palletId);
+    
+    if (!sheetInfo) {
+      return res.status(404).json({
+        success: false,
+        error: 'Pallet sheet not found. Generate the sheet first.',
+        code: 'SHEET_NOT_FOUND'
+      });
+    }
+    
+    // Set headers for PDF download
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="pallet-sheet-${sheetInfo.palletNumber}.pdf"`);
+    
+    // Send the PDF file
+    const fs = await import('fs');
+    const fileStream = fs.createReadStream(sheetInfo.pdfPath);
+    fileStream.pipe(res);
+    
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to download pallet sheet',
+      code: 'PALLET_SHEET_DOWNLOAD_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/pallets/:palletNumber
+ * @desc    Get specific pallet details and contents
+ * @access  Private (All roles)
+ * @param   palletNumber - Pallet identification number
+ */
+router.get('/:palletNumber', asyncHandler(async (req, res) => {
+  // TODO: Implement in Task 12 - Pallet Management System
+  res.status(501).json({
+    success: false,
+    error: 'Pallet details not yet implemented',
+    code: 'NOT_IMPLEMENTED',
+    message: 'Pallet details will be implemented in Task 12',
+    requestedPalletNumber: req.params.palletNumber,
+    expectedResponse: {
+      pallet: {
+        id: 'number',
+        palletNumber: 'string',
+        moId: 'number',
+        capacity: 'number',
+        currentCount: 'number',
+        status: 'string',
+        panels: ['array of panel objects'],
+        wattageData: 'summary statistics',
+        createdAt: 'ISO timestamp',
+        completedAt: 'ISO timestamp or null'
+      }
+    }
+  });
+}));
+
+/**
+ * @route   POST /api/v1/pallets/:palletNumber/add-panel
+ * @desc    Add panel to pallet
+ * @access  Private (Inspector role)
+ * @param   palletNumber - Pallet identification number
+ * @body    { panelBarcode: string, position?: number }
+ */
+router.post('/:palletNumber/add-panel', asyncHandler(async (req, res) => {
+  // TODO: Implement in Task 12 - Pallet Management System
+  res.status(501).json({
+    success: false,
+    error: 'Panel addition to pallet not yet implemented',
+    code: 'NOT_IMPLEMENTED',
+    message: 'Panel-to-pallet assignment will be implemented in Task 12',
+    requestedPalletNumber: req.params.palletNumber,
+    expectedBody: {
+      panelBarcode: 'string (required) - Panel barcode',
+      position: 'number (optional) - Position on pallet'
+    }
+  });
+}));
+
+/**
+ * @route   DELETE /api/v1/pallets/:palletNumber/panels/:panelId
+ * @desc    Remove panel from pallet
+ * @access  Private (Inspector/Supervisor roles)
+ * @param   palletNumber - Pallet identification number
+ * @param   panelId - Panel barcode or ID
+ * @body    { reason: string }
+ */
+router.delete('/:palletNumber/panels/:panelId', asyncHandler(async (req, res) => {
+  // TODO: Implement in Task 12 - Pallet Management System
+  res.status(501).json({
+    success: false,
+    error: 'Panel removal from pallet not yet implemented',
+    code: 'NOT_IMPLEMENTED',
+    message: 'Panel removal will be implemented in Task 12',
+    requestedPalletNumber: req.params.palletNumber,
+    requestedPanelId: req.params.panelId
+  });
+}));
+
+/**
+ * @route   POST /api/v1/pallets/:palletNumber/complete
+ * @desc    Mark pallet as complete and ready for shipping
+ * @access  Private (Inspector/Supervisor roles)
+ * @param   palletNumber - Pallet identification number
+ * @body    { generateLabel?: boolean, notes?: string }
+ */
+router.post('/:palletNumber/complete', asyncHandler(async (req, res) => {
+  // TODO: Implement in Task 12 - Pallet Management System
+  res.status(501).json({
+    success: false,
+    error: 'Pallet completion not yet implemented',
+    code: 'NOT_IMPLEMENTED',
+    message: 'Pallet completion will be implemented in Task 12',
+    requestedPalletNumber: req.params.palletNumber
+  });
+}));
+
+/**
+ * @route   GET /api/v1/pallets/:palletNumber/sheet
+ * @desc    Generate and download pallet sheet (PDF/Excel)
+ * @access  Private (Inspector+ roles)
+ * @param   palletNumber - Pallet identification number
+ * @query   ?format=pdf|xlsx&includeWattage=true
+ */
+router.get('/:palletNumber/sheet', asyncHandler(async (req, res) => {
+  // TODO: Implement Data Export System
+  res.status(501).json({
+    success: false,
+    error: 'Pallet sheet generation not yet implemented',
+    code: 'NOT_IMPLEMENTED',
+    message: 'Pallet sheet generation will be implemented in future development',
+    requestedPalletNumber: req.params.palletNumber
+  });
+}));
+
+/**
+ * @route   POST /api/v1/pallets/:palletNumber/print-label
+ * @desc    Print pallet label using connected printer
+ * @access  Private (Inspector+ roles)
+ * @param   palletNumber - Pallet identification number
+ * @body    { printerName?: string, copies?: number }
+ */
+router.post('/:palletNumber/print-label', asyncHandler(async (req, res) => {
+  // TODO: Implement in Task 20 - Label and Sticker Printing
+  res.status(501).json({
+    success: false,
+    error: 'Pallet label printing not yet implemented',
+    code: 'NOT_IMPLEMENTED',
+    message: 'Label printing will be implemented in Task 20',
+    requestedPalletNumber: req.params.palletNumber
+  });
+}));
+
+export default router;

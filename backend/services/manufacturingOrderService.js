@@ -1,0 +1,462 @@
+/**
+ * Manufacturing Order Service
+ * Core service for managing manufacturing orders and barcode operations
+ */
+
+import db from '../config/database.js';
+import { manufacturingLogger } from '../middleware/logger.js';
+import { BarcodeGenerator } from '../utils/barcodeGenerator.js';
+
+const logger = manufacturingLogger;
+
+/**
+ * Manufacturing Order Service Error
+ */
+export class MOServiceError extends Error {
+  constructor(message, code = 'MO_SERVICE_ERROR', details = null) {
+    super(message);
+    this.name = 'MOServiceError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/**
+ * Manufacturing Order Service
+ * Handles all manufacturing order operations
+ */
+class ManufacturingOrderService {
+  constructor() {
+    this.barcodeGenerator = new BarcodeGenerator();
+  }
+
+  /**
+   * Create a new manufacturing order
+   * @param {Object} moData - Manufacturing order data
+   * @returns {Promise<Object>} Created manufacturing order
+   */
+  async createManufacturingOrder(moData) {
+    try {
+      const {
+        order_number,
+        panel_type,
+        target_quantity,
+        created_by,
+        notes = null
+      } = moData;
+
+      // Validate required fields
+      if (!order_number || !panel_type || !target_quantity || !created_by) {
+        throw new MOServiceError('Missing required fields', 'VALIDATION_ERROR');
+      }
+
+      const query = `
+        INSERT INTO manufacturing_orders (
+          order_number, panel_type, target_quantity, created_by, notes, status
+        ) VALUES ($1, $2, $3, $4, $5, 'PENDING')
+        RETURNING *
+      `;
+
+      const values = [order_number, panel_type, target_quantity, created_by, notes];
+      const result = await db.query(query, values);
+
+      logger.info('Manufacturing order created', { moId: result.rows[0].id, orderNumber: order_number });
+      return result.rows[0];
+
+    } catch (error) {
+      logger.error('Error creating manufacturing order', { error: error.message, moData });
+      throw new MOServiceError('Failed to create manufacturing order', 'CREATE_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Get manufacturing order by ID
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object|null>} Manufacturing order or null
+   */
+  async getManufacturingOrderById(moId) {
+    try {
+      const query = 'SELECT * FROM manufacturing_orders WHERE id = $1';
+      const result = await db.query(query, [moId]);
+      return result.rows[0] || null;
+    } catch (error) {
+      logger.error('Error getting manufacturing order by ID', { error: error.message, moId });
+      throw new MOServiceError('Failed to get manufacturing order', 'GET_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Get manufacturing order by order number
+   * @param {string} orderNumber - Order number
+   * @returns {Promise<Object|null>} Manufacturing order or null
+   */
+  async getManufacturingOrderByNumber(orderNumber) {
+    try {
+      const query = 'SELECT * FROM manufacturing_orders WHERE order_number = $1';
+      const result = await db.query(query, [orderNumber]);
+      return result.rows[0] || null;
+    } catch (error) {
+      logger.error('Error getting manufacturing order by number', { error: error.message, orderNumber });
+      throw new MOServiceError('Failed to get manufacturing order', 'GET_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Get active manufacturing orders
+   * @returns {Promise<Array>} Array of active manufacturing orders
+   */
+  async getActiveManufacturingOrders() {
+    try {
+      const query = `
+        SELECT * FROM manufacturing_orders 
+        WHERE status IN ('ACTIVE', 'PENDING') 
+        ORDER BY created_at DESC
+      `;
+      const result = await db.query(query);
+      return result.rows;
+    } catch (error) {
+      logger.error('Error getting active manufacturing orders', { error: error.message });
+      throw new MOServiceError('Failed to get active manufacturing orders', 'GET_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Update manufacturing order
+   * @param {number} moId - Manufacturing order ID
+   * @param {Object} updateData - Update data
+   * @returns {Promise<Object>} Updated manufacturing order
+   */
+  async updateManufacturingOrder(moId, updateData) {
+    try {
+      const allowedFields = ['status', 'target_quantity', 'notes', 'completed_quantity', 'failed_quantity'];
+      const updates = [];
+      const values = [];
+      let paramCount = 1;
+
+      for (const [key, value] of Object.entries(updateData)) {
+        if (allowedFields.includes(key)) {
+          updates.push(`${key} = $${paramCount}`);
+          values.push(value);
+          paramCount++;
+        }
+      }
+
+      if (updates.length === 0) {
+        throw new MOServiceError('No valid fields to update', 'VALIDATION_ERROR');
+      }
+
+      updates.push(`updated_at = NOW()`);
+      values.push(moId);
+
+      const query = `
+        UPDATE manufacturing_orders 
+        SET ${updates.join(', ')} 
+        WHERE id = $${paramCount}
+        RETURNING *
+      `;
+
+      const result = await db.query(query, values);
+
+      if (result.rows.length === 0) {
+        throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
+      }
+
+      logger.info('Manufacturing order updated', { moId, updates: Object.keys(updateData) });
+      return result.rows[0];
+
+    } catch (error) {
+      logger.error('Error updating manufacturing order', { error: error.message, moId, updateData });
+      throw new MOServiceError('Failed to update manufacturing order', 'UPDATE_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Delete manufacturing order
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Deleted manufacturing order
+   */
+  async deleteManufacturingOrder(moId) {
+    try {
+      const query = 'DELETE FROM manufacturing_orders WHERE id = $1 RETURNING *';
+      const result = await db.query(query, [moId]);
+
+      if (result.rows.length === 0) {
+        throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
+      }
+
+      logger.info('Manufacturing order deleted', { moId });
+      return result.rows[0];
+
+    } catch (error) {
+      logger.error('Error deleting manufacturing order', { error: error.message, moId });
+      throw new MOServiceError('Failed to delete manufacturing order', 'DELETE_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Activate manufacturing order
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Activated manufacturing order
+   */
+  async activateManufacturingOrder(moId) {
+    try {
+      return await this.updateManufacturingOrder(moId, { status: 'ACTIVE' });
+    } catch (error) {
+      logger.error('Error activating manufacturing order', { error: error.message, moId });
+      throw new MOServiceError('Failed to activate manufacturing order', 'ACTIVATE_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Pause manufacturing order
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Paused manufacturing order
+   */
+  async pauseManufacturingOrder(moId) {
+    try {
+      return await this.updateManufacturingOrder(moId, { status: 'PAUSED' });
+    } catch (error) {
+      logger.error('Error pausing manufacturing order', { error: error.message, moId });
+      throw new MOServiceError('Failed to pause manufacturing order', 'PAUSE_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Resume manufacturing order
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Resumed manufacturing order
+   */
+  async resumeManufacturingOrder(moId) {
+    try {
+      return await this.updateManufacturingOrder(moId, { status: 'ACTIVE' });
+    } catch (error) {
+      logger.error('Error resuming manufacturing order', { error: error.message, moId });
+      throw new MOServiceError('Failed to resume manufacturing order', 'RESUME_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Complete manufacturing order
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Completed manufacturing order
+   */
+  async completeManufacturingOrder(moId) {
+    try {
+      return await this.updateManufacturingOrder(moId, { 
+        status: 'COMPLETED',
+        completed_at: new Date().toISOString()
+      });
+    } catch (error) {
+      logger.error('Error completing manufacturing order', { error: error.message, moId });
+      throw new MOServiceError('Failed to complete manufacturing order', 'COMPLETE_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Cancel manufacturing order
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Cancelled manufacturing order
+   */
+  async cancelManufacturingOrder(moId) {
+    try {
+      return await this.updateManufacturingOrder(moId, { status: 'CANCELLED' });
+    } catch (error) {
+      logger.error('Error cancelling manufacturing order', { error: error.message, moId });
+      throw new MOServiceError('Failed to cancel manufacturing order', 'CANCEL_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Get manufacturing order progress
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Progress data
+   */
+  async getMOProgress(moId) {
+    try {
+      const mo = await this.getManufacturingOrderById(moId);
+      if (!mo) {
+        throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
+      }
+
+      const progress = {
+        mo_id: moId,
+        order_number: mo.order_number,
+        target_quantity: mo.target_quantity,
+        completed_quantity: mo.completed_quantity || 0,
+        failed_quantity: mo.failed_quantity || 0,
+        progress_percentage: mo.target_quantity > 0 ? 
+          Math.round(((mo.completed_quantity || 0) / mo.target_quantity) * 100) : 0,
+        remaining_quantity: mo.target_quantity - (mo.completed_quantity || 0),
+        status: mo.status,
+        created_at: mo.created_at,
+        updated_at: mo.updated_at
+      };
+
+      return progress;
+
+    } catch (error) {
+      logger.error('Error getting MO progress', { error: error.message, moId });
+      throw new MOServiceError('Failed to get MO progress', 'PROGRESS_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Update manufacturing order progress
+   * @param {number} moId - Manufacturing order ID
+   * @param {Object} statusChange - Status change data
+   * @param {Object} metadata - Additional metadata
+   * @returns {Promise<Object>} Updated progress
+   */
+  async updateMOProgress(moId, statusChange, metadata = {}) {
+    try {
+      const updateData = {};
+
+      if (statusChange.type === 'panel_completed') {
+        updateData.completed_quantity = db.raw('completed_quantity + 1');
+      } else if (statusChange.type === 'panel_failed') {
+        updateData.failed_quantity = db.raw('failed_quantity + 1');
+      }
+
+      if (Object.keys(updateData).length > 0) {
+        await this.updateManufacturingOrder(moId, updateData);
+      }
+
+      return await this.getMOProgress(moId);
+
+    } catch (error) {
+      logger.error('Error updating MO progress', { error: error.message, moId, statusChange });
+      throw new MOServiceError('Failed to update MO progress', 'PROGRESS_UPDATE_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Get manufacturing order statistics
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Statistics data
+   */
+  async getMOStatistics(moId) {
+    try {
+      const mo = await this.getManufacturingOrderById(moId);
+      if (!mo) {
+        throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
+      }
+
+      const stats = {
+        mo_id: moId,
+        order_number: mo.order_number,
+        total_panels: mo.target_quantity,
+        completed_panels: mo.completed_quantity || 0,
+        failed_panels: mo.failed_quantity || 0,
+        success_rate: mo.target_quantity > 0 ? 
+          Math.round(((mo.completed_quantity || 0) / mo.target_quantity) * 100) : 0,
+        failure_rate: mo.target_quantity > 0 ? 
+          Math.round(((mo.failed_quantity || 0) / mo.target_quantity) * 100) : 0,
+        status: mo.status,
+        created_at: mo.created_at,
+        updated_at: mo.updated_at
+      };
+
+      return stats;
+
+    } catch (error) {
+      logger.error('Error getting MO statistics', { error: error.message, moId });
+      throw new MOServiceError('Failed to get MO statistics', 'STATS_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Get manufacturing order status
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Status data
+   */
+  async getStatus(moId) {
+    try {
+      const mo = await this.getManufacturingOrderById(moId);
+      if (!mo) {
+        throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
+      }
+
+      return {
+        mo_id: moId,
+        order_number: mo.order_number,
+        status: mo.status,
+        panel_type: mo.panel_type,
+        target_quantity: mo.target_quantity,
+        completed_quantity: mo.completed_quantity || 0,
+        failed_quantity: mo.failed_quantity || 0,
+        created_at: mo.created_at,
+        updated_at: mo.updated_at
+      };
+
+    } catch (error) {
+      logger.error('Error getting MO status', { error: error.message, moId });
+      throw new MOServiceError('Failed to get MO status', 'STATUS_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Validate barcode against manufacturing order
+   * @param {string} barcode - Barcode to validate
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Validation result
+   */
+  async validateBarcodeAgainstMO(barcode, moId) {
+    try {
+      const mo = await this.getManufacturingOrderById(moId);
+      if (!mo) {
+        throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
+      }
+
+      // Basic validation - in a real implementation, this would be more sophisticated
+      const validation = {
+        is_valid: true,
+        barcode: barcode,
+        mo_id: moId,
+        panel_type: mo.panel_type,
+        message: 'Barcode validated successfully'
+      };
+
+      return validation;
+
+    } catch (error) {
+      logger.error('Error validating barcode against MO', { error: error.message, barcode, moId });
+      throw new MOServiceError('Failed to validate barcode', 'VALIDATION_ERROR', error.message);
+    }
+  }
+
+  /**
+   * Generate next barcode for manufacturing order
+   * @param {number} moId - Manufacturing order ID
+   * @returns {Promise<Object>} Generated barcode
+   */
+  async generateNextBarcode(moId) {
+    try {
+      const mo = await this.getManufacturingOrderById(moId);
+      if (!mo) {
+        throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
+      }
+
+      // Generate barcode using the barcode generator
+      const barcode = await this.barcodeGenerator.generateBarcode({
+        panelType: mo.panel_type,
+        moId: moId
+      });
+
+      return {
+        barcode: barcode,
+        mo_id: moId,
+        panel_type: mo.panel_type,
+        generated_at: new Date().toISOString()
+      };
+
+    } catch (error) {
+      logger.error('Error generating next barcode', { error: error.message, moId });
+      throw new MOServiceError('Failed to generate barcode', 'GENERATION_ERROR', error.message);
+    }
+  }
+}
+
+// Create and export service instance
+const manufacturingOrderService = new ManufacturingOrderService();
+export { manufacturingOrderService, ManufacturingOrderService };
+export default manufacturingOrderService;

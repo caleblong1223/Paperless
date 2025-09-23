@@ -1,0 +1,115 @@
+ 
+# Title: Data Export and USB Transfer System
+# Status: pending
+# Dependencies: 17
+# Priority: medium
+# Description: Implement multi-format data export capabilities
+# Details:
+Create export system supporting CSV, XLSX, PDF formats for panel data, production reports, pallet sheets, and F/B panel lists. Include USB transfer capability and automated export scheduling.
+
+# Test Strategy:
+Export format tests, USB transfer tests, automated scheduling tests
+
+## Research & Plan (proposed)
+- Formats
+  - CSV: lightweight, streamable; good for large datasets and interoperability
+  - XLSX: use SheetJS (`xlsx`) for multi-sheet workbooks (e.g., reports + F/B lists); add basic cell formatting
+  - PDF: use `pdf-lib` or `pdfmake` for server-side generation (headers, footers, page numbers, small logo)
+  - File naming: `{type}_{yyyy-mm-dd_HHMM}_{stationOrLine}.ext`
+- Data sources
+  - Panel/inspection data via offline DB (frontend) and/or backend services for authoritative reports
+  - Pallet sheets: reuse existing pallet sheet service and data models
+  - F/B panel lists (front/back): slice/filter from existing datasets
+- Architecture
+  - Backend-first exports (recommended): endpoints generate CSV/XLSX/PDF and return as attachment; consistent across devices and enables USB/server paths
+  - Frontend fallback: client-side CSV/XLSX for ad-hoc exports when offline
+  - USB transfer: reuse `USB Export Service` on backend to write to a configured removable path; expose `POST /exports/usb` to move a generated file to USB
+  - Scheduling: `node-cron` jobs (e.g., 18:00 daily) to generate and store under `backend/exports/` with retention policy
+- Performance
+  - Stream CSV via `fast-csv` to avoid memory spikes
+  - Paginate data fetches for XLSX/PDF; limit rows per sheet (e.g., 100k max)
+  - Gzip CSV responses when downloading over network
+- Security & audit
+  - Protect endpoints with role guard (`SYSTEM_ADMIN`, `PRODUCTION_SUPERVISOR`)
+  - Log export events (what, when, who, where) to audit log
+  - Avoid PII; mask if needed
+
+## Proposed Subtasks
+1) Backend: CSV export endpoints for panels/reports
+2) Backend: XLSX export with SheetJS (multi-sheet: pallet, F/B lists)
+3) Backend: PDF export for summary reports (pdfmake/pdf-lib)
+4) Backend: USB transfer API using existing USB Export Service
+5) Backend: Scheduled exports (node-cron) + retention cleanup
+6) Frontend: Export UI (select type, date range, destination: download or USB)
+7) Tests: unit (formatters), integration (endpoints), e2e happy path (trigger/export)
+
+## Implementation Notes (plan)
+- Libraries
+  - CSV: `fast-csv` or Node streams
+  - XLSX: `xlsx` (SheetJS)
+  - PDF: `pdfmake` (table-friendly) or `pdf-lib` (fine control)
+  - Scheduling: `node-cron`
+- Endpoints (examples)
+  - `GET /api/v1/exports/:type.csv?from=...&to=...`
+  - `GET /api/v1/exports/:type.xlsx?from=...&to=...`
+  - `GET /api/v1/exports/:type.pdf?from=...&to=...`
+  - `POST /api/v1/exports/usb` { filePath, targetLabel }
+- Paths
+  - Staging dir: `backend/exports/staging/`
+  - USB mount path configurable via env `USB_MOUNT_PATH` (fallback to service autodetect)
+- UI
+  - Add Export panel in existing admin/Manual Sync area or a new Reports page
+  - Options: type, date range, destination (download/USB), format
+- Offline fallback
+  - Client-side CSV/XLSX using in-memory datasets when backend is unavailable
+
+## Subtasks
+### 18.1 Backend CSV export endpoints [completed]
+- Implemented initial CSV endpoints:
+  - `GET /api/v1/exports/panels.csv`
+  - `GET /api/v1/exports/manufacturing-orders.csv`
+- Query params supported (parsed into filters): `from`, `to`, `line`, `status`, `mo`, `search`
+- Dev fallback for rapid verification: add `?dev=1` to return headers-only CSV (no DB required)
+- Non-production safeguard: endpoints short-circuit to headers-only CSV when DB is unavailable
+- Role guard wired via `requireRole`, automatically bypassed in non-production for testing
+- Mounted under `/api/v1/exports` in `backend/routes/index.js`
+- Verified via curl: both endpoints return 200 with header rows using `?dev=1`
+- Next: wire real DB-backed streaming (fast-csv) once DB credentials are configured
+
+### 18.2 Backend XLSX export (SheetJS) [pending]
+- Create `GET /api/v1/exports/:type.xlsx?from&to&line`
+- Multi-sheet workbook where applicable (summary + detail + F/B list)
+- Basic formatting (headers, date, column widths)
+
+### 18.3 Backend PDF export (pdfmake/pdf-lib) [pending]
+- Create `GET /api/v1/exports/:type.pdf?from&to&line`
+- Header/footer with page numbers and small logo
+- Summaries and small tables (paginate)
+
+### 18.4 USB transfer API [pending]
+- `POST /api/v1/exports/usb` { filePath, targetLabel }
+- Integrate with existing USB Export Service; fallback to `USB_MOUNT_PATH`
+- Validate path is removable; return final destination
+
+### 18.5 Scheduled exports (node-cron) [pending]
+- Daily 18:00 schedule for production reports (CSV/XLSX)
+- Write to `backend/exports/` and optionally to USB when mounted
+- Retention: keep 30 days; cleanup job
+
+### 18.6 Frontend UI for exports [pending]
+- Admin page or extend Manual Sync with Export tab
+- Form: type, date range, format, destination (download/USB)
+- Trigger endpoints, show progress/links
+
+### 18.7 Offline fallback exports (client-side) [pending]
+- CSV and XLSX generation in browser when backend unavailable
+- Use available offline datasets; note limitations in UI
+
+### 18.8 Telemetry and audit [pending]
+- Log who/what/when/where for each export
+- Basic metrics: export count, failures, durations
+
+### 18.9 Tests [pending]
+- Unit: format builders, CSV/XLSX/PDF generators (mocks)
+- Integration: export endpoints (auth, params, content-type)
+- E2E: trigger export from UI, download success; optional USB path in dev

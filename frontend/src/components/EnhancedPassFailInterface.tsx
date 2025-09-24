@@ -9,7 +9,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckIcon, XMarkIcon, ExclamationTriangleIcon, WifiOffIcon } from '@heroicons/react/24/outline';
+import { CheckIcon, XMarkIcon, ExclamationTriangleIcon, NoSymbolIcon } from '@heroicons/react/24/outline';
 import { LineType, StationId } from '../types/stationTypes';
 import { cn } from '../lib/utils';
 import { useHapticFeedback } from '../hooks/useHapticFeedback';
@@ -140,7 +140,7 @@ export default function EnhancedPassFailInterface({
       {/* Connection banner */}
       {!isOnline && (
         <div className="flex items-center space-x-2 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800">
-          <WifiOffIcon className="h-5 w-5" />
+          <NoSymbolIcon className="h-5 w-5" />
           <span>Offline mode: actions are disabled. Reconnect to proceed.</span>
         </div>)
       }

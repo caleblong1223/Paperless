@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import apiClient from '../../services/apiClient.js';
 import { 
   CubeIcon,
   DocumentTextIcon,
@@ -66,15 +67,8 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const loadPallets = useCallback(async () => {
     try {
       setIsLoading(true);
-      const response = await fetch('/api/v1/pallets', {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
+      const data = await apiClient.get('/api/v1/pallets');
+      if (data) {
         setPallets(data.data || []);
         
         // Calculate statistics
@@ -99,17 +93,8 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   // Load manufacturing orders for manual pallet creation
   const loadManufacturingOrders = useCallback(async () => {
     try {
-      const response = await fetch('/api/v1/manufacturing-orders', {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
-        setManufacturingOrders(data.data || []);
-      }
+      const data = await apiClient.get('/api/v1/manufacturing-orders');
+      if (data) setManufacturingOrders(data.data || []);
     } catch (error) {
       console.error('Failed to load manufacturing orders:', error);
     }

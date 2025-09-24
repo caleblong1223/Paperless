@@ -30,6 +30,8 @@ const LoginForm = () => {
     if (isAuthenticated) {
       const from = location.state?.from?.pathname || '/dashboard';
       navigate(from, { replace: true });
+      // Force a full reload to hydrate auth state if SPA nav stalls
+      setTimeout(() => { try { window.location.assign('/'); } catch {} }, 50);
     }
   }, [isAuthenticated, navigate, location]);
 
@@ -85,13 +87,23 @@ const LoginForm = () => {
         stationId: formData.stationId.trim() || null
       };
 
-      await login(loginData.username, loginData.password, loginData.stationId);
+      const result = await login(loginData.username, loginData.password, loginData.stationId);
+      if (result) {
+        try {
+          localStorage.setItem('auth_user', JSON.stringify(result.user));
+          localStorage.setItem('auth_tokens', JSON.stringify({
+            accessToken: result.tokens.accessToken,
+            refreshToken: result.tokens.refreshToken,
+            expiresAt: result.tokens.expiresAt,
+          }));
+        } catch {}
+      }
       
       // If we get here, login was successful
       showNotification('Login successful! Welcome to the Manufacturing System.', 'success');
       
-      // Redirect to intended page or dashboard
-      const from = location.state?.from?.pathname || '/dashboard';
+      // Redirect to home to avoid any stale deep-link issues
+      const from = location.state?.from?.pathname || '/';
       navigate(from, { replace: true });
     } catch (error) {
       console.error('Login error:', error);

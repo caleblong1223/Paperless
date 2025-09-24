@@ -12,7 +12,8 @@ import {
 } from '@heroicons/react/24/outline';
 import BarcodeScanner from './BarcodeScanner';
 import BarcodeScanIntegration from './BarcodeScanIntegration';
-import stationWorkflowService, { 
+import stationWorkflowService from '../services/stationWorkflowService';
+import type { 
   StationInfo, 
   PanelInfo, 
   WorkflowState, 
@@ -481,14 +482,30 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           <h3 className="text-lg font-medium text-gray-900 mb-4">Workflow Progress</h3>
           <div className="mb-4">
             <div className="flex justify-between text-sm text-gray-600 mb-2">
-              <span>Step {workflowState.currentStep + 1} of {workflowState.totalSteps}</span>
-              <span>{Math.round((workflowState.currentStep / workflowState.totalSteps) * 100)}% Complete</span>
+              {(() => {
+                const total = workflowState.totalSteps || workflowState.steps?.length || 0;
+                const currentIndex = Math.min(Math.max((workflowState.currentStep ?? 0), 0), Math.max(total - 1, 0));
+                const completed = total > 0 ? Math.round((currentIndex / total) * 100) : 0;
+                return (
+                  <>
+                    <span>Step {total > 0 ? currentIndex + 1 : 0} of {total}</span>
+                    <span>{completed}% Complete</span>
+                  </>
+                );
+              })()}
             </div>
             <div className="w-full bg-gray-200 rounded-full h-2">
-              <div 
-                className="bg-primary-600 h-2 rounded-full transition-all duration-300"
-                style={{ width: `${(workflowState.currentStep / workflowState.totalSteps) * 100}%` }}
-              />
+              {(() => {
+                const total = workflowState.totalSteps || workflowState.steps?.length || 0;
+                const currentIndex = Math.min(Math.max((workflowState.currentStep ?? 0), 0), Math.max(total - 1, 0));
+                const pct = total > 0 ? (currentIndex / total) * 100 : 0;
+                return (
+                  <div 
+                    className="bg-primary-600 h-2 rounded-full transition-all duration-300"
+                    style={{ width: `${pct}%` }}
+                  />
+                );
+              })()}
             </div>
           </div>
           

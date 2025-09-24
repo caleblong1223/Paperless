@@ -14,7 +14,7 @@ import {
   CheckIcon,
   ExclamationTriangleIcon,
   WifiIcon,
-  WifiOffIcon
+  NoSymbolIcon
 } from '@heroicons/react/24/outline';
 import { Station, StationId, LineType, StationStatus } from '../types/stationTypes';
 import { useStationStatus } from '../hooks/useStationStatus';
@@ -148,7 +148,7 @@ export default function StationSelector({
             {isConnected ? (
               <WifiIcon className="h-5 w-5 text-green-500" />
             ) : (
-              <WifiOffIcon className="h-5 w-5 text-red-500" />
+              <NoSymbolIcon className="h-5 w-5 text-red-500" />
             )}
             <span className="text-sm font-medium text-gray-700">
               {isConnected ? 'Connected' : 'Offline'}

@@ -82,11 +82,11 @@ define(['./workbox-9dc17825'], (function (workbox) { 'use strict';
     "revision": "3ca0b8505b4bec776b69afdba2768812"
   }, {
     "url": "index.html",
-    "revision": "0.97ushjaikmg"
+    "revision": "0.jv1c35vi2r8"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
-    allowlist: [/^\/$/]
+    allowlist: [/^\/$/, /^\/dashboard/, /^\/pallet-management/, /^\/station(\-|\/)/, /^\/scan/, /^\/inspections/, /^\/settings/, /^\/auth-status/, /^\/performance/, /^\/manual-sync/, /^\/auth-demo/, /^\/login/, /^\/unauthorized/]
   }));
   workbox.registerRoute(/^https:\/\/api\./, new workbox.NetworkFirst({
     "cacheName": "api-cache-v2",

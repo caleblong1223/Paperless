@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   WifiIcon, 
-  WifiOffIcon, 
+  NoSymbolIcon, 
   CloudArrowUpIcon, 
   ExclamationTriangleIcon,
   CheckCircleIcon,
@@ -215,7 +215,7 @@ export const OfflineStatusBar: React.FC<OfflineStatusBarProps> = ({
           {/* Network Status Icon */}
           <div className="flex items-center">
             {isOffline ? (
-              <WifiOffIcon className="h-5 w-5 text-yellow-600" />
+              <NoSymbolIcon className="h-5 w-5 text-yellow-600" />
             ) : (
               <WifiIcon className="h-5 w-5 text-green-600" />
             )}

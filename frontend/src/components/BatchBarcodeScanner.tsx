@@ -16,7 +16,8 @@ import {
   EyeIcon,
   EyeSlashIcon
 } from '@heroicons/react/24/outline';
-import { barcodeFormatService, BarcodeFormat, BatchScanResult } from '../services/barcodeFormatService';
+import { barcodeFormatService } from '../services/barcodeFormatService';
+import type { BarcodeFormat, BatchScanResult } from '../services/barcodeFormatService';
 import { barcodePerformanceService } from '../services/barcodePerformanceService';
 
 interface BatchBarcodeScannerProps {

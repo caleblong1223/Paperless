@@ -16,7 +16,7 @@ import {
   HeartIcon,
   ClockIcon,
   WifiIcon,
-  WifiOffIcon,
+  NoSymbolIcon,
   ArrowPathIcon
 } from '@heroicons/react/24/outline';
 import { HeartIcon as HeartSolidIcon } from '@heroicons/react/24/solid';
@@ -139,7 +139,7 @@ export default function StationNavigation({
     return (
       <div className={cn("text-center p-8", className)}>
         <div className="text-red-600 mb-4">
-          <WifiOffIcon className="h-12 w-12 mx-auto mb-2" />
+          <NoSymbolIcon className="h-12 w-12 mx-auto mb-2" />
           <p className="text-lg font-medium">Connection Error</p>
           <p className="text-sm text-gray-600">{error}</p>
         </div>

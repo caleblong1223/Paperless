@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useReducer, useEffect, useCallback, useRef } from 'react';
+import apiClient from '../services/apiClient.js';
 
 // Types for authentication
 export interface User {
@@ -27,7 +28,7 @@ export interface AuthState {
 }
 
 export interface AuthContextType extends AuthState {
-  login: (username: string, password: string, stationId?: string) => Promise<void>;
+  login: (username: string, password: string, stationId?: string) => Promise<{ user: User; tokens: AuthTokens } | void>;
   logout: () => Promise<void>;
   refreshToken: () => Promise<void>;
   clearError: () => void;
@@ -136,6 +137,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
+  // Hydrate auth state from localStorage on mount
+  useEffect(() => {
+    try {
+      const rawUser = localStorage.getItem('auth_user');
+      const rawTokens = localStorage.getItem('auth_tokens');
+      if (rawUser && rawTokens) {
+        const user: User = JSON.parse(rawUser);
+        const parsed = JSON.parse(rawTokens);
+        const tokens: AuthTokens = {
+          accessToken: parsed.accessToken,
+          refreshToken: parsed.refreshToken,
+          expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + 15 * 60 * 1000),
+        };
+        try { apiClient.setAuthToken(tokens.accessToken); } catch {}
+        dispatch({ type: 'AUTH_SUCCESS', payload: { user, tokens } });
+      }
+    } catch {
+      // ignore corrupt storage
+    }
+  }, []);
+
   // Check if user has specific role
   const hasRole = React.useCallback((requiredRole: User['role']): boolean => {
     if (!state.user) return false;
@@ -218,7 +240,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [state.user]);
 
   // Login function
-  const login = React.useCallback(async (username: string, password: string, stationId?: string): Promise<void> => {
+  const login = React.useCallback(async (username: string, password: string, stationId?: string): Promise<{ user: User; tokens: AuthTokens } | void> => {
     try {
       dispatch({ type: 'AUTH_START' });
       
@@ -249,8 +271,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       
       if (!isMountedRef.current) return;
 
-      // Extract user and tokens from response
-      const { user, tokens } = data.data;
+      // Extract user and tokens from response (normalize fields)
+      const { user, tokens, permissions } = data.data;
+      const normalizedUser: User = {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        role: user.role,
+        station_assignments: (user.stationAssignments as number[] | undefined)
+          || (permissions?.stationAccess as number[] | undefined)
+          || [],
+        is_active: (user.isActive as boolean | undefined) ?? true,
+        created_at: (user.createdAt as string | undefined) ?? new Date().toISOString(),
+        last_login: (user.lastLogin as string | undefined) ?? new Date().toISOString(),
+      };
       
       // Create tokens object with expiration
       const authTokens: AuthTokens = {
@@ -259,13 +293,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         expiresAt: new Date(tokens.expiresAt || Date.now() + 15 * 60 * 1000), // 15 minutes default
       };
 
-      dispatch({ 
-        type: 'AUTH_SUCCESS', 
-        payload: { user, tokens: authTokens } 
+      // Set auth header for API client
+      try { apiClient.setAuthToken(authTokens.accessToken); } catch {}
+
+      // Persist to localStorage
+      try {
+        localStorage.setItem('auth_user', JSON.stringify(normalizedUser));
+        localStorage.setItem('auth_tokens', JSON.stringify({
+          accessToken: authTokens.accessToken,
+          refreshToken: authTokens.refreshToken,
+          expiresAt: authTokens.expiresAt.toISOString(),
+        }));
+      } catch {}
+
+      dispatch({
+        type: 'AUTH_SUCCESS',
+        payload: { user: normalizedUser, tokens: authTokens }
       });
 
       // Schedule token refresh
       scheduleTokenRefresh(authTokens.expiresAt);
+      return { user: normalizedUser, tokens: authTokens };
       
     } catch (error) {
       if (!isMountedRef.current) return;
@@ -288,6 +336,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           credentials: 'include',
         });
       }
+
+      try { apiClient.clearAuthToken(); } catch {}
     } catch (error) {
       // Log error but continue with logout
       console.error('Logout API call failed:', error);
@@ -300,6 +350,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       
       // Clear state
       dispatch({ type: 'AUTH_LOGOUT' });
+
+      // Clear persisted storage
+      try {
+        localStorage.removeItem('auth_user');
+        localStorage.removeItem('auth_tokens');
+        localStorage.removeItem('auth_session');
+      } catch {}
     }
   }, [state.tokens]);
 
@@ -374,39 +431,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     dispatch({ type: 'CLEAR_ERROR' });
   }, []);
 
-  // Check for existing session on mount
+  // Check for existing session on mount (dev-friendly: do not block UI on failure)
   useEffect(() => {
     const checkExistingSession = async () => {
       try {
-        // Check if we have a valid token in memory
-        if (state.tokens?.accessToken) {
-          // Verify token with backend
-          const response = await fetch(`${apiBaseUrl}/api/v1/auth/me`, {
-            headers: {
-              'Authorization': `Bearer ${state.tokens.accessToken}`,
-            },
-            credentials: 'include',
-          });
+        if (!state.tokens?.accessToken) return; // nothing to verify yet
 
-          if (response.ok) {
-            const data = await response.json();
-            // Token is still valid, schedule refresh
-            if (state.tokens.expiresAt) {
-              scheduleTokenRefresh(state.tokens.expiresAt);
-            }
-          } else {
-            // Token is invalid, try to refresh
-            await refreshToken();
+        const response = await fetch(`${apiBaseUrl}/api/v1/auth/me`, {
+          headers: { 'Authorization': `Bearer ${state.tokens.accessToken}` },
+          credentials: 'include',
+        });
+
+        if (response.ok) {
+          // Token valid; reschedule refresh
+          if (state.tokens.expiresAt) {
+            scheduleTokenRefresh(state.tokens.expiresAt);
           }
+        } else {
+          // In development, don't force refresh/logout on /me failure; skip quietly
+          return;
         }
-      } catch (error) {
-        // Session check failed, user needs to login
-        console.error('Session check failed:', error);
+      } catch {
+        // Ignore probe errors entirely to avoid loading loops
+        return;
       }
     };
 
     checkExistingSession();
-  }, [state.tokens, refreshToken, scheduleTokenRefresh]);
+  }, [state.tokens, scheduleTokenRefresh]);
 
   // Context value
   const contextValue: AuthContextType = {

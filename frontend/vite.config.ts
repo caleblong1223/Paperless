@@ -8,19 +8,7 @@ export default defineConfig({
     global: 'globalThis',
     'process.env': 'import.meta.env'
   },
-  esbuild: {
-    loader: 'tsx',
-    include: [
-      'src/**/*.{ts,tsx,js,jsx}'
-    ],
-  },
-  optimizeDeps: {
-    esbuildOptions: {
-      loader: {
-        '.js': 'jsx'
-      }
-    }
-  },
+  // Use Vite defaults for TS/JS loaders to avoid TS generic parsing as JSX
   resolve: {
     alias: {
       '@': '/src',
@@ -32,6 +20,21 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       workbox: {
+        navigateFallbackAllowlist: [
+          /^\/$/,
+          /^\/dashboard/,
+          /^\/pallet-management/,
+          /^\/station(\-|\/)/,
+          /^\/scan/,
+          /^\/inspections/,
+          /^\/settings/,
+          /^\/auth-status/,
+          /^\/performance/,
+          /^\/manual-sync/,
+          /^\/auth-demo/,
+          /^\/login/,
+          /^\/unauthorized/
+        ],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         cleanupOutdatedCaches: true,
         sourcemap: true,
@@ -164,7 +167,22 @@ export default defineConfig({
       devOptions: {
         enabled: true,
         type: 'module',
-        navigateFallback: 'index.html'
+        navigateFallback: 'index.html',
+        navigateFallbackAllowlist: [
+          /^\/$/,
+          /^\/dashboard/,
+          /^\/pallet-management/,
+          /^\/station(\-|\/)/,
+          /^\/scan/,
+          /^\/inspections/,
+          /^\/settings/,
+          /^\/auth-status/,
+          /^\/performance/,
+          /^\/manual-sync/,
+          /^\/auth-demo/,
+          /^\/login/,
+          /^\/unauthorized/
+        ]
       }
     })
   ],

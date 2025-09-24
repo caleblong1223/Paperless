@@ -263,15 +263,37 @@ export function useNetworkStatus(): NetworkStatus {
               setPwaStatus(prev => ({ ...prev, hasUpdate: true, updateReady: true }));
             }
 
-            // Register for periodic sync if supported
+            // Register for periodic sync if supported and permitted
             const extendedRegistration = registration as ExtendedServiceWorkerRegistration;
-            if (extendedRegistration.periodicSync) {
+            const isStandalone = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
+            const isSecure = (location.protocol === 'https:' || location.hostname === 'localhost');
+            if (extendedRegistration.periodicSync && isSecure) {
               try {
-                await extendedRegistration.periodicSync.register('solar-periodic-sync', {
-                  minInterval: 24 * 60 * 60 * 1000 // 24 hours
-                });
-              } catch (error) {
-                console.log('Periodic sync registration failed:', error);
+                // Only attempt if permission granted (silently skip otherwise)
+                const permissions = (navigator as any).permissions;
+                if (permissions && permissions.query) {
+                  try {
+                    const status = await permissions.query({ name: 'periodic-background-sync' as any });
+                    if (status.state === 'granted') {
+                      await extendedRegistration.periodicSync.register('solar-periodic-sync', {
+                        minInterval: 24 * 60 * 60 * 1000 // 24 hours
+                      });
+                    }
+                  } catch {
+                    // Permissions API may not support this name; require installed PWA context
+                    if (isStandalone) {
+                      try {
+                        await extendedRegistration.periodicSync.register('solar-periodic-sync', {
+                          minInterval: 24 * 60 * 60 * 1000
+                        });
+                      } catch {
+                        /* ignore */
+                      }
+                    }
+                  }
+                }
+              } catch {
+                /* ignore NotAllowedError and others */
               }
             }
           }
@@ -305,17 +327,18 @@ export function useNetworkStatus(): NetworkStatus {
     updatePWAStatus();
     checkForUpdates();
 
-    // Enhanced periodic sync registration
+    // Enhanced periodic/background sync registration (guarded)
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.ready.then(async (registration) => {
         const extendedRegistration = registration as ExtendedServiceWorkerRegistration;
+        const isSecure = (location.protocol === 'https:' || location.hostname === 'localhost');
         
-        // Register background sync
-        if (extendedRegistration.sync) {
+        // Register background sync (best effort)
+        if (extendedRegistration.sync && isSecure) {
           try {
             await extendedRegistration.sync.register('solar-data-sync');
-          } catch (error) {
-            console.log('Background sync registration failed:', error);
+          } catch {
+            /* ignore permission errors */
           }
         }
 

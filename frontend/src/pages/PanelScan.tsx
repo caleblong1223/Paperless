@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { CheckCircleIcon, XCircleIcon, InformationCircleIcon, CloudArrowUpIcon, WifiIcon } from '@heroicons/react/24/outline'
 import BarcodeScanner from '../components/BarcodeScanner'
-import barcodeScanningService, { BarcodeScanningError } from '../services/barcodeScanningService'
+import barcodeScanningService from '../services/barcodeScanningService'
 
 interface PanelData {
   barcode: string;
@@ -39,8 +39,12 @@ export default function PanelScan() {
       
       let errorMessage = 'Failed to process panel. Please try again.'
       
-      if (error instanceof BarcodeScanningError) {
-        switch (error.code) {
+      // Normalize known error shapes
+      const anyErr: any = error
+      if (anyErr && typeof anyErr === 'object') {
+        const code = anyErr.code as string | undefined
+        const message = anyErr.message as string | undefined
+        switch (code) {
           case 'VALIDATION_FAILED':
             errorMessage = 'Invalid barcode format or validation failed.'
             break
@@ -48,10 +52,10 @@ export default function PanelScan() {
             errorMessage = 'Unable to connect to backend. Please check your connection.'
             break
           case 'PROCESSING_ERROR':
-            errorMessage = error.message || 'Barcode processing failed.'
+            errorMessage = message || 'Barcode processing failed.'
             break
           default:
-            errorMessage = error.message || errorMessage
+            if (message) errorMessage = message
         }
       }
       

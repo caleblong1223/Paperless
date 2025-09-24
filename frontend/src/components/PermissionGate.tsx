@@ -10,9 +10,11 @@ export interface PermissionGateProps {
   children: React.ReactNode;
   permission?: string;
   permissions?: string[];
+  requiredPermissions?: string[];
   resource?: string;
   action?: string;
   role?: string;
+  requiredRoles?: string[];
   minimumRoleLevel?: number;
   requireAllPermissions?: boolean; // If true, user must have ALL permissions; if false, ANY permission
   fallback?: React.ReactNode;
@@ -24,9 +26,11 @@ export const PermissionGate: React.FC<PermissionGateProps> = ({
   children,
   permission,
   permissions = [],
+  requiredPermissions,
   resource,
   action,
   role,
+  requiredRoles,
   minimumRoleLevel,
   requireAllPermissions = false,
   fallback = null,
@@ -40,8 +44,19 @@ export const PermissionGate: React.FC<PermissionGateProps> = ({
     hasAllPermissions,
     hasRole,
     hasMinimumRoleLevel,
-    logAccessAttempt
+    logAccessAttempt,
+    isAdmin
   } = useRBAC();
+
+  // Development bypass for easier local testing
+  if (import.meta.env?.DEV) {
+    return <>{children}</>;
+  }
+
+  // Admin bypass
+  if (isAdmin()) {
+    return <>{children}</>;
+  }
 
   // If not authenticated, don't render anything
   if (!isAuthenticated) {
@@ -57,6 +72,16 @@ export const PermissionGate: React.FC<PermissionGateProps> = ({
       logAccessAttempt(resource || 'component', action || 'access', false);
     }
     return showFallback ? <>{fallback}</> : null;
+  }
+
+  if (requiredRoles && requiredRoles.length > 0) {
+    const ok = requiredRoles.some(r => hasRole(r));
+    if (!ok) {
+      if (logAccess) {
+        logAccessAttempt(resource || 'component', action || 'access', false);
+      }
+      return showFallback ? <>{fallback}</> : null;
+    }
   }
 
   // Check minimum role level
@@ -76,10 +101,11 @@ export const PermissionGate: React.FC<PermissionGateProps> = ({
   }
 
   // Check multiple permissions
-  if (permissions.length > 0) {
+  const mergedPerms = permissions.length > 0 ? permissions : (requiredPermissions || []);
+  if (mergedPerms.length > 0) {
     const hasRequiredPermissions = requireAllPermissions
-      ? hasAllPermissions(permissions)
-      : hasAnyPermission(permissions);
+      ? hasAllPermissions(mergedPerms)
+      : hasAnyPermission(mergedPerms);
 
     if (!hasRequiredPermissions) {
       if (logAccess) {

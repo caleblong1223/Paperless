@@ -124,7 +124,7 @@ export const useRBAC = (): UseRBACReturn => {
   }, [currentUser, setCurrentUser]);
 
   // Utility functions
-  const filterDataByPermissions = useCallback(<T>(data: T[], permissionCheck: (item: T) => boolean): T[] => {
+  const filterDataByPermissions = useCallback(<T,>(data: T[], permissionCheck: (item: T) => boolean): T[] => {
     return rbacService.filterDataByPermissions(data, permissionCheck);
   }, []);
 

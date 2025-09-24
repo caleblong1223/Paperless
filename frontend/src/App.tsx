@@ -79,7 +79,14 @@ function App() {
                   } 
                 />
                 <Route path="/inspections" element={<Inspections />} />
-                <Route path="/settings" element={<Settings />} />
+                <Route 
+                  path="/settings" 
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <Settings />
+                    </ProtectedRoute>
+                  } 
+                />
                 <Route 
                   path="/station/:stationId" 
                   element={

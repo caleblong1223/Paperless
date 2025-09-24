@@ -8,7 +8,11 @@ import { useAuth } from '../contexts/AuthContext';
 import station4Service from '../services/station4Service';
 import workflowCompletionService from '../services/workflowCompletionService';
 import station4OfflineService from '../services/station4OfflineService';
-import { logger } from '../utils/logger';
+const logger = {
+  info: (...args: any[]) => console.log('[Station4]', ...args),
+  warn: (...args: any[]) => console.warn('[Station4]', ...args),
+  error: (...args: any[]) => console.error('[Station4]', ...args),
+};
 
 export interface PanelData {
   id: string;

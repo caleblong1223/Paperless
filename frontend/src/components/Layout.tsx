@@ -26,6 +26,8 @@ const navigation = [
   { name: 'Inspections', href: '/inspections', icon: ClipboardDocumentCheckIcon },
   { name: 'Station 1', href: '/station-1', icon: QrCodeIcon },
   { name: 'Station 2', href: '/station-2', icon: CubeIcon },
+  { name: 'Station 3', href: '/station-3', icon: QrCodeIcon },
+  { name: 'Station 4', href: '/station-4', icon: QrCodeIcon },
   { name: 'Pallet Management', href: '/pallet-management', icon: Squares2X2Icon },
   { name: 'Station Demo', href: '/station-demo', icon: QrCodeIcon },
   { name: 'Settings', href: '/settings', icon: Cog6ToothIcon },

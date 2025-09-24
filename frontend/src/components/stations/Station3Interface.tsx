@@ -15,7 +15,9 @@ import {
   CloudArrowUpIcon,
   ExclamationTriangleIcon,
   ClockIcon,
-  CpuChipIcon
+  CpuChipIcon,
+  ArrowDownTrayIcon,
+  ChartBarIcon
 } from '@heroicons/react/24/outline';
 import StationWorkflow from '../StationWorkflow';
 import { Card } from '../ui/Card';
@@ -413,10 +415,17 @@ export default function Station3Interface({ stationId, className = '' }: Station
               </div>
               
               <div className="w-full bg-gray-200 rounded-full h-2">
-                <div 
-                  className="bg-blue-600 h-2 rounded-full transition-all duration-300"
-                  style={{ width: `${(currentPanel.currentStep / currentPanel.totalSteps) * 100}%` }}
-                />
+                {(() => {
+                  const total = currentPanel.totalSteps || 0;
+                  const idx = Math.min(Math.max(currentPanel.currentStep || 0, 0), Math.max(total - 1, 0));
+                  const pct = total > 0 ? (idx / total) * 100 : 0;
+                  return (
+                    <div 
+                      className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  );
+                })()}
               </div>
               
               {currentPanel.estimatedCompletion && (

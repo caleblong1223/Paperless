@@ -112,7 +112,20 @@ export class StationWorkflowService {
     let lastErr: any;
     while (attempt <= retries) {
       try {
-        const response = await fetch(input, init);
+        // Attach Authorization header from localStorage token when available
+        let mergedInit: RequestInit = { ...(init || {}) };
+        try {
+          const raw = localStorage.getItem('auth_tokens');
+          const parsed = raw ? JSON.parse(raw) : null;
+          const token: string | undefined = parsed?.accessToken;
+          const baseHeaders: any = (mergedInit.headers as any) || {};
+          mergedInit.headers = {
+            ...baseHeaders,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          };
+        } catch { /* ignore storage issues */ }
+
+        const response = await fetch(input, mergedInit);
         if (!response.ok) {
           let errorData: any = {};
           try { errorData = await response.json(); } catch (_) {}
@@ -133,6 +146,40 @@ export class StationWorkflowService {
         await new Promise(res => setTimeout(res, 200 * Math.pow(2, attempt)));
         attempt++;
       }
+    }
+    // Dev fallback: return mocked responses when backend is unavailable
+    if (import.meta?.env?.MODE === 'development') {
+      const url = typeof input === 'string' ? input : (input as any).toString();
+      try {
+        if (/\/api\/v1\/stations\/\d+$/.test(url)) {
+          const stationId = parseInt(url.match(/\d+$/)![0], 10);
+          const mock: any = {
+            id: stationId,
+            name: `Station ${stationId}`,
+            type: stationId === 1 ? 'ASSEMBLY' : stationId === 2 ? 'TESTING' : 'INSPECTION',
+            lineNumber: stationId <= 4 ? 1 : 2,
+            isActive: true,
+            workflowState: {
+              currentStep: 'SCAN_BARCODE',
+              steps: [
+                { key: 'SCAN_BARCODE', status: 'PENDING' },
+                { key: 'VISUAL_INSPECTION', status: 'PENDING' },
+                { key: 'RECORD_RESULTS', status: 'PENDING' }
+              ]
+            }
+          };
+          return mock as T;
+        }
+        if (/\/api\/v1\/stations\/\d+\/scan$/.test(url)) {
+          const mock: any = {
+            id: 'MOCK-PANEL-1',
+            barcode: 'CRS2510FB6000123',
+            panelType: '60',
+            status: 'IN_PROCESS'
+          };
+          return mock as T;
+        }
+      } catch {/* ignore */}
     }
     if (lastErr instanceof StationWorkflowError) throw lastErr;
     throw new StationWorkflowError('Unknown error occurred while making request', 'UNKNOWN_ERROR', { originalError: lastErr });

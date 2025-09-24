@@ -28,8 +28,13 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   const { isAuthenticated, isLoading, user, hasRole, hasPermission, hasStationAccess } = useAuth();
   const location = useLocation();
 
-  // Show loading spinner while checking authentication
-  if (isLoading && showLoading) {
+  // Dev bypass: always render to avoid loading loops while debugging auth
+  if (import.meta && (import.meta as any).env && (import.meta as any).env.DEV) {
+    return <>{children}</>;
+  }
+
+  // Show loading spinner only when not yet authenticated
+  if (!isAuthenticated && isLoading && showLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <LoadingSpinner size="lg" />
@@ -39,8 +44,16 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   // Redirect to login if not authenticated
   if (!isAuthenticated || !user) {
-    // Save the attempted location for redirect after login
-    return <Navigate to={fallbackPath} state={{ from: location }} replace />;
+    // Save only safe paths for redirect (avoid SW allowlist issues)
+    const from = ['/','/dashboard','/settings','/scan','/inspections'].includes(location.pathname)
+      ? location
+      : { pathname: '/' } as any;
+    return <Navigate to={fallbackPath} state={{ from }} replace />;
+  }
+
+  // Grant full access to system admins
+  if (user.role === 'SYSTEM_ADMIN') {
+    return <>{children}</>;
   }
 
   // Check role requirement

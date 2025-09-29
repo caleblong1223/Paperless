@@ -32,10 +32,11 @@ export interface ModalProps {
 }
 
 export interface StatusIndicatorProps {
-  status: 'idle' | 'busy' | 'maintenance' | 'offline' | 'error';
+  status: 'idle' | 'busy' | 'maintenance' | 'offline' | 'error' | 'OPEN' | 'COMPLETE' | 'PROCESSING' | 'success' | 'warning' | 'info' | 'danger';
   size?: 'sm' | 'md' | 'lg';
   showLabel?: boolean;
   className?: string;
+  text?: string; // Optional text to display instead of status label
 }
 
 export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {

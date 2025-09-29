@@ -3,10 +3,8 @@
  * Dedicated page for comprehensive pallet management operations
  */
 
-import React from 'react';
 import { ProtectedRoute } from '../components/auth/ProtectedRoute';
 import PalletManagementDashboard from '../components/stations/PalletManagementDashboard';
-import { Card } from '../components/ui/Card';
 
 export default function PalletManagement() {
   return (

@@ -48,10 +48,7 @@ export const PermissionGate: React.FC<PermissionGateProps> = ({
     isAdmin
   } = useRBAC();
 
-  // Development bypass for easier local testing
-  if (import.meta.env?.DEV) {
-    return <>{children}</>;
-  }
+  // Authentication is now required in all environments
 
   // Admin bypass
   if (isAdmin()) {

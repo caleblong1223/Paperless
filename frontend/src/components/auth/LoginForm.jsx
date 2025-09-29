@@ -2,7 +2,7 @@
 // Handles user authentication with session management
 
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSession } from '../../hooks/useSession';
 import { useNotifications } from '../../hooks/useNotifications';
@@ -18,6 +18,7 @@ const LoginForm = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [errors, setErrors] = useState({});
   const [showPassword, setShowPassword] = useState(false);
+  const [hasRedirected, setHasRedirected] = useState(false);
 
   const { login, isAuthenticated } = useAuth();
   const { createSession } = useSession();
@@ -25,15 +26,26 @@ const LoginForm = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
+  // Hard redirect if already authenticated (avoids timing issues)
+  if (isAuthenticated) {
+    const from = location.state?.from?.pathname;
+    const targetPath = (from && from !== '/' && from !== '/login') ? from : '/dashboard';
+    return <Navigate to={targetPath} replace />;
+  }
+
   // Redirect if already authenticated
   useEffect(() => {
-    if (isAuthenticated) {
-      const from = location.state?.from?.pathname || '/dashboard';
-      navigate(from, { replace: true });
-      // Force a full reload to hydrate auth state if SPA nav stalls
-      setTimeout(() => { try { window.location.assign('/'); } catch {} }, 50);
+    console.log('LoginForm useEffect triggered:', { isAuthenticated, hasRedirected });
+    if (isAuthenticated && !hasRedirected) {
+      console.log('Redirecting to dashboard...');
+      setHasRedirected(true);
+      // Always redirect to dashboard after login, unless coming from a specific protected route
+      const from = location.state?.from?.pathname;
+      const targetPath = (from && from !== '/' && from !== '/login') ? from : '/dashboard';
+      console.log('Target path:', targetPath);
+      navigate(targetPath, { replace: true });
     }
-  }, [isAuthenticated, navigate, location]);
+  }, [isAuthenticated, navigate, hasRedirected]);
 
   const handleInputChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -66,17 +78,22 @@ const LoginForm = () => {
       newErrors.stationId = 'Station ID cannot be empty if provided';
     }
 
+    console.log('Form validation result:', { newErrors, isValid: Object.keys(newErrors).length === 0 });
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    console.log('Login form submitted');
+    console.log('Form data:', formData);
     
     if (!validateForm()) {
+      console.log('Form validation failed');
       return;
     }
 
+    console.log('Starting login process...');
     setIsLoading(true);
     setErrors({});
 
@@ -88,25 +105,26 @@ const LoginForm = () => {
       };
 
       const result = await login(loginData.username, loginData.password, loginData.stationId);
+      console.log('Login result:', result);
       if (result) {
-        try {
-          localStorage.setItem('auth_user', JSON.stringify(result.user));
-          localStorage.setItem('auth_tokens', JSON.stringify({
-            accessToken: result.tokens.accessToken,
-            refreshToken: result.tokens.refreshToken,
-            expiresAt: result.tokens.expiresAt,
-          }));
-        } catch {}
+        console.log('Login successful, result received:', result);
+        // AuthContext already handles localStorage storage, no need to duplicate
+      } else {
+        console.log('Login failed - no result returned');
       }
       
       // If we get here, login was successful
       showNotification('Login successful! Welcome to the Manufacturing System.', 'success');
       
-      // Redirect to home to avoid any stale deep-link issues
-      const from = location.state?.from?.pathname || '/';
-      navigate(from, { replace: true });
+      // Keep loading state true until redirect happens
+      // The useEffect will handle the redirect when isAuthenticated becomes true
     } catch (error) {
-      console.error('Login error:', error);
+      console.error('Login error caught:', error);
+      console.error('Error details:', {
+        message: error.message,
+        reason: error.reason,
+        stack: error.stack
+      });
       
       if (error.reason === 'account_locked') {
         setErrors({ 
@@ -238,6 +256,7 @@ const LoginForm = () => {
             type="submit"
             className={`login-button ${isLoading ? 'loading' : ''}`}
             disabled={isLoading}
+            onClick={() => console.log('Login button clicked')}
           >
             {isLoading ? (
               <>

@@ -6,7 +6,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { OfflineState, NetworkStatus } from '../types/offline';
+import type { OfflineState, NetworkStatus } from '../types/offline';
 import { offlineStateManager } from '../services/offlineStateManager';
 
 interface OfflineStatusIndicatorProps {

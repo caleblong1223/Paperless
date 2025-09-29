@@ -6,7 +6,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { ConflictRecord, ConflictResolutionStrategy, InspectionData } from '../types/offline';
+import type { ConflictRecord, ConflictResolutionStrategy, InspectionData } from '../types/offline';
 import { conflictResolutionService, ConflictResolutionResult, ConflictDetectionResult } from '../services/conflictResolutionService';
 
 export interface ConflictResolutionState {

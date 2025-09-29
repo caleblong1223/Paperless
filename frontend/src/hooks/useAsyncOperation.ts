@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNetworkStatus } from './useNetworkStatus';
 import { useOfflineStorage } from './useOfflineStorage';
-import { SyncQueue, db } from '../database/config';
+import { db } from '../database/config';
+import type { SyncQueue } from '../database/config';
 
 // Types for the hook
 export interface AsyncOperationState<T = any> {

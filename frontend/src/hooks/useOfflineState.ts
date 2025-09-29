@@ -6,7 +6,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { OfflineState, OfflineError, OfflineWarning, OptimisticUpdate } from '../types/offline';
+import type { OfflineState, OfflineError, OfflineWarning, OptimisticUpdate } from '../types/offline';
 import { offlineStateManager } from '../services/offlineStateManager';
 
 export interface OfflineStateActions {

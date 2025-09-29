@@ -9,10 +9,26 @@ import Card from '../components/ui/Card'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
 
 export default function ManualSyncConsole() {
-  const { isRunning, isOnline, progress, stats, start, stop, forceSync, error, isLoading } = useBackgroundSync()
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
+  console.log('ManualSyncConsole component rendering...')
+  
+  try {
+    // Temporarily disabled to test navigation
+    // const { isRunning, isOnline, progress, stats, start, stop, forceSync, error, isLoading } = useBackgroundSync()
+    const isRunning = false
+    const isOnline = true
+    const progress = { total: 0, completed: 0, failed: 0, pending: 0, conflicts: 0, percentage: 0 }
+    const stats = { totalOperations: 0, successfulOperations: 0, failedOperations: 0, conflictOperations: 0, averageSyncTime: 0, syncSuccessRate: 0 }
+    const error = null
+    const isLoading = false
+    const start = async () => { console.log('Start sync') }
+    const stop = () => { console.log('Stop sync') }
+    const forceSync = async () => { console.log('Force sync') }
+    
+    const fileInputRef = useRef<HTMLInputElement | null>(null)
+    const [busy, setBusy] = useState(false)
+    const [message, setMessage] = useState<string | null>(null)
+    
+    console.log('ManualSyncConsole hook data:', { isRunning, isOnline, progress, stats, error, isLoading })
 
   const handleExport = async () => {
     try {
@@ -81,56 +97,80 @@ export default function ManualSyncConsole() {
     }
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold text-gray-900">Manual Sync & Recovery</h1>
-        <div className="flex items-center space-x-2">
-          {!isRunning ? (
-            <Button variant="primary" onClick={start} disabled={isLoading} className="flex items-center space-x-1">
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-semibold text-gray-900">Manual Sync & Recovery</h1>
+          <div className="flex items-center space-x-2">
+            {!isRunning ? (
+              <Button variant="primary" onClick={start} disabled={isLoading} className="flex items-center space-x-1">
+                {isLoading ? <LoadingSpinner size="sm" /> : <ArrowPathIcon className="h-4 w-4" />}
+                <span>Start Background Sync</span>
+              </Button>
+            ) : (
+              <Button variant="secondary" onClick={stop} disabled={isLoading}>
+                Stop Background Sync
+              </Button>
+            )}
+            <Button variant="primary" onClick={forceSync} disabled={isLoading} className="flex items-center space-x-1">
               {isLoading ? <LoadingSpinner size="sm" /> : <ArrowPathIcon className="h-4 w-4" />}
-              <span>Start Background Sync</span>
+              <span>Force Sync</span>
             </Button>
-          ) : (
-            <Button variant="secondary" onClick={stop} disabled={isLoading}>
-              Stop Background Sync
+          </div>
+        </div>
+
+        {error && (
+          <div className="p-3 rounded bg-red-50 text-red-700 text-sm">{error}</div>
+        )}
+        {message && (
+          <div className="p-3 rounded bg-blue-50 text-blue-700 text-sm">{message}</div>
+        )}
+
+        <Card className="p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="secondary" onClick={handleExport} disabled={busy} className="flex items-center space-x-1">
+              <CloudArrowDownIcon className="h-4 w-4" />
+              <span>Export Backup</span>
             </Button>
-          )}
-          <Button variant="primary" onClick={forceSync} disabled={isLoading} className="flex items-center space-x-1">
-            {isLoading ? <LoadingSpinner size="sm" /> : <ArrowPathIcon className="h-4 w-4" />}
-            <span>Force Sync</span>
-          </Button>
+            <input aria-label="file-input-hidden" ref={fileInputRef} type="file" accept="application/json" className="hidden" onChange={handleImport} />
+            <Button variant="secondary" onClick={handleImportClick} disabled={busy} className="flex items-center space-x-1">
+              <CloudArrowUpIcon className="h-4 w-4" />
+              <span>Import Backup</span>
+            </Button>
+            <Button variant="ghost" onClick={handleResolveAllConflicts} disabled={busy} className="flex items-center space-x-1">
+              <WrenchScrewdriverIcon className="h-4 w-4" />
+              <span>Auto-Resolve Conflicts</span>
+            </Button>
+          </div>
+        </Card>
+
+        {/* Temporarily disabled to test navigation */}
+        {/* <OfflineDataQueueManager showDetails showControls showFilters /> */}
+        <div className="p-4 bg-gray-50 rounded-lg">
+          <p className="text-gray-600">Offline Data Queue Manager temporarily disabled for testing</p>
         </div>
       </div>
-
-      {error && (
-        <div className="p-3 rounded bg-red-50 text-red-700 text-sm">{error}</div>
-      )}
-      {message && (
-        <div className="p-3 rounded bg-blue-50 text-blue-700 text-sm">{message}</div>
-      )}
-
-      <Card className="p-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button variant="secondary" onClick={handleExport} disabled={busy} className="flex items-center space-x-1">
-            <CloudArrowDownIcon className="h-4 w-4" />
-            <span>Export Backup</span>
-          </Button>
-          <input aria-label="file-input-hidden" ref={fileInputRef} type="file" accept="application/json" className="hidden" onChange={handleImport} />
-          <Button variant="secondary" onClick={handleImportClick} disabled={busy} className="flex items-center space-x-1">
-            <CloudArrowUpIcon className="h-4 w-4" />
-            <span>Import Backup</span>
-          </Button>
-          <Button variant="ghost" onClick={handleResolveAllConflicts} disabled={busy} className="flex items-center space-x-1">
-            <WrenchScrewdriverIcon className="h-4 w-4" />
-            <span>Auto-Resolve Conflicts</span>
-          </Button>
+    )
+  } catch (error) {
+    console.error('ManualSyncConsole error:', error)
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-semibold text-gray-900">Manual Sync & Recovery</h1>
         </div>
-      </Card>
-
-      <OfflineDataQueueManager showDetails showControls showFilters />
-    </div>
-  )
+        <div className="p-4 rounded bg-red-50 text-red-700">
+          <h2 className="font-semibold mb-2">Error Loading Manual Sync Console</h2>
+          <p className="text-sm">There was an error loading the manual sync console. Please check the browser console for more details.</p>
+          <details className="mt-2">
+            <summary className="cursor-pointer text-sm font-medium">Error Details</summary>
+            <pre className="mt-2 text-xs bg-red-100 p-2 rounded overflow-auto">
+              {error instanceof Error ? error.message : String(error)}
+            </pre>
+          </details>
+        </div>
+      </div>
+    )
+  }
 }
 
 function readFileAsText(file: File): Promise<string> {

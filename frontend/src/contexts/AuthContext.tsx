@@ -52,7 +52,7 @@ const initialState: AuthState = {
   user: null,
   tokens: null,
   isAuthenticated: false,
-  isLoading: false,
+  isLoading: true,
   error: null,
 };
 
@@ -150,12 +150,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           refreshToken: parsed.refreshToken,
           expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + 15 * 60 * 1000),
         };
+        
+        
         try { apiClient.setAuthToken(tokens.accessToken); } catch {}
         dispatch({ type: 'AUTH_SUCCESS', payload: { user, tokens } });
+      } else {
+        console.log('[AuthContext] No stored auth data found');
       }
-    } catch {
+    } catch (error) {
+      console.error('[AuthContext] Hydration error:', error);
       // ignore corrupt storage
     }
+    // Mark hydration complete
+    dispatch({ type: 'SET_LOADING', payload: false });
   }, []);
 
   // Check if user has specific role
@@ -268,11 +275,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const data = await response.json();
+      console.log('[AuthContext] Login response data:', data);
+      console.log('[AuthContext] Response structure check:', {
+        hasData: !!data.data,
+        hasUser: !!data.data?.user,
+        hasTokens: !!data.data?.tokens,
+        dataKeys: Object.keys(data),
+        dataDataKeys: data.data ? Object.keys(data.data) : 'no data.data'
+      });
       
-      if (!isMountedRef.current) return;
+      // Note: do not early-return here; allow the function to resolve/return even if unmounted
 
+      console.log('[AuthContext] About to extract user and tokens from data.data');
+      console.log('[AuthContext] data.data:', data.data);
+      
       // Extract user and tokens from response (normalize fields)
+      console.log('[AuthContext] Attempting destructuring...');
       const { user, tokens, permissions } = data.data;
+      console.log('[AuthContext] Successfully extracted:', { user, tokens, permissions });
+      console.log('[AuthContext] About to create normalizedUser...');
       const normalizedUser: User = {
         id: user.id,
         username: user.username,
@@ -304,6 +325,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           refreshToken: authTokens.refreshToken,
           expiresAt: authTokens.expiresAt.toISOString(),
         }));
+        try { console.debug('[AuthContext] Stored auth_user and auth_tokens in localStorage'); } catch {}
       } catch {}
 
       dispatch({
@@ -312,14 +334,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       // Schedule token refresh
-      scheduleTokenRefresh(authTokens.expiresAt);
+      if (isMountedRef.current) {
+        scheduleTokenRefresh(authTokens.expiresAt);
+      }
       return { user: normalizedUser, tokens: authTokens };
       
     } catch (error) {
-      if (!isMountedRef.current) return;
-      
-      const errorMessage = error instanceof Error ? error.message : 'Login failed';
-      dispatch({ type: 'AUTH_FAILURE', payload: errorMessage });
+      // Only dispatch to state if still mounted, but always rethrow so callers see the error
+      if (isMountedRef.current) {
+        const errorMessage = error instanceof Error ? error.message : 'Login failed';
+        dispatch({ type: 'AUTH_FAILURE', payload: errorMessage });
+      }
+      throw error; // Re-throw the error so LoginForm can handle it
     }
   }, []);
 
@@ -471,6 +497,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     hasStationAccess,
     hasPermission,
   };
+
 
   return (
     <AuthContext.Provider value={contextValue}>

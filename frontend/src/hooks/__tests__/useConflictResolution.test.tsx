@@ -6,7 +6,7 @@
 
 import { renderHook, act } from '@testing-library/react-hooks';
 import { useConflictResolution } from '../useConflictResolution';
-import { ConflictRecord, InspectionData, ConflictResolutionStrategy } from '../../types/offline';
+import type { ConflictRecord, InspectionData, ConflictResolutionStrategy } from '../../types/offline';
 import { conflictResolutionService } from '../../services/conflictResolutionService';
 
 // Mock the conflict resolution service

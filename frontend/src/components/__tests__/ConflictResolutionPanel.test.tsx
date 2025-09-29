@@ -8,7 +8,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ConflictResolutionPanel from '../ConflictResolutionPanel';
-import { ConflictRecord, InspectionData } from '../../types/offline';
+import type { ConflictRecord, InspectionData } from '../../types/offline';
 import { ConflictResolutionResult } from '../../services/conflictResolutionService';
 
 // Mock the conflict resolution service

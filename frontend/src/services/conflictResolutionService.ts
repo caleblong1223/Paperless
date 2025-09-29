@@ -5,7 +5,7 @@
  * Supports timestamp-based resolution, manual override, and field-level merging.
  */
 
-import { InspectionData, ConflictRecord, ConflictResolutionStrategy, ConflictType, ConflictSeverity } from '../types/offline';
+import type { InspectionData, ConflictRecord, ConflictResolutionStrategy, ConflictType, ConflictSeverity } from '../types/offline';
 
 export interface ConflictDetectionResult {
   hasConflicts: boolean;

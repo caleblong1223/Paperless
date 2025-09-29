@@ -1,5 +1,7 @@
-import React, { ReactNode, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import React, { useState } from 'react'
+import type { ReactNode } from 'react'
+import { Link, useLocation, Navigate } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
 import {
   HomeIcon,
   QrCodeIcon,
@@ -9,11 +11,13 @@ import {
   XMarkIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  KeyIcon,
   ChartBarIcon,
   ShieldCheckIcon,
   CubeIcon,
-  Squares2X2Icon
+  Squares2X2Icon,
+  ArrowRightOnRectangleIcon,
+  ChevronDownIcon,
+  BuildingOfficeIcon
 } from '@heroicons/react/24/outline'
 
 interface LayoutProps {
@@ -24,22 +28,45 @@ const navigation = [
   { name: 'Dashboard', href: '/', icon: HomeIcon },
   { name: 'Scan Panel', href: '/scan', icon: QrCodeIcon },
   { name: 'Inspections', href: '/inspections', icon: ClipboardDocumentCheckIcon },
-  { name: 'Station 1', href: '/station-1', icon: QrCodeIcon },
-  { name: 'Station 2', href: '/station-2', icon: CubeIcon },
-  { name: 'Station 3', href: '/station-3', icon: QrCodeIcon },
-  { name: 'Station 4', href: '/station-4', icon: QrCodeIcon },
+  { 
+    name: 'Stations', 
+    icon: BuildingOfficeIcon,
+    submenu: [
+      { name: 'Station 1', href: '/station-1', icon: QrCodeIcon },
+      { name: 'Station 2', href: '/station-2', icon: CubeIcon },
+      { name: 'Station 3', href: '/station-3', icon: QrCodeIcon },
+      { name: 'Station 4', href: '/station-4', icon: QrCodeIcon },
+    ]
+  },
   { name: 'Pallet Management', href: '/pallet-management', icon: Squares2X2Icon },
   { name: 'Station Demo', href: '/station-demo', icon: QrCodeIcon },
-  { name: 'Settings', href: '/settings', icon: Cog6ToothIcon },
-  { name: 'Performance', href: '/performance', icon: ChartBarIcon },
-  { name: 'Manual Sync', href: '/manual-sync', icon: ShieldCheckIcon },
-  { name: 'Security', href: '/security', icon: ShieldCheckIcon },
+  { 
+    name: 'Settings', 
+    icon: Cog6ToothIcon,
+    submenu: [
+      { name: 'General Settings', href: '/settings', icon: Cog6ToothIcon },
+      { name: 'Performance', href: '/performance', icon: ChartBarIcon },
+      { name: 'Manual Sync', href: '/manual-sync', icon: ShieldCheckIcon },
+      { name: 'Security', href: '/security', icon: ShieldCheckIcon },
+    ]
+  },
 ]
 
 export default function Layout({ children }: LayoutProps) {
   const location = useLocation()
+  const { isAuthenticated, isLoading, logout, user } = useAuth()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false)
+  const [stationsSubmenuOpen, setStationsSubmenuOpen] = useState(false)
+  const [settingsSubmenuOpen, setSettingsSubmenuOpen] = useState(false)
+
+  const handleLogout = async () => {
+    try {
+      await logout()
+    } catch (error) {
+      console.error('Logout error:', error)
+    }
+  }
 
   // Keyboard shortcut for toggling sidebar (Ctrl/Cmd + B)
   React.useEffect(() => {
@@ -53,6 +80,20 @@ export default function Layout({ children }: LayoutProps) {
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [desktopSidebarCollapsed])
+
+  // Redirect to login if not authenticated (except for login and auth-status pages)
+  if (!isLoading && !isAuthenticated && !['/login', '/auth-status', '/unauthorized'].includes(location.pathname)) {
+    return <Navigate to="/login" state={{ from: location }} replace />
+  }
+
+  // When not authenticated (e.g., on the login page), hide navigation and header
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-gray-50">
+        {children}
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -102,24 +143,92 @@ export default function Layout({ children }: LayoutProps) {
 
       {/* Bottom navigation for mobile/tablet */}
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 lg:hidden bottom-nav-height shadow-lg z-40">
-        <div className="flex justify-around h-full">
+        <div className="flex h-full overflow-x-auto scrollbar-hide">
           {navigation.map((item) => {
-            const isActive = location.pathname === item.href
-            return (
-              <Link
-                key={item.name}
-                to={item.href}
-                className={`flex flex-col items-center justify-center py-2 px-3 min-w-0 flex-1 h-full ${
-                  isActive
-                    ? 'text-primary-600 bg-primary-50'
-                    : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
-                } transition-colors duration-200`}
-              >
-                <item.icon className="h-6 w-6 mb-1" />
-                <span className="text-xs font-medium">{item.name}</span>
-              </Link>
-            )
+            if (item.submenu) {
+              // Handle submenus (stations or settings)
+              const isActive = item.submenu.some(subItem => location.pathname === subItem.href)
+              const isStations = item.name === 'Stations'
+              const submenuOpen = isStations ? stationsSubmenuOpen : settingsSubmenuOpen
+              const setSubmenuOpen = isStations ? setStationsSubmenuOpen : setSettingsSubmenuOpen
+              
+              return (
+                <div key={item.name} className="relative flex-shrink-0 min-w-[80px]">
+                  <button
+                    onClick={() => setSubmenuOpen(!submenuOpen)}
+                    className={`flex flex-col items-center justify-center py-2 px-2 w-full h-full ${
+                      isActive
+                        ? 'text-primary-600 bg-primary-50'
+                        : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+                    } transition-colors duration-200`}
+                    title={item.name}
+                  >
+                    <item.icon className="h-5 w-5 mb-1" />
+                    <span className="text-xs font-medium truncate">{item.name}</span>
+                  </button>
+                  
+                  {/* Submenu dropdown */}
+                  {submenuOpen && (
+                    <div className="absolute bottom-full left-0 right-0 mb-1 bg-white border border-gray-200 rounded-lg shadow-lg">
+                      {item.submenu.map((subItem) => {
+                        const isSubActive = location.pathname === subItem.href
+                        return (
+                          <Link
+                            key={subItem.name}
+                            to={subItem.href}
+                            onClick={() => setSubmenuOpen(false)}
+                            className={`flex items-center px-3 py-2 text-sm ${
+                              isSubActive
+                                ? 'text-primary-600 bg-primary-50'
+                                : 'text-gray-700 hover:text-primary-700 hover:bg-gray-50'
+                            } first:rounded-t-lg last:rounded-b-lg`}
+                          >
+                            <subItem.icon className="h-4 w-4 mr-2" />
+                            {subItem.name}
+                          </Link>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            } else {
+              // Handle regular navigation items
+              const isActive = location.pathname === item.href
+              return (
+                <Link
+                  key={item.name}
+                  to={item.href}
+                  className={`flex flex-col items-center justify-center py-2 px-2 flex-shrink-0 min-w-[80px] h-full ${
+                    isActive
+                      ? 'text-primary-600 bg-primary-50'
+                      : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+                  } transition-colors duration-200`}
+                >
+                  <item.icon className="h-5 w-5 mb-1" />
+                  <span className="text-xs font-medium truncate">{item.name}</span>
+                </Link>
+              )
+            }
           })}
+          {/* More button to show additional navigation items */}
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="flex flex-col items-center justify-center py-2 px-2 flex-shrink-0 min-w-[80px] h-full text-gray-500 hover:text-gray-700 hover:bg-gray-50 transition-colors duration-200"
+            title="More options"
+          >
+            <Bars3Icon className="h-5 w-5 mb-1" />
+            <span className="text-xs font-medium">More</span>
+          </button>
+          {/* Logout button */}
+          <button
+            onClick={handleLogout}
+            className="flex flex-col items-center justify-center py-2 px-2 flex-shrink-0 min-w-[80px] h-full text-red-600 hover:text-red-700 hover:bg-red-50 transition-colors duration-200"
+            title="Logout"
+          >
+            <ArrowRightOnRectangleIcon className="h-5 w-5 mb-1" />
+            <span className="text-xs font-medium">Logout</span>
+          </button>
         </div>
       </nav>
 
@@ -165,24 +274,91 @@ export default function Layout({ children }: LayoutProps) {
                     <li>
                       <ul role="list" className="-mx-2 space-y-1">
                         {navigation.map((item) => {
-                          const isActive = location.pathname === item.href
-                          return (
-                            <li key={item.name}>
-                              <Link
-                                to={item.href}
-                                onClick={() => setSidebarOpen(false)}
-                                className={`group flex gap-x-3 rounded-md p-2 text-sm leading-6 font-semibold ${
-                                  isActive
-                                    ? 'bg-primary-100 text-primary-700'
-                                    : 'text-gray-700 hover:text-primary-700 hover:bg-gray-50'
-                                }`}
-                              >
-                                <item.icon className="h-6 w-6 shrink-0" />
-                                {item.name}
-                              </Link>
-                            </li>
-                          )
+                          if (item.submenu) {
+                            // Handle submenus (stations or settings)
+                            const isActive = item.submenu.some(subItem => location.pathname === subItem.href)
+                            const isStations = item.name === 'Stations'
+                            const submenuOpen = isStations ? stationsSubmenuOpen : settingsSubmenuOpen
+                            const setSubmenuOpen = isStations ? setStationsSubmenuOpen : setSettingsSubmenuOpen
+                            
+                            return (
+                              <li key={item.name}>
+                                <button
+                                  onClick={() => setSubmenuOpen(!submenuOpen)}
+                                  className={`group flex gap-x-3 rounded-md p-2 text-sm leading-6 font-semibold w-full text-left ${
+                                    isActive
+                                      ? 'bg-primary-100 text-primary-700'
+                                      : 'text-gray-700 hover:text-primary-700 hover:bg-gray-50'
+                                  }`}
+                                >
+                                  <item.icon className="h-6 w-6 shrink-0" />
+                                  {item.name}
+                                  <ChevronDownIcon className={`h-4 w-4 ml-auto transition-transform ${submenuOpen ? 'rotate-180' : ''}`} />
+                                </button>
+                                
+                                {/* Submenu items */}
+                                {submenuOpen && (
+                                  <ul className="ml-6 mt-1 space-y-1">
+                                    {item.submenu.map((subItem) => {
+                                      const isSubActive = location.pathname === subItem.href
+                                      return (
+                                        <li key={subItem.name}>
+                                          <Link
+                                            to={subItem.href}
+                                            onClick={() => {
+                                              setSidebarOpen(false)
+                                              setSubmenuOpen(false)
+                                            }}
+                                            className={`group flex gap-x-3 rounded-md p-2 text-sm leading-6 font-medium ${
+                                              isSubActive
+                                                ? 'bg-primary-50 text-primary-600'
+                                                : 'text-gray-600 hover:text-primary-700 hover:bg-gray-50'
+                                            }`}
+                                          >
+                                            <subItem.icon className="h-5 w-5 shrink-0" />
+                                            {subItem.name}
+                                          </Link>
+                                        </li>
+                                      )
+                                    })}
+                                  </ul>
+                                )}
+                              </li>
+                            )
+                          } else {
+                            // Handle regular navigation items
+                            const isActive = location.pathname === item.href
+                            return (
+                              <li key={item.name}>
+                                <Link
+                                  to={item.href}
+                                  onClick={() => setSidebarOpen(false)}
+                                  className={`group flex gap-x-3 rounded-md p-2 text-sm leading-6 font-semibold ${
+                                    isActive
+                                      ? 'bg-primary-100 text-primary-700'
+                                      : 'text-gray-700 hover:text-primary-700 hover:bg-gray-50'
+                                  }`}
+                                >
+                                  <item.icon className="h-6 w-6 shrink-0" />
+                                  {item.name}
+                                </Link>
+                              </li>
+                            )
+                          }
                         })}
+                        {/* Logout button in mobile sidebar */}
+                        <li className="mt-4 pt-4 border-t border-gray-200">
+                          <button
+                            onClick={() => {
+                              setSidebarOpen(false)
+                              handleLogout()
+                            }}
+                            className="group flex gap-x-3 rounded-md p-2 text-sm leading-6 font-semibold text-red-600 hover:text-red-700 hover:bg-red-50 w-full"
+                          >
+                            <ArrowRightOnRectangleIcon className="h-6 w-6 shrink-0" />
+                            Logout
+                          </button>
+                        </li>
                       </ul>
                     </li>
                   </ul>
@@ -221,36 +397,123 @@ export default function Layout({ children }: LayoutProps) {
           </div>
           
           {/* Navigation Items */}
-          <div className="flex-1 px-4 py-4">
+          <div className="flex-1 px-4 py-4 overflow-y-auto scrollbar-hide">
             <div className="space-y-2">
               {navigation.map((item) => {
-                const isActive = location.pathname === item.href
-                return (
-                  <div key={item.name} className="relative group">
-                    <Link
-                      to={item.href}
-                      className={`flex items-center px-3 py-2 text-sm font-medium rounded-md transition-all duration-200 ${
-                        isActive
-                          ? 'bg-primary-100 text-primary-700'
-                          : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                      }`}
-                    >
-                      <item.icon className="h-5 w-5 shrink-0" />
-                      {!desktopSidebarCollapsed && (
-                        <span className="ml-3 transition-opacity duration-200">
+                if (item.submenu) {
+                  // Handle submenus (stations or settings)
+                            const isActive = item.submenu.some(subItem => location.pathname === subItem.href)
+                            const isStations = item.name === 'Stations'
+                            const submenuOpen = isStations ? stationsSubmenuOpen : settingsSubmenuOpen
+                            const setSubmenuOpen = isStations ? setStationsSubmenuOpen : setSettingsSubmenuOpen
+                  
+                  return (
+                    <div key={item.name} className="relative group">
+                      <button
+                        onClick={() => setSubmenuOpen(!submenuOpen)}
+                        className={`flex items-center px-3 py-2 text-sm font-medium rounded-md transition-all duration-200 w-full text-left ${
+                          isActive
+                            ? 'bg-primary-100 text-primary-700'
+                            : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                        }`}
+                      >
+                        <item.icon className="h-5 w-5 shrink-0" />
+                        {!desktopSidebarCollapsed && (
+                          <>
+                            <span className="ml-3 transition-opacity duration-200">
+                              {item.name}
+                            </span>
+                            <ChevronDownIcon className={`h-4 w-4 ml-auto transition-transform ${submenuOpen ? 'rotate-180' : ''}`} />
+                          </>
+                        )}
+                      </button>
+                      {desktopSidebarCollapsed && (
+                        <div className="sidebar-item-tooltip">
                           {item.name}
-                        </span>
+                        </div>
                       )}
-                    </Link>
-                    {desktopSidebarCollapsed && (
-                      <div className="sidebar-item-tooltip">
-                        {item.name}
-                      </div>
-                    )}
-                  </div>
-                )
+                      
+                      {/* Submenu items */}
+                      {submenuOpen && !desktopSidebarCollapsed && (
+                        <div className="ml-6 mt-1 space-y-1">
+                          {item.submenu.map((subItem) => {
+                            const isSubActive = location.pathname === subItem.href
+                            return (
+                              <Link
+                                key={subItem.name}
+                                to={subItem.href}
+                                className={`flex items-center px-3 py-2 text-sm font-medium rounded-md transition-all duration-200 ${
+                                  isSubActive
+                                    ? 'bg-primary-50 text-primary-600'
+                                    : 'text-gray-500 hover:bg-gray-50 hover:text-gray-700'
+                                }`}
+                              >
+                                <subItem.icon className="h-4 w-4 shrink-0" />
+                                <span className="ml-3">{subItem.name}</span>
+                              </Link>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                } else {
+                  // Handle regular navigation items
+                  const isActive = location.pathname === item.href
+                  return (
+                    <div key={item.name} className="relative group">
+                      <Link
+                        to={item.href}
+                        className={`flex items-center px-3 py-2 text-sm font-medium rounded-md transition-all duration-200 ${
+                          isActive
+                            ? 'bg-primary-100 text-primary-700'
+                            : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                        }`}
+                      >
+                        <item.icon className="h-5 w-5 shrink-0" />
+                        {!desktopSidebarCollapsed && (
+                          <span className="ml-3 transition-opacity duration-200">
+                            {item.name}
+                          </span>
+                        )}
+                      </Link>
+                      {desktopSidebarCollapsed && (
+                        <div className="sidebar-item-tooltip">
+                          {item.name}
+                        </div>
+                      )}
+                    </div>
+                  )
+                }
               })}
             </div>
+          </div>
+
+          {/* Logout section at bottom of desktop sidebar */}
+          <div className="px-4 py-4 border-t border-gray-200">
+            <div className="relative group">
+              <button
+                onClick={handleLogout}
+                className={`flex items-center px-3 py-2 text-sm font-medium rounded-md transition-all duration-200 w-full text-red-600 hover:text-red-700 hover:bg-red-50`}
+              >
+                <ArrowRightOnRectangleIcon className="h-5 w-5 shrink-0" />
+                {!desktopSidebarCollapsed && (
+                  <span className="ml-3 transition-opacity duration-200">
+                    Logout
+                  </span>
+                )}
+              </button>
+              {desktopSidebarCollapsed && (
+                <div className="sidebar-item-tooltip">
+                  Logout
+                </div>
+              )}
+            </div>
+            {!desktopSidebarCollapsed && user && (
+              <div className="mt-2 px-3 py-1 text-xs text-gray-500">
+                Logged in as: {user.username}
+              </div>
+            )}
           </div>
         </div>
       </nav>

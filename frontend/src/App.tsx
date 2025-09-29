@@ -27,7 +27,7 @@ const LoginForm = lazy(() => import('./components/auth/LoginForm'))
 const AuthDemo = lazy(() => import('./pages/AuthDemo'))
 const Unauthorized = lazy(() => import('./pages/Unauthorized'))
 const PerformanceMonitoringDashboard = lazy(() => import('./components/PerformanceMonitoringDashboard'))
-// const SecurityDashboard = lazy(() => import('./components/SecurityDashboard'))
+const Security = lazy(() => import('./pages/Security'))
 const ProtectedRoute = lazy(() => import('./components/auth/ProtectedRoute'))
 
 // Loading component for Suspense fallback
@@ -68,8 +68,22 @@ function App() {
           <Layout>
             <Suspense fallback={<PageLoading />}>
               <Routes>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/dashboard" element={<Dashboard />} />
+                <Route 
+                  path="/" 
+                  element={
+                    <ProtectedRoute>
+                      <Dashboard />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/dashboard" 
+                  element={
+                    <ProtectedRoute>
+                      <Dashboard />
+                    </ProtectedRoute>
+                  } 
+                />
                 <Route 
                   path="/scan" 
                   element={
@@ -78,7 +92,14 @@ function App() {
                     </ProtectedRoute>
                   } 
                 />
-                <Route path="/inspections" element={<Inspections />} />
+                <Route 
+                  path="/inspections" 
+                  element={
+                    <ProtectedRoute requiredPermission="record_inspections">
+                      <Inspections />
+                    </ProtectedRoute>
+                  } 
+                />
                 <Route 
                   path="/settings" 
                   element={
@@ -129,13 +150,27 @@ function App() {
                 />
                 <Route path="/auth-status" element={<AuthStatus />} />
                 <Route path="/login" element={<LoginForm />} />
-                <Route path="/auth-demo" element={<AuthDemo />} />
+                <Route 
+                  path="/auth-demo" 
+                  element={
+                    <ProtectedRoute>
+                      <AuthDemo />
+                    </ProtectedRoute>
+                  } 
+                />
                 <Route path="/unauthorized" element={<Unauthorized />} />
-                <Route path="/performance" element={<PerformanceMonitoringDashboard />} />
+                <Route 
+                  path="/performance" 
+                  element={
+                    <ProtectedRoute requiredRole="SYSTEM_ADMIN">
+                      <PerformanceMonitoringDashboard />
+                    </ProtectedRoute>
+                  } 
+                />
                 <Route 
                   path="/manual-sync" 
                   element={
-                    <ProtectedRoute requiredRole="SYSTEM_ADMIN">
+                    <ProtectedRoute>
                       <ManualSyncConsole />
                     </ProtectedRoute>
                   } 
@@ -148,14 +183,14 @@ function App() {
                     </ProtectedRoute>
                   } 
                 />
-                {/* <Route
+                <Route
                   path="/security"
                   element={
                     <ProtectedRoute requiredRole="SYSTEM_ADMIN">
-                      <SecurityDashboard />
+                      <Security />
                     </ProtectedRoute>
                   }
-                /> */}
+                />
               </Routes>
             </Suspense>
           </Layout>

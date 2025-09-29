@@ -53,6 +53,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const [selectedPallet, setSelectedPallet] = useState<PalletSummary | null>(null);
   const [showPalletDetails, setShowPalletDetails] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showCreateMOModal, setShowCreateMOModal] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isGeneratingSheet, setIsGeneratingSheet] = useState(false);
   const [statistics, setStatistics] = useState({
@@ -69,17 +70,18 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       setIsLoading(true);
       const data = await apiClient.get('/api/v1/pallets');
       if (data) {
-        setPallets(data.data || []);
+        const pallets = data.data?.pallets || [];
+        setPallets(pallets);
         
         // Calculate statistics
-        const stats = data.data?.reduce((acc: any, pallet: PalletSummary) => {
+        const stats = pallets.reduce((acc: any, pallet: PalletSummary) => {
           acc.totalPallets++;
           if (pallet.status === 'COMPLETE') acc.completePallets++;
           if (pallet.status === 'OPEN') acc.openPallets++;
           acc.totalPanels += pallet.panelCount;
           acc.totalWattage += pallet.totalWattage;
           return acc;
-        }, { totalPallets: 0, completePallets: 0, openPallets: 0, totalPanels: 0, totalWattage: 0 }) || {};
+        }, { totalPallets: 0, completePallets: 0, openPallets: 0, totalPanels: 0, totalWattage: 0 });
         
         setStatistics(stats);
       }
@@ -212,6 +214,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
           <div className="flex space-x-3">
             <Button
               variant="outline"
+              title="Refresh the pallet list to get the latest data"
               onClick={loadPallets}
               disabled={isLoading}
             >
@@ -220,17 +223,27 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
             </Button>
             <Button
               variant="outline"
+              title="Automatically generate new pallets based on manufacturing orders"
               onClick={triggerAutomaticGeneration}
             >
               <ArrowPathIcon className="h-4 w-4 mr-2" />
               Auto Generate
             </Button>
             <Button
-              variant="primary"
+              variant="outline"
+              title="Create a new pallet for an existing manufacturing order"
               onClick={() => setShowCreateModal(true)}
             >
               <PlusIcon className="h-4 w-4 mr-2" />
-              Create Manual
+              Create Pallet
+            </Button>
+            <Button
+              variant="primary"
+              title="Create a new manufacturing order"
+              onClick={() => setShowCreateMOModal(true)}
+            >
+              <PlusIcon className="h-4 w-4 mr-2" />
+              Create Order
             </Button>
           </div>
         </div>
@@ -270,16 +283,22 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                     <div className="text-sm">{pallet.qualityPassRate}%</div>
                   </td>
                   <td className="py-3 px-4">
-                    <StatusIndicator 
-                      status={pallet.status === 'COMPLETE' ? 'success' : pallet.status === 'OPEN' ? 'warning' : 'info'}
-                      text={pallet.status}
-                    />
+                    <div className="flex items-center space-x-2">
+                      <StatusIndicator 
+                        status={pallet.status}
+                        size="md"
+                      />
+                      <span className="text-sm font-medium text-gray-900">
+                        {pallet.status}
+                      </span>
+                    </div>
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex space-x-2">
                       <Button
                         variant="outline"
                         size="sm"
+                        title="View pallet details and information"
                         onClick={() => {
                           setSelectedPallet(pallet);
                           setShowPalletDetails(true);
@@ -290,6 +309,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                       <Button
                         variant="outline"
                         size="sm"
+                        title="Generate and download pallet sheet"
                         onClick={() => generatePalletSheet(pallet.id)}
                         disabled={isGeneratingSheet}
                       >
@@ -354,10 +374,15 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
               </div>
               <div>
                 <p className="text-sm text-gray-600">Status</p>
-                <StatusIndicator 
-                  status={selectedPallet.status === 'COMPLETE' ? 'success' : 'warning'}
-                  text={selectedPallet.status}
-                />
+                <div className="flex items-center space-x-2">
+                  <StatusIndicator 
+                    status={selectedPallet.status}
+                    size="md"
+                  />
+                  <span className="font-semibold text-gray-900">
+                    {selectedPallet.status}
+                  </span>
+                </div>
               </div>
               <div>
                 <p className="text-sm text-gray-600">Created</p>
@@ -368,6 +393,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
             <div className="pt-4 border-t">
               <Button
                 variant="primary"
+                title="Generate and download a printable pallet sheet with all pallet information"
                 onClick={() => generatePalletSheet(selectedPallet.id)}
                 disabled={isGeneratingSheet}
                 className="w-full"
@@ -388,6 +414,16 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
         onClose={() => setShowCreateModal(false)}
         manufacturingOrders={manufacturingOrders}
         onPalletCreated={loadPallets}
+      />
+
+      {/* Create Manufacturing Order Modal */}
+      <CreateManufacturingOrderModal
+        isOpen={showCreateMOModal}
+        onClose={() => setShowCreateMOModal(false)}
+        onOrderCreated={() => {
+          loadManufacturingOrders();
+          setShowCreateMOModal(false);
+        }}
       />
     </div>
   );
@@ -510,3 +546,163 @@ function ManualPalletCreationModal({
     </Modal>
   );
 }
+
+// Create Manufacturing Order Modal Component
+interface CreateManufacturingOrderModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onOrderCreated: () => void;
+}
+
+function CreateManufacturingOrderModal({ 
+  isOpen, 
+  onClose, 
+  onOrderCreated 
+}: CreateManufacturingOrderModalProps) {
+  const [orderNumber, setOrderNumber] = useState('');
+  const [panelType, setPanelType] = useState('');
+  const [targetQuantity, setTargetQuantity] = useState<string>('');
+  const [isCreating, setIsCreating] = useState(false);
+
+  // Auto-generate order number when modal opens
+  useEffect(() => {
+    if (isOpen) {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = String(now.getMonth() + 1).padStart(2, '0');
+      const day = String(now.getDate()).padStart(2, '0');
+      const time = String(now.getTime()).slice(-6); // Last 6 digits of timestamp
+      const generatedOrderNumber = `MO-${year}${month}${day}-${time}`;
+      setOrderNumber(generatedOrderNumber);
+    }
+  }, [isOpen]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const quantity = parseInt(targetQuantity);
+    
+    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0) return;
+
+    try {
+      setIsCreating(true);
+      const response = await apiClient.createManufacturingOrder({
+        order_number: orderNumber,
+        panel_type: panelType,
+        target_quantity: quantity,
+        status: 'PENDING'
+      });
+      
+      if (response.success) {
+        onOrderCreated();
+        setOrderNumber('');
+        setPanelType('');
+        setTargetQuantity('');
+      }
+    } catch (error) {
+      console.error('Failed to create manufacturing order:', error);
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Create Manufacturing Order"
+      size="md"
+    >
+      <div className="max-h-96 overflow-y-auto">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Order Number
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={orderNumber}
+                onChange={(e) => setOrderNumber(e.target.value)}
+                className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="e.g., MO-2024-001"
+                required
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const now = new Date();
+                  const year = now.getFullYear();
+                  const month = String(now.getMonth() + 1).padStart(2, '0');
+                  const day = String(now.getDate()).padStart(2, '0');
+                  const time = String(now.getTime()).slice(-6);
+                  const generatedOrderNumber = `MO-${year}${month}${day}-${time}`;
+                  setOrderNumber(generatedOrderNumber);
+                }}
+                title="Generate a new order number"
+              >
+                🔄
+              </Button>
+            </div>
+            <p className="text-xs text-gray-500 mt-1">Order number is auto-generated but can be edited if needed</p>
+          </div>
+          
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Panel Type
+            </label>
+            <select
+              value={panelType}
+              onChange={(e) => setPanelType(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              required
+            >
+              <option value="">Select Panel Type</option>
+              <option value="Mono-crystalline">Mono-crystalline</option>
+              <option value="Poly-crystalline">Poly-crystalline</option>
+              <option value="Thin-film">Thin-film</option>
+              <option value="Bifacial">Bifacial</option>
+            </select>
+          </div>
+          
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Target Quantity
+            </label>
+            <input
+              type="number"
+              value={targetQuantity}
+              onChange={(e) => setTargetQuantity(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="e.g., 1000"
+              min="1"
+              required
+            />
+          </div>
+          
+          <div className="flex space-x-3 pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onClose}
+              className="flex-1"
+              disabled={isCreating}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              className="flex-1"
+              disabled={isCreating}
+            >
+              {isCreating ? 'Creating...' : 'Create Order'}
+            </Button>
+          </div>
+        </form>
+      </div>
+    </Modal>
+  );
+}
+

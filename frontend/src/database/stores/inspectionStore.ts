@@ -1,4 +1,5 @@
-import { db, Inspection, withErrorHandling } from '../config';
+import { db, withErrorHandling } from '../config';
+import type { Inspection } from '../config';
 
 export interface InspectionFilters {
   panelId?: number;

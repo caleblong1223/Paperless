@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SyncStatusIndicator } from '../SyncStatusIndicator';
 import { useBackgroundSync } from '../../../hooks/useBackgroundSync';
-import { SyncQueue } from '../../../database/config';
+import type { SyncQueue } from '../../../database/config';
 
 // Mock the useBackgroundSync hook
 jest.mock('../../../hooks/useBackgroundSync');

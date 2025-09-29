@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Panel, Inspection, SyncQueue, db } from '../database/config';
+import { db } from '../database/config';
+import type { Panel, Inspection, SyncQueue } from '../database/config';
 import PanelStore from '../database/stores/panelStore';
 import InspectionStore from '../database/stores/inspectionStore';
 import SyncQueueStore from '../database/stores/syncQueueStore';

@@ -49,6 +49,15 @@
     scroll-behavior: smooth;
   }
   
+  /* Hide scrollbar while maintaining scroll functionality */
+  .scrollbar-hide {
+    -ms-overflow-style: none;  /* Internet Explorer 10+ */
+    scrollbar-width: none;  /* Firefox */
+  }
+  .scrollbar-hide::-webkit-scrollbar { 
+    display: none;  /* Safari and Chrome */
+  }
+  
   /* Mobile bottom navigation spacing */
   .mobile-content {
     padding-bottom: 8rem !important; /* 128px - extra safe padding for bottom nav */
@@ -227,6 +236,7 @@
   /* Improved sidebar positioning */
   .sidebar-desktop {
     @apply fixed left-0 top-16 bottom-0 bg-white border-r border-gray-200 shadow-lg;
+    -webkit-overflow-scrolling: touch;
   }
 
   /* Content area adjustments */

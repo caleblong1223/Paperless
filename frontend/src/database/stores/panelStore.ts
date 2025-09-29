@@ -1,4 +1,5 @@
-import { db, Panel, withErrorHandling } from '../config';
+import { db, withErrorHandling } from '../config';
+import type { Panel } from '../config';
 
 export interface PanelFilters {
   status?: Panel['status'];

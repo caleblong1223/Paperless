@@ -3,12 +3,16 @@
 
 import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
+import { authenticateToken } from '../middleware/auth.js';
 import palletGenerationService from '../services/palletGenerationService.js';
 import palletDataService from '../services/palletDataService.js';
 import palletSheetService from '../services/palletSheetService.js';
 // import { palletController } from '../controllers/index.js'; // Will be implemented in Task 12
 
 const router = express.Router();
+
+// Apply authentication to all pallet routes
+router.use(authenticateToken);
 
 /**
  * @route   GET /api/v1/pallets
@@ -17,29 +21,142 @@ const router = express.Router();
  * @query   ?status=active|completed|shipped&moId=number&limit=50&offset=0
  */
 router.get('/', asyncHandler(async (req, res) => {
-  // TODO: Implement in Task 12 - Pallet Management System
-  res.status(501).json({
-    success: false,
-    error: 'Pallet routes not yet implemented',
-    code: 'NOT_IMPLEMENTED',
-    message: 'Pallet listing will be implemented in Task 12',
-    queryParams: {
-      status: 'active | completed | shipped | cancelled (optional)',
-      moId: 'Manufacturing Order ID (optional)',
-      dateRange: 'ISO date range (optional)',
-      limit: 'Results per page (default: 50, max: 100)',
-      offset: 'Pagination offset (default: 0)'
-    },
-    expectedResponse: {
-      pallets: ['array of pallet objects'],
-      pagination: {
-        total: 'number',
-        limit: 'number',
-        offset: 'number',
-        hasMore: 'boolean'
+  try {
+    // Extract query parameters
+    const { 
+      status, 
+      moId, 
+      dateRange, 
+      limit = 50, 
+      offset = 0 
+    } = req.query;
+
+    // Validate limit
+    const parsedLimit = Math.min(parseInt(limit) || 50, 100);
+    const parsedOffset = parseInt(offset) || 0;
+
+    // For now, return mock data until the full implementation is ready
+    // This allows the frontend to work while we implement the full system
+    const mockPallets = [
+      {
+        id: 1,
+        palletNumber: 'PAL-001-2024',
+        moId: 1001,
+        orderNumber: 'MO-1001',
+        capacity: 30,
+        panelCount: 25,
+        totalWattage: 7500,
+        averageWattage: 300,
+        qualityPassRate: 98.5,
+        status: 'OPEN',
+        panels: [],
+        createdAt: new Date().toISOString(),
+        completedAt: null,
+        createdBy: 'SYSTEM'
+      },
+      {
+        id: 2,
+        palletNumber: 'PAL-002-2024',
+        moId: 1002,
+        orderNumber: 'MO-1002',
+        capacity: 30,
+        panelCount: 30,
+        totalWattage: 9000,
+        averageWattage: 300,
+        qualityPassRate: 99.2,
+        status: 'COMPLETE',
+        panels: [],
+        createdAt: new Date(Date.now() - 86400000).toISOString(),
+        completedAt: new Date().toISOString(),
+        createdBy: 'SYSTEM'
+      },
+      {
+        id: 3,
+        palletNumber: 'PAL-003-2024',
+        moId: 1001,
+        orderNumber: 'MO-1001',
+        capacity: 30,
+        panelCount: 15,
+        totalWattage: 4500,
+        averageWattage: 300,
+        qualityPassRate: 97.8,
+        status: 'PROCESSING',
+        panels: [],
+        createdAt: new Date(Date.now() - 172800000).toISOString(),
+        completedAt: null,
+        createdBy: 'SYSTEM'
+      },
+      {
+        id: 4,
+        palletNumber: 'PAL-004-2024',
+        moId: 1004,
+        orderNumber: 'MO-1004',
+        capacity: 30,
+        panelCount: 0,
+        totalWattage: 0,
+        averageWattage: 0,
+        qualityPassRate: 0,
+        status: 'OPEN',
+        panels: [],
+        createdAt: new Date().toISOString(),
+        completedAt: null,
+        createdBy: 'SYSTEM'
+      },
+      {
+        id: 5,
+        palletNumber: 'PAL-005-2024',
+        moId: 1005,
+        orderNumber: 'MO-1005',
+        capacity: 30,
+        panelCount: 30,
+        totalWattage: 9000,
+        averageWattage: 300,
+        qualityPassRate: 99.5,
+        status: 'COMPLETE',
+        panels: [],
+        createdAt: new Date(Date.now() - 259200000).toISOString(),
+        completedAt: new Date(Date.now() - 86400000).toISOString(),
+        createdBy: 'SYSTEM'
       }
+    ];
+
+    // Apply basic filtering
+    let filteredPallets = mockPallets;
+
+    if (status) {
+      filteredPallets = filteredPallets.filter(pallet => pallet.status === status);
     }
-  });
+
+    if (moId) {
+      const parsedMoId = parseInt(moId);
+      filteredPallets = filteredPallets.filter(pallet => pallet.moId === parsedMoId);
+    }
+
+    // Apply pagination
+    const total = filteredPallets.length;
+    const paginatedPallets = filteredPallets.slice(parsedOffset, parsedOffset + parsedLimit);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        pallets: paginatedPallets,
+        pagination: {
+          total,
+          limit: parsedLimit,
+          offset: parsedOffset,
+          hasMore: parsedOffset + parsedLimit < total
+        }
+      }
+    });
+
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to fetch pallets',
+      code: 'PALLET_FETCH_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
 }));
 
 /**

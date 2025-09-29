@@ -5,7 +5,7 @@
  */
 
 import { ConflictResolutionService, ConflictDetectionResult, ConflictResolutionResult } from '../conflictResolutionService';
-import { InspectionData, ConflictRecord, ConflictResolutionStrategy } from '../../types/offline';
+import type { InspectionData, ConflictRecord, ConflictResolutionStrategy } from '../../types/offline';
 
 // Mock crypto for UUID generation
 const mockCrypto = {

@@ -6,7 +6,7 @@
  */
 
 import React, { useState } from 'react';
-import { OfflineState, OfflineError, OfflineWarning, OptimisticUpdate } from '../types/offline';
+import type { OfflineState, OfflineError, OfflineWarning, OptimisticUpdate } from '../types/offline';
 import { useOfflineState } from '../hooks/useOfflineState';
 
 interface OfflineStatusPanelProps {

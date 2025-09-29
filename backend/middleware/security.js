@@ -16,7 +16,7 @@ export const helmetConfig = helmet({
     directives: {
       defaultSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'"], // Allow inline styles for PWA
-      scriptSrc: ["'self'", "'unsafe-inline'"], // Allow inline scripts for PWA
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"], // Allow inline scripts and eval for PWA/dev
       imgSrc: ["'self'", "data:", "blob:"], // Allow data URIs for PWA
       connectSrc: ["'self'", "ws:", "wss:"], // Allow WebSocket connections
       fontSrc: ["'self'", "data:"],

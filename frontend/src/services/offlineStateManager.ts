@@ -5,7 +5,7 @@
  * Provides offline indicators, queue status, manual sync controls, and graceful degradation.
  */
 
-import { NetworkStatus, SyncStats, InspectionData } from '../types/offline';
+import type { NetworkStatus, SyncStats, InspectionData } from '../types/offline';
 import { networkService } from './networkService';
 import { backgroundSyncService } from './backgroundSyncService';
 import { offlineDB } from './offlineDatabase';

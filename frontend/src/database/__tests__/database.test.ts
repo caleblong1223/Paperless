@@ -1,4 +1,7 @@
-import { db, dbUtils, checkDatabaseHealth, PanelStore, InspectionStore, SyncQueueStore } from '../stores';
+import { db, dbUtils, checkDatabaseHealth } from '../config';
+import PanelStore from '../stores/panelStore';
+import InspectionStore from '../stores/inspectionStore';
+import SyncQueueStore from '../stores/syncQueueStore';
 
 // Test data
 const testPanel = {

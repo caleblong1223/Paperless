@@ -22,7 +22,7 @@ class ManufacturingOrderController {
 
       const newMO = await manufacturingOrderService.createManufacturingOrder(moData);
 
-      this.logger.info('Manufacturing order created via API', {
+      manufacturingLogger.info('Manufacturing order created via API', {
         order_number: newMO.order_number,
         panel_type: newMO.panel_type,
         target_quantity: newMO.target_quantity,
@@ -36,7 +36,7 @@ class ManufacturingOrderController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to create manufacturing order via API', {
+      manufacturingLogger.error('Failed to create manufacturing order via API', {
         error: error.message,
         userId: req.user?.id,
         body: req.body
@@ -166,7 +166,7 @@ class ManufacturingOrderController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get manufacturing orders via API', {
+      manufacturingLogger.error('Failed to get manufacturing orders via API', {
         error: error.message,
         query: req.query,
         userId: req.user?.id

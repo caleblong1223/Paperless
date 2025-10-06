@@ -5,36 +5,36 @@
 -- Create security_events table
 CREATE TABLE IF NOT EXISTS security_events (
   id SERIAL PRIMARY KEY,
-  event_type VARCHAR(50) NOT NULL,
+  event_type audit_event_type NOT NULL,
   severity VARCHAR(20) NOT NULL DEFAULT 'medium',
   source VARCHAR(20) NOT NULL DEFAULT 'system',
   correlation_id VARCHAR(64),
   session_id VARCHAR(64),
-  user_id INTEGER,
+  user_id UUID,
   ip_address INET,
   user_agent TEXT,
   event_data JSONB,
   metadata JSONB,
-  timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  event_timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 -- Create indexes for optimal query performance
 CREATE INDEX IF NOT EXISTS idx_security_events_type ON security_events(event_type);
 CREATE INDEX IF NOT EXISTS idx_security_events_severity ON security_events(severity);
-CREATE INDEX IF NOT EXISTS idx_security_events_timestamp ON security_events(timestamp);
+CREATE INDEX IF NOT EXISTS idx_security_events_timestamp ON security_events(event_timestamp);
 CREATE INDEX IF NOT EXISTS idx_security_events_correlation_id ON security_events(correlation_id);
 CREATE INDEX IF NOT EXISTS idx_security_events_user_id ON security_events(user_id);
 CREATE INDEX IF NOT EXISTS idx_security_events_source ON security_events(source);
 
 -- Create composite indexes for common query patterns
 CREATE INDEX IF NOT EXISTS idx_security_events_type_severity ON security_events(event_type, severity);
-CREATE INDEX IF NOT EXISTS idx_security_events_type_timestamp ON security_events(event_type, timestamp);
-CREATE INDEX IF NOT EXISTS idx_security_events_severity_timestamp ON security_events(severity, timestamp);
-CREATE INDEX IF NOT EXISTS idx_security_events_user_timestamp ON security_events(user_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_security_events_type_timestamp ON security_events(event_type, event_timestamp);
+CREATE INDEX IF NOT EXISTS idx_security_events_severity_timestamp ON security_events(severity, event_timestamp);
+CREATE INDEX IF NOT EXISTS idx_security_events_user_timestamp ON security_events(user_id, event_timestamp);
 
 -- Create partial indexes for high-severity events (most important for monitoring)
-CREATE INDEX IF NOT EXISTS idx_security_events_high_severity ON security_events(timestamp) 
+CREATE INDEX IF NOT EXISTS idx_security_events_high_severity ON security_events(event_timestamp) 
   WHERE severity IN ('high', 'critical');
 
 -- Create index for JSONB queries on event_data
@@ -52,16 +52,7 @@ ALTER TABLE security_events
   ADD CONSTRAINT chk_security_events_source 
   CHECK (source IN ('user', 'system', 'external', 'automated'));
 
-ALTER TABLE security_events 
-  ADD CONSTRAINT chk_security_events_event_type 
-  CHECK (event_type IN (
-    'auth_success', 'auth_failure', 'auth_lockout', 'auth_timeout', 'auth_logout',
-    'manufacturing_access', 'manufacturing_modification', 'manufacturing_deletion', 'manufacturing_export',
-    'data_read', 'data_write', 'data_delete', 'data_export', 'data_import',
-    'threat_detected', 'threat_blocked', 'threat_escalated',
-    'system_startup', 'system_shutdown', 'system_error', 'system_warning',
-    'compliance_check', 'compliance_violation', 'compliance_report'
-  ));
+-- Event type constraint is handled by the audit_event_type enum
 
 -- Add foreign key constraint to users table if it exists
 DO $$
@@ -82,12 +73,12 @@ SELECT
   source,
   correlation_id,
   user_id,
-  timestamp,
+  event_timestamp,
   event_data,
   metadata
 FROM security_events
 WHERE severity IN ('high', 'critical')
-ORDER BY timestamp DESC;
+ORDER BY event_timestamp DESC;
 
 -- Create view for recent security events (last 24 hours)
 CREATE OR REPLACE VIEW recent_security_events AS
@@ -98,12 +89,12 @@ SELECT
   source,
   correlation_id,
   user_id,
-  timestamp,
+  event_timestamp,
   event_data,
   metadata
 FROM security_events
-WHERE timestamp >= NOW() - INTERVAL '24 hours'
-ORDER BY timestamp DESC;
+WHERE event_timestamp >= NOW() - INTERVAL '24 hours'
+ORDER BY event_timestamp DESC;
 
 -- Create view for authentication events
 CREATE OR REPLACE VIEW authentication_events AS
@@ -116,12 +107,12 @@ SELECT
   session_id,
   user_id,
   ip_address,
-  timestamp,
+  event_timestamp,
   event_data,
   metadata
 FROM security_events
-WHERE event_type LIKE 'auth_%'
-ORDER BY timestamp DESC;
+WHERE event_type::TEXT LIKE 'auth_%'
+ORDER BY event_timestamp DESC;
 
 -- Create view for manufacturing events
 CREATE OR REPLACE VIEW manufacturing_events AS
@@ -132,12 +123,12 @@ SELECT
   source,
   correlation_id,
   user_id,
-  timestamp,
+  event_timestamp,
   event_data,
   metadata
 FROM security_events
-WHERE event_type LIKE 'manufacturing_%'
-ORDER BY timestamp DESC;
+WHERE event_type::TEXT LIKE 'manufacturing_%'
+ORDER BY event_timestamp DESC;
 
 -- Create view for threat events
 CREATE OR REPLACE VIEW threat_events AS
@@ -148,19 +139,19 @@ SELECT
   source,
   correlation_id,
   user_id,
-  timestamp,
+  event_timestamp,
   event_data,
   metadata
 FROM security_events
-WHERE event_type LIKE 'threat_%'
-ORDER BY timestamp DESC;
+WHERE event_type::TEXT LIKE 'threat_%'
+ORDER BY event_timestamp DESC;
 
 -- Create function to get security event statistics
 CREATE OR REPLACE FUNCTION get_security_event_stats(
   time_range INTERVAL DEFAULT INTERVAL '24 hours'
 )
 RETURNS TABLE (
-  event_type VARCHAR(50),
+  event_type audit_event_type,
   severity VARCHAR(20),
   source VARCHAR(20),
   event_count BIGINT,
@@ -174,10 +165,10 @@ BEGIN
     se.severity,
     se.source,
     COUNT(*)::BIGINT as event_count,
-    MIN(se.timestamp) as first_occurrence,
-    MAX(se.timestamp) as last_occurrence
+    MIN(se.event_timestamp) as first_occurrence,
+    MAX(se.event_timestamp) as last_occurrence
   FROM security_events se
-  WHERE se.timestamp >= NOW() - time_range
+  WHERE se.event_timestamp >= NOW() - time_range
   GROUP BY se.event_type, se.severity, se.source
   ORDER BY event_count DESC;
 END;
@@ -192,7 +183,7 @@ DECLARE
   deleted_count INTEGER;
 BEGIN
   DELETE FROM security_events
-  WHERE timestamp < NOW() - INTERVAL '1 day' * retention_days;
+  WHERE event_timestamp < NOW() - INTERVAL '1 day' * retention_days;
   
   GET DIAGNOSTICS deleted_count = ROW_COUNT;
   
@@ -206,12 +197,12 @@ CREATE OR REPLACE FUNCTION get_security_events_by_correlation(
 )
 RETURNS TABLE (
   id INTEGER,
-  event_type VARCHAR(50),
+  event_type audit_event_type,
   severity VARCHAR(20),
   source VARCHAR(20),
   session_id VARCHAR(64),
-  user_id INTEGER,
-  timestamp TIMESTAMP WITH TIME ZONE,
+  user_id UUID,
+  event_timestamp TIMESTAMP WITH TIME ZONE,
   event_data JSONB,
   metadata JSONB
 ) AS $$
@@ -224,22 +215,22 @@ BEGIN
     se.source,
     se.session_id,
     se.user_id,
-    se.timestamp,
+    se.event_timestamp,
     se.event_data,
     se.metadata
   FROM security_events se
   WHERE se.correlation_id = correlation_id_param
-  ORDER BY se.timestamp ASC;
+  ORDER BY se.event_timestamp ASC;
 END;
 $$ LANGUAGE plpgsql;
 
 -- Create function to get user security activity
 CREATE OR REPLACE FUNCTION get_user_security_activity(
-  user_id_param INTEGER,
+  user_id_param UUID,
   days_back INTEGER DEFAULT 30
 )
 RETURNS TABLE (
-  event_type VARCHAR(50),
+  event_type audit_event_type,
   severity VARCHAR(20),
   source VARCHAR(20),
   event_count BIGINT,
@@ -252,28 +243,34 @@ BEGIN
     se.severity,
     se.source,
     COUNT(*)::BIGINT as event_count,
-    MAX(se.timestamp) as last_occurrence
+    MAX(se.event_timestamp) as last_occurrence
   FROM security_events se
   WHERE se.user_id = user_id_param
-    AND se.timestamp >= NOW() - INTERVAL '1 day' * days_back
+    AND se.event_timestamp >= NOW() - INTERVAL '1 day' * days_back
   GROUP BY se.event_type, se.severity, se.source
   ORDER BY event_count DESC;
 END;
 $$ LANGUAGE plpgsql;
 
--- Grant appropriate permissions
-GRANT SELECT, INSERT ON security_events TO authenticated_users;
-GRANT SELECT ON high_priority_security_events TO authenticated_users;
-GRANT SELECT ON recent_security_events TO authenticated_users;
-GRANT SELECT ON authentication_events TO authenticated_users;
-GRANT SELECT ON manufacturing_events TO authenticated_users;
-GRANT SELECT ON threat_events TO authenticated_users;
-GRANT EXECUTE ON FUNCTION get_security_event_stats(INTERVAL) TO authenticated_users;
-GRANT EXECUTE ON FUNCTION get_security_events_by_correlation(VARCHAR) TO authenticated_users;
-GRANT EXECUTE ON FUNCTION get_user_security_activity(INTEGER, INTEGER) TO authenticated_users;
-
--- Only allow cleanup function to be executed by database administrators
-GRANT EXECUTE ON FUNCTION cleanup_old_security_events(INTEGER) TO database_admin;
+-- Grant appropriate permissions (conditional - only if roles exist)
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated_users') THEN
+    GRANT SELECT, INSERT ON security_events TO authenticated_users;
+    GRANT SELECT ON high_priority_security_events TO authenticated_users;
+    GRANT SELECT ON recent_security_events TO authenticated_users;
+    GRANT SELECT ON authentication_events TO authenticated_users;
+    GRANT SELECT ON manufacturing_events TO authenticated_users;
+    GRANT SELECT ON threat_events TO authenticated_users;
+    GRANT EXECUTE ON FUNCTION get_security_event_stats(INTERVAL) TO authenticated_users;
+    GRANT EXECUTE ON FUNCTION get_security_events_by_correlation(VARCHAR) TO authenticated_users;
+    GRANT EXECUTE ON FUNCTION get_user_security_activity(UUID, INTEGER) TO authenticated_users;
+  END IF;
+  
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'database_admin') THEN
+    GRANT EXECUTE ON FUNCTION cleanup_old_security_events(INTEGER) TO database_admin;
+  END IF;
+END $$;
 
 -- Add comments for documentation
 COMMENT ON TABLE security_events IS 'Comprehensive security event tracking for real-time monitoring and audit compliance';
@@ -309,7 +306,7 @@ INSERT INTO security_events (
   event_data, 
   metadata
 ) VALUES (
-  'system_startup',
+  'SYSTEM_STARTUP',
   'low',
   'system',
   'migration-014-' || EXTRACT(EPOCH FROM NOW())::BIGINT,

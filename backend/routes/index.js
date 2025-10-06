@@ -12,7 +12,6 @@ import barcodeRoutes from './barcode.js';
 import panelsRoutes from './panels.js';
 import stationsRoutes from './stations.js';
 import inspectionsRoutes from './inspections.js';
-import manufacturingOrdersRoutes from './manufacturing-orders.js';
 import palletsRoutes from './pallets.js';
 import station4Routes from './station4Routes.js';
 import apiRoutes from './api.js';

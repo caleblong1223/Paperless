@@ -222,6 +222,12 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 // Initialize database and start server
 const startServer = async () => {
   try {
+    // Auto-setup database (create if needed and run migrations)
+    console.log('Step 10: Running automatic database setup...');
+    const { setupDatabase } = await import('../database/scripts/auto-setup.js');
+    await setupDatabase();
+    console.log('✅ Database setup completed');
+    
     // Initialize database connection
     await databaseManager.initialize();
     

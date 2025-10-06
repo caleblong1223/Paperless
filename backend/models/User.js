@@ -30,7 +30,7 @@ export class User {
     this.last_login = data.last_login || null;
     this.token_version = data.token_version || 1;
     this.failed_login_attempts = data.failed_login_attempts || 0;
-    this.locked_until = data.locked_until || null;
+    this.is_locked = data.is_locked || false;
   }
 
   /**
@@ -109,7 +109,7 @@ export class User {
         INSERT INTO users (
           id, username, email, password_hash, role, station_assignments,
           is_active, created_at, updated_at, last_login, token_version,
-          failed_login_attempts, locked_until
+          failed_login_attempts, is_locked
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
         ) RETURNING *
@@ -128,7 +128,7 @@ export class User {
         userRecord.last_login,
         userRecord.token_version,
         userRecord.failed_login_attempts,
-        userRecord.locked_until
+        userRecord.is_locked
       ];
 
       const result = await databaseManager.query(query, values);
@@ -199,7 +199,20 @@ export class User {
       const userData = result.rows[0];
       // Parse JSON fields
       if (userData.station_assignments) {
-        userData.station_assignments = JSON.parse(userData.station_assignments);
+        // JSONB fields are already parsed by PostgreSQL, only parse if it's a string
+        if (userData.station_assignments && typeof userData.station_assignments === 'string') {
+          try {
+            userData.station_assignments = JSON.parse(userData.station_assignments);
+          } catch (parseError) {
+            manufacturingLogger.warn('Failed to parse station_assignments JSON', {
+              username,
+              station_assignments: userData.station_assignments,
+              error: parseError.message,
+              category: 'user_management'
+            });
+            userData.station_assignments = {};
+          }
+        }
       }
 
       return new User(userData);
@@ -243,7 +256,20 @@ export class User {
       const userData = result.rows[0];
       // Parse JSON fields
       if (userData.station_assignments) {
-        userData.station_assignments = JSON.parse(userData.station_assignments);
+        // JSONB fields are already parsed by PostgreSQL, only parse if it's a string
+        if (userData.station_assignments && typeof userData.station_assignments === 'string') {
+          try {
+            userData.station_assignments = JSON.parse(userData.station_assignments);
+          } catch (parseError) {
+            manufacturingLogger.warn('Failed to parse station_assignments JSON', {
+              username,
+              station_assignments: userData.station_assignments,
+              error: parseError.message,
+              category: 'user_management'
+            });
+            userData.station_assignments = {};
+          }
+        }
       }
 
       return new User(userData);
@@ -317,7 +343,20 @@ export class User {
       const userData = result.rows[0];
       // Parse JSON fields
       if (userData.station_assignments) {
-        userData.station_assignments = JSON.parse(userData.station_assignments);
+        // JSONB fields are already parsed by PostgreSQL, only parse if it's a string
+        if (userData.station_assignments && typeof userData.station_assignments === 'string') {
+          try {
+            userData.station_assignments = JSON.parse(userData.station_assignments);
+          } catch (parseError) {
+            manufacturingLogger.warn('Failed to parse station_assignments JSON', {
+              username,
+              station_assignments: userData.station_assignments,
+              error: parseError.message,
+              category: 'user_management'
+            });
+            userData.station_assignments = {};
+          }
+        }
       }
 
       return new User(userData);
@@ -397,16 +436,16 @@ export class User {
       }
 
       // Check if account is locked
-      if (user.locked_until && new Date(user.locked_until) > new Date()) {
+      if (user.is_locked) {
         manufacturingLogger.warn('Authentication attempt on locked account', {
           userId: user.id,
           username: user.username,
-          lockedUntil: user.locked_until,
+          isLocked: user.is_locked,
           category: 'authentication'
         });
         throw new AuthenticationError('Account is temporarily locked', {
           reason: 'account_locked',
-          lockedUntil: user.locked_until
+          isLocked: user.is_locked
         });
       }
 
@@ -456,14 +495,14 @@ export class User {
       const now = new Date().toISOString();
       const query = `
         UPDATE users 
-        SET last_login = $1, failed_login_attempts = 0, locked_until = NULL, updated_at = $2
+        SET last_login = $1, failed_login_attempts = 0, is_locked = false, updated_at = $2
         WHERE id = $3
       `;
       await databaseManager.query(query, [now, now, this.id]);
       
       this.last_login = now;
       this.failed_login_attempts = 0;
-      this.locked_until = null;
+      this.is_locked = false;
       this.updated_at = now;
     } catch (error) {
       manufacturingLogger.error('Failed to update login success', {
@@ -480,31 +519,30 @@ export class User {
   async _handleFailedLogin() {
     try {
       const maxAttempts = 5;
-      const lockoutDuration = 15 * 60 * 1000; // 15 minutes
       const newFailedAttempts = this.failed_login_attempts + 1;
       const now = new Date().toISOString();
 
-      let lockedUntil = null;
+      let isLocked = false;
       if (newFailedAttempts >= maxAttempts) {
-        lockedUntil = new Date(Date.now() + lockoutDuration).toISOString();
+        isLocked = true;
       }
 
       const query = `
         UPDATE users 
-        SET failed_login_attempts = $1, locked_until = $2, updated_at = $3
+        SET failed_login_attempts = $1, is_locked = $2, updated_at = $3
         WHERE id = $4
       `;
-      await databaseManager.query(query, [newFailedAttempts, lockedUntil, now, this.id]);
+      await databaseManager.query(query, [newFailedAttempts, isLocked, now, this.id]);
 
       this.failed_login_attempts = newFailedAttempts;
-      this.locked_until = lockedUntil;
+      this.is_locked = isLocked;
       this.updated_at = now;
 
       manufacturingLogger.warn('Failed login attempt recorded', {
         userId: this.id,
         username: this.username,
         attempts: newFailedAttempts,
-        isLocked: !!lockedUntil,
+        isLocked: isLocked,
         category: 'authentication'
       });
     } catch (error) {
@@ -802,7 +840,18 @@ export class User {
       // Parse JSON fields and create User instances
       const users = dataResult.rows.map(row => {
         if (row.station_assignments) {
-          row.station_assignments = JSON.parse(row.station_assignments);
+          // JSONB fields are already parsed by PostgreSQL, only parse if it's a string
+          if (row.station_assignments && typeof row.station_assignments === 'string') {
+            try {
+              row.station_assignments = JSON.parse(row.station_assignments);
+            } catch (parseError) {
+              manufacturingLogger.warn('Failed to parse station_assignments JSON in batch', {
+                error: parseError.message,
+                category: 'user_management'
+              });
+              row.station_assignments = {};
+            }
+          }
         }
         return new User(row);
       });
@@ -964,7 +1013,19 @@ export class User {
 
       // Parse JSON fields
       if (updatedData.station_assignments) {
-        updatedData.station_assignments = JSON.parse(updatedData.station_assignments);
+        // JSONB fields are already parsed by PostgreSQL, only parse if it's a string
+        if (updatedData.station_assignments && typeof updatedData.station_assignments === 'string') {
+          try {
+            updatedData.station_assignments = JSON.parse(updatedData.station_assignments);
+          } catch (parseError) {
+            manufacturingLogger.warn('Failed to parse station_assignments JSON in update', {
+              userId: this.id,
+              error: parseError.message,
+              category: 'user_management'
+            });
+            updatedData.station_assignments = {};
+          }
+        }
       }
 
       // Update local instance

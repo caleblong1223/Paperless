@@ -60,3 +60,15 @@ backend/
 - **Validation**: Express-validator with barcode format validation
 - **Logging**: Morgan with manufacturing-specific logging
 - **Real-time**: Socket.io for station updates
+
+
+
+Role	Username	Password
+System Admin	admin	admin123
+Production Manager	manager	manager123
+Station Inspector	inspector1	inspector123
+Station Inspector	inspector2	inspector123
+Station Inspector	inspector3	inspector123
+Station Operator	operator1	operator123
+Station Operator	operator2	operator123
+Station Operator	operator3	operator123

@@ -93,7 +93,7 @@ ALTER TABLE panels ADD CONSTRAINT fk_panels_last_updated_by
 
 -- Add validation constraints
 ALTER TABLE panels ADD CONSTRAINT check_barcode_format 
-    CHECK (barcode ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{5}$');
+    CHECK (barcode ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4}$');
 
 ALTER TABLE panels ADD CONSTRAINT check_barcode_length 
     CHECK (char_length(barcode) = 13);
@@ -156,7 +156,7 @@ RETURNS TABLE(
 ) AS $$
 BEGIN
     -- Validate barcode format
-    IF NOT (barcode_input ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{5}$') THEN
+    IF NOT (barcode_input ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4}$') THEN
         RAISE EXCEPTION 'Invalid barcode format: %', barcode_input;
     END IF;
     

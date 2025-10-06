@@ -6,6 +6,15 @@
 -- test datasets for the solar panel production tracking system.
 
 -- ============================================================================
+-- TEMPORARILY DISABLE AUDIT TRIGGERS FOR INTEGER-BASED TABLES
+-- ============================================================================
+
+-- Disable audit triggers for tables with INTEGER IDs to avoid casting issues
+ALTER TABLE manufacturing_orders DISABLE TRIGGER trigger_audit_manufacturing_orders;
+ALTER TABLE stations DISABLE TRIGGER trigger_audit_stations;
+ALTER TABLE pallets DISABLE TRIGGER trigger_audit_pallets;
+
+-- ============================================================================
 -- INITIAL USER DATA
 -- ============================================================================
 
@@ -25,10 +34,10 @@ INSERT INTO users (
     '550e8400-e29b-41d4-a716-446655440001',
     'admin',
     'admin@solarpanel.com',
-    '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4J/HS.iK2G', -- password: admin123
+    '$2b$12$mUKTpLIjtD7sb/EAL9dRk.wMV9muWwb7QA.Vx63x9JcrJ5a1iPbWe', -- password: admin123
     'System',
     'Administrator',
-    'ADMIN',
+    'SYSTEM_ADMIN',
     true,
     CURRENT_TIMESTAMP,
     CURRENT_TIMESTAMP
@@ -50,10 +59,10 @@ INSERT INTO users (
     '550e8400-e29b-41d4-a716-446655440002',
     'manager',
     'manager@solarpanel.com',
-    '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4J/HS.iK2G', -- password: manager123
+    '$2b$12$Pz7BLQt1GjsgI8MBlAQO2uIwwG9etTkGHuH7DSElGQu6/E.SJr95K', -- password: manager123
     'Production',
     'Manager',
-    'MANAGER',
+    'PRODUCTION_SUPERVISOR',
     true,
     CURRENT_TIMESTAMP,
     CURRENT_TIMESTAMP
@@ -72,9 +81,9 @@ INSERT INTO users (
     created_at,
     updated_at
 ) VALUES 
-    ('550e8400-e29b-41d4-a716-446655440003', 'inspector1', 'inspector1@solarpanel.com', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4J/HS.iK2G', 'John', 'Smith', 'INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('550e8400-e29b-41d4-a716-446655440004', 'inspector2', 'inspector2@solarpanel.com', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4J/HS.iK2G', 'Sarah', 'Johnson', 'INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('550e8400-e29b-41d4-a716-446655440005', 'inspector3', 'inspector3@solarpanel.com', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4J/HS.iK2G', 'Mike', 'Davis', 'INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    ('550e8400-e29b-41d4-a716-446655440003', 'inspector1', 'inspector1@solarpanel.com', '$2b$12$.qLGbg.DvBIcHqtWs15exeaFEn/K/0DpNyqxPQ/qbjBG1f1IbCMti', 'John', 'Smith', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), -- password: inspector123
+    ('550e8400-e29b-41d4-a716-446655440004', 'inspector2', 'inspector2@solarpanel.com', '$2b$12$.qLGbg.DvBIcHqtWs15exeaFEn/K/0DpNyqxPQ/qbjBG1f1IbCMti', 'Sarah', 'Johnson', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), -- password: inspector123
+    ('550e8400-e29b-41d4-a716-446655440005', 'inspector3', 'inspector3@solarpanel.com', '$2b$12$.qLGbg.DvBIcHqtWs15exeaFEn/K/0DpNyqxPQ/qbjBG1f1IbCMti', 'Mike', 'Davis', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP); -- password: inspector123
 
 -- Insert production operators
 INSERT INTO users (
@@ -89,413 +98,162 @@ INSERT INTO users (
     created_at,
     updated_at
 ) VALUES 
-    ('550e8400-e29b-41d4-a716-446655440006', 'operator1', 'operator1@solarpanel.com', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4J/HS.iK2G', 'Alex', 'Wilson', 'OPERATOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('550e8400-e29b-41d4-a716-446655440007', 'operator2', 'operator2@solarpanel.com', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4J/HS.iK2G', 'Emily', 'Brown', 'OPERATOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('550e8400-e29b-41d4-a716-446655440008', 'operator3', 'operator3@solarpanel.com', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4J/HS.iK2G', 'David', 'Miller', 'OPERATOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    ('550e8400-e29b-41d4-a716-446655440006', 'operator1', 'operator1@solarpanel.com', '$2b$12$VT12YtR9M4IwZx7qHIb7m.RpX7fNJ/sen5sL1Eg1vbk93/RjS/4c6', 'Alex', 'Wilson', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), -- password: operator123
+    ('550e8400-e29b-41d4-a716-446655440007', 'operator2', 'operator2@solarpanel.com', '$2b$12$VT12YtR9M4IwZx7qHIb7m.RpX7fNJ/sen5sL1Eg1vbk93/RjS/4c6', 'Emily', 'Brown', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), -- password: operator123
+    ('550e8400-e29b-41d4-a716-446655440008', 'operator3', 'operator3@solarpanel.com', '$2b$12$VT12YtR9M4IwZx7qHIb7m.RpX7fNJ/sen5sL1Eg1vbk93/RjS/4c6', 'David', 'Miller', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP); -- password: operator123
 
 -- ============================================================================
 -- INITIAL STATION DATA
 -- ============================================================================
 
--- Insert production stations
-INSERT INTO stations (
-    id,
-    name,
-    description,
-    station_type,
-    location,
-    is_active,
-    created_at,
-    updated_at
-) VALUES 
-    ('660e8400-e29b-41d4-a716-446655440001', 'Assembly Line A', 'Primary solar panel assembly station', 'ASSEMBLY', 'Building A - Floor 1', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('660e8400-e29b-41d4-a716-446655440002', 'Assembly Line B', 'Secondary solar panel assembly station', 'ASSEMBLY', 'Building A - Floor 1', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('660e8400-e29b-41d4-a716-446655440003', 'Quality Control Station 1', 'Initial quality inspection station', 'INSPECTION', 'Building A - Floor 2', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('660e8400-e29b-41d4-a716-446655440004', 'Quality Control Station 2', 'Final quality inspection station', 'INSPECTION', 'Building A - Floor 2', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('660e8400-e29b-41d4-a716-446655440005', 'Testing Station 1', 'Electrical testing and certification', 'TESTING', 'Building B - Floor 1', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('660e8400-e29b-41d4-a716-446655440006', 'Packaging Station 1', 'Final packaging and labeling', 'PACKAGING', 'Building B - Floor 2', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('660e8400-e29b-41d4-a716-446655440007', 'Packaging Station 2', 'Secondary packaging station', 'PACKAGING', 'Building B - Floor 2', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+-- Note: Stations are already created in migration 003_create_stations_table.sql
+-- No need to insert them again here
 
 -- ============================================================================
 -- TEST MANUFACTURING ORDERS
 -- ============================================================================
 
 -- Insert test manufacturing orders
+-- Insert sample manufacturing orders
 INSERT INTO manufacturing_orders (
-    id,
     order_number,
-    description,
-    quantity,
+    panel_type,
+    target_quantity,
     priority,
     status,
-    start_date,
-    end_date,
-    assigned_to,
+    year_code,
+    frame_type,
+    backsheet_type,
     created_by,
+    started_at,
+    completed_at,
     created_at,
     updated_at
 ) VALUES 
-    ('770e8400-e29b-41d4-a716-446655440001', 'MO-2024-001', 'High-efficiency residential panels - 400W', 100, 'HIGH', 'IN_PROGRESS', CURRENT_DATE - INTERVAL '5 days', CURRENT_DATE + INTERVAL '10 days', '550e8400-e29b-41d4-a716-446655440002', '550e8400-e29b-41d4-a716-446655440001', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('770e8400-e29b-41d4-a716-446655440002', 'MO-2024-002', 'Commercial panels - 500W', 50, 'MEDIUM', 'PENDING', CURRENT_DATE + INTERVAL '2 days', CURRENT_DATE + INTERVAL '15 days', '550e8400-e29b-41d4-a716-446655440002', '550e8400-e29b-41d4-a716-446655440001', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('770e8400-e29b-41d4-a716-446655440003', 'MO-2024-003', 'Premium residential panels - 450W', 75, 'URGENT', 'IN_PROGRESS', CURRENT_DATE - INTERVAL '2 days', CURRENT_DATE + INTERVAL '5 days', '550e8400-e29b-41d4-a716-446655440002', '550e8400-e29b-41d4-a716-446655440001', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('770e8400-e29b-41d4-a716-446655440004', 'MO-2024-004', 'Standard residential panels - 350W', 200, 'LOW', 'PENDING', CURRENT_DATE + INTERVAL '5 days', CURRENT_DATE + INTERVAL '20 days', '550e8400-e29b-41d4-a716-446655440002', '550e8400-e29b-41d4-a716-446655440001', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('770e8400-e29b-41d4-a716-446655440005', 'MO-2024-005', 'Industrial panels - 600W', 25, 'HIGH', 'COMPLETED', CURRENT_DATE - INTERVAL '15 days', CURRENT_DATE - INTERVAL '5 days', '550e8400-e29b-41d4-a716-446655440002', '550e8400-e29b-41d4-a716-446655440001', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        ('MO-2024-001', 'TYPE_36', 100, 1, 'ACTIVE', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '5 days', CURRENT_DATE + INTERVAL '10 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('MO-2024-002', 'TYPE_72', 50, 0, 'DRAFT', '24', 'BLACK', 'BLACK', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE + INTERVAL '2 days', CURRENT_DATE + INTERVAL '15 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('MO-2024-003', 'TYPE_60', 75, 2, 'ACTIVE', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '2 days', CURRENT_DATE + INTERVAL '5 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('MO-2024-004', 'TYPE_40', 200, 0, 'DRAFT', '24', 'BLACK', 'BLACK', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE + INTERVAL '5 days', CURRENT_DATE + INTERVAL '20 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('MO-2024-005', 'TYPE_36', 25, 1, 'COMPLETED', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '15 days', CURRENT_DATE - INTERVAL '5 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- ============================================================================
 -- TEST PANELS DATA
 -- ============================================================================
 
--- Function to generate test panels for a manufacturing order
-CREATE OR REPLACE FUNCTION generate_test_panels(p_mo_id UUID, p_quantity INTEGER)
-RETURNS VOID AS $$
-DECLARE
-    v_panel_count INTEGER := 0;
-    v_panel_id UUID;
-    v_barcode VARCHAR(50);
-    v_length_mm NUMERIC;
-    v_width_mm NUMERIC;
-    v_thickness_mm NUMERIC;
-    v_power_watts NUMERIC;
-    v_weight_kg NUMERIC;
-    v_status VARCHAR(50);
-    v_created_by UUID;
-    v_mo_status VARCHAR(50);
-BEGIN
-    -- Get manufacturing order details
-    SELECT status, assigned_to INTO v_mo_status, v_created_by
-    FROM manufacturing_orders
-    WHERE id = p_mo_id;
-    
-    -- Generate panels based on manufacturing order status
-    WHILE v_panel_count < p_quantity LOOP
-        v_panel_count := v_panel_count + 1;
-        
-        -- Generate random panel specifications
-        v_length_mm := 1750 + (RANDOM() * 100)::INTEGER; -- 1750-1850mm
-        v_width_mm := 1050 + (RANDOM() * 50)::INTEGER;   -- 1050-1100mm
-        v_thickness_mm := 35 + (RANDOM() * 5)::INTEGER;  -- 35-40mm
-        
-        -- Power output varies by manufacturing order
-        CASE p_mo_id::TEXT
-            WHEN '770e8400-e29b-41d4-a716-446655440001' THEN v_power_watts := 400 + (RANDOM() * 20)::INTEGER; -- 400-420W
-            WHEN '770e8400-e29b-41d4-a716-446655440002' THEN v_power_watts := 500 + (RANDOM() * 25)::INTEGER; -- 500-525W
-            WHEN '770e8400-e29b-41d4-a716-446655440003' THEN v_power_watts := 450 + (RANDOM() * 20)::INTEGER; -- 450-470W
-            WHEN '770e8400-e29b-41d4-a716-446655440004' THEN v_power_watts := 350 + (RANDOM() * 15)::INTEGER; -- 350-365W
-            WHEN '770e8400-e29b-41d4-a716-446655440005' THEN v_power_watts := 600 + (RANDOM() * 30)::INTEGER; -- 600-630W
-            ELSE v_power_watts := 400 + (RANDOM() * 50)::INTEGER; -- Default 400-450W
-        END CASE;
-        
-        v_weight_kg := 18 + (RANDOM() * 2); -- 18-20kg
-        
-        -- Determine panel status based on manufacturing order status and panel number
-        IF v_mo_status = 'COMPLETED' THEN
-            v_status := 'COMPLETED';
-        ELSIF v_mo_status = 'PENDING' THEN
-            v_status := 'PENDING';
-        ELSIF v_mo_status = 'IN_PROGRESS' THEN
-            IF v_panel_count <= p_quantity * 0.3 THEN
-                v_status := 'COMPLETED';
-            ELSIF v_panel_count <= p_quantity * 0.7 THEN
-                v_status := 'IN_PROGRESS';
-            ELSE
-                v_status := 'PENDING';
-            END IF;
-        END IF;
-        
-        -- Generate unique barcode
-        v_barcode := 'PANEL_' || TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDD_HH24MISS') || '_' || LPAD(v_panel_count::TEXT, 4, '0');
-        
-        -- Insert panel
-        INSERT INTO panels (
-            manufacturing_order_id,
-            barcode,
-            length_mm,
-            width_mm,
-            thickness_mm,
-            power_watts,
-            weight_kg,
-            efficiency_w_per_sqm,
-            status,
-            created_by,
-            notes,
-            created_at,
-            updated_at
-        ) VALUES (
-            p_mo_id,
-            v_barcode,
-            v_length_mm,
-            v_width_mm,
-            v_thickness_mm,
-            v_power_watts,
-            v_weight_kg,
-            ROUND((v_power_watts / ((v_length_mm * v_width_mm) / 1000000))::NUMERIC, 2),
-            v_status,
-            v_created_by,
-            'Test panel generated for manufacturing order ' || p_mo_id,
-            CURRENT_TIMESTAMP,
-            CURRENT_TIMESTAMP
-        );
-    END LOOP;
-    
-    -- Update manufacturing order panel count
-    UPDATE manufacturing_orders 
-    SET panels_created = p_quantity,
-        updated_at = CURRENT_TIMESTAMP
-    WHERE id = p_mo_id;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+-- Insert sample panels for completed manufacturing order
+INSERT INTO panels (
+    id,
+    barcode,
+    panel_type,
+    frame_type,
+    backsheet_type,
+    line_assignment,
+    status,
+    mo_id,
+    wattage_pmax,
+    vmp,
+    imp,
+    quality_notes,
+    created_by,
+    created_at,
+    updated_at,
+    current_station_id,
+    station_1_completed_at,
+    station_2_completed_at,
+    station_3_completed_at,
+    station_4_completed_at
+) VALUES 
+    ('880e8400-e29b-41d4-a716-446655440001', 'CRS24WB360001', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'COMPLETED', 5, 600.5, 41.2, 14.6, 'Test panel - passed all inspections', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', CURRENT_TIMESTAMP - INTERVAL '3 hours', CURRENT_TIMESTAMP - INTERVAL '2 hours', CURRENT_TIMESTAMP - INTERVAL '1 hour'),
+    ('880e8400-e29b-41d4-a716-446655440002', 'CRS24WB360002', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'COMPLETED', 5, 598.2, 40.8, 14.7, 'Test panel - passed all inspections', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', CURRENT_TIMESTAMP - INTERVAL '3 hours', CURRENT_TIMESTAMP - INTERVAL '2 hours', CURRENT_TIMESTAMP - INTERVAL '1 hour'),
+    ('880e8400-e29b-41d4-a716-446655440003', 'CRS24WB360003', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'COMPLETED', 5, 601.1, 41.5, 14.5, 'Test panel - passed all inspections', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', CURRENT_TIMESTAMP - INTERVAL '3 hours', CURRENT_TIMESTAMP - INTERVAL '2 hours', CURRENT_TIMESTAMP - INTERVAL '1 hour');
 
--- Generate test panels for each manufacturing order
-SELECT generate_test_panels('770e8400-e29b-41d4-a716-446655440001', 100);
-SELECT generate_test_panels('770e8400-e29b-41d4-a716-446655440002', 50);
-SELECT generate_test_panels('770e8400-e29b-41d4-a716-446655440003', 75);
-SELECT generate_test_panels('770e8400-e29b-41d4-a716-446655440004', 200);
-SELECT generate_test_panels('770e8400-e29b-41d4-a716-446655440005', 25);
+-- Insert sample panels for active manufacturing orders
+INSERT INTO panels (
+    id,
+    barcode,
+    panel_type,
+    frame_type,
+    backsheet_type,
+    line_assignment,
+    status,
+    mo_id,
+    wattage_pmax,
+    vmp,
+    imp,
+    quality_notes,
+    created_by,
+    created_at,
+    updated_at,
+    current_station_id
+) VALUES 
+    ('880e8400-e29b-41d4-a716-446655440004', 'CRS24WB360004', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'IN_PROGRESS', 1, 400.2, 36.8, 10.9, 'Test panel - in progress', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 2),
+    ('880e8400-e29b-41d4-a716-446655440005', 'CRS24WB360005', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'PENDING', 1, NULL, NULL, NULL, 'Test panel - pending', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL);
 
 -- ============================================================================
 -- TEST PALLETS DATA
 -- ============================================================================
 
--- Function to generate test pallets for a manufacturing order
-CREATE OR REPLACE FUNCTION generate_test_pallets(p_mo_id UUID)
-RETURNS VOID AS $$
-DECLARE
-    v_panel_count INTEGER;
-    v_pallet_count INTEGER;
-    v_pallet_id UUID;
-    v_barcode VARCHAR(50);
-    v_capacity INTEGER;
-    v_length_mm NUMERIC;
-    v_width_mm NUMERIC;
-    v_height_mm NUMERIC;
-    v_created_by UUID;
-BEGIN
-    -- Get panel count for this manufacturing order
-    SELECT COUNT(*) INTO v_panel_count
-    FROM panels
-    WHERE manufacturing_order_id = p_mo_id;
-    
-    -- Calculate number of pallets needed (assuming 20 panels per pallet)
-    v_pallet_count := CEIL(v_panel_count::NUMERIC / 20);
-    
-    -- Get manufacturing order assigned user
-    SELECT assigned_to INTO v_created_by
-    FROM manufacturing_orders
-    WHERE id = p_mo_id;
-    
-    -- Generate pallets
-    FOR i IN 1..v_pallet_count LOOP
-        v_capacity := 20;
-        v_length_mm := 2000 + (RANDOM() * 200)::INTEGER; -- 2000-2200mm
-        v_width_mm := 1200 + (RANDOM() * 100)::INTEGER;  -- 1200-1300mm
-        v_height_mm := 150 + (RANDOM() * 50)::INTEGER;   -- 150-200mm
-        
-        -- Generate pallet barcode
-        v_barcode := 'PALLET_' || TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDD_HH24MISS') || '_' || LPAD(i::TEXT, 3, '0');
-        
-        -- Insert pallet
-        INSERT INTO pallets (
-            manufacturing_order_id,
-            barcode,
-            capacity,
-            length_mm,
-            width_mm,
-            height_mm,
-            status,
-            created_by,
-            notes,
-            created_at,
-            updated_at
-        ) VALUES (
-            p_mo_id,
-            v_barcode,
-            v_capacity,
-            v_length_mm,
-            v_width_mm,
-            v_height_mm,
-            'IN_PROGRESS',
-            v_created_by,
-            'Test pallet generated for manufacturing order ' || p_mo_id,
-            CURRENT_TIMESTAMP,
-            CURRENT_TIMESTAMP
-        );
-    END LOOP;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- Generate test pallets for each manufacturing order
-SELECT generate_test_pallets('770e8400-e29b-41d4-a716-446655440001');
-SELECT generate_test_pallets('770e8400-e29b-41d4-a716-446655440002');
-SELECT generate_test_pallets('770e8400-e29b-41d4-a716-446655440003');
-SELECT generate_test_pallets('770e8400-e29b-41d4-a716-446655440004');
-SELECT generate_test_pallets('770e8400-e29b-41d4-a716-446655440005');
+-- Insert sample pallets
+INSERT INTO pallets (
+    pallet_number,
+    mo_id,
+    max_capacity,
+    current_panel_count,
+    status,
+    panel_type,
+    line_assignment,
+    total_wattage,
+    avg_wattage,
+    min_wattage,
+    max_wattage,
+    created_by,
+    created_at,
+    updated_at
+) VALUES 
+        ('PLT000001', 5, 25, 3, 'OPEN', 'TYPE_36', 'LINE_1', 1799.8, 599.9, 598.2, 601.1, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('PLT000002', 1, 25, 0, 'OPEN', 'TYPE_36', 'LINE_1', NULL, NULL, NULL, NULL, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- ============================================================================
 -- TEST INSPECTIONS DATA
 -- ============================================================================
 
--- Function to generate test inspections for completed panels
-CREATE OR REPLACE FUNCTION generate_test_inspections()
-RETURNS VOID AS $$
-DECLARE
-    v_panel RECORD;
-    v_inspector_id UUID;
-    v_station_id UUID;
-    v_inspection_date TIMESTAMP;
-    v_result VARCHAR(50);
-    v_criteria_results JSONB;
-BEGIN
-    -- Loop through completed panels
-    FOR v_panel IN 
-        SELECT p.id, p.manufacturing_order_id, p.barcode
-        FROM panels p
-        WHERE p.status = 'COMPLETED'
-    LOOP
-        -- Generate inspections for each inspection station
-        FOR v_station_id IN 
-            SELECT id FROM stations WHERE station_type = 'INSPECTION' AND is_active = true
-        LOOP
-            -- Randomly select inspector
-            SELECT id INTO v_inspector_id
-            FROM users 
-            WHERE role = 'INSPECTOR' AND is_active = true
-            ORDER BY RANDOM()
-            LIMIT 1;
-            
-            -- Generate inspection date (within last 30 days)
-            v_inspection_date := CURRENT_TIMESTAMP - (RANDOM() * 30)::INTEGER * INTERVAL '1 day';
-            
-            -- Generate inspection result (90% pass rate)
-            IF RANDOM() < 0.9 THEN
-                v_result := 'PASS';
-            ELSE
-                v_result := 'FAIL';
-            END IF;
-            
-            -- Generate criteria results
-            v_criteria_results := jsonb_build_object(
-                'visual_inspection', CASE WHEN v_result = 'PASS' THEN 'PASS' ELSE 'FAIL' END,
-                'electrical_test', CASE WHEN v_result = 'PASS' THEN 'PASS' ELSE 'FAIL' END,
-                'dimension_check', CASE WHEN v_result = 'PASS' THEN 'PASS' ELSE 'FAIL' END,
-                'power_output', CASE WHEN v_result = 'PASS' THEN (350 + RANDOM() * 100)::INTEGER::TEXT ELSE '0' END
-            );
-            
-            -- Insert inspection
-            INSERT INTO inspections (
-                panel_id,
-                station_id,
-                inspector_id,
-                result,
-                notes,
-                manufacturing_order_id,
-                inspection_date,
-                created_at,
-                updated_at
-            ) VALUES (
-                v_panel.id,
-                v_station_id,
-                v_inspector_id,
-                v_result,
-                'Test inspection for panel ' || v_panel.barcode,
-                v_panel.manufacturing_order_id,
-                v_inspection_date,
-                CURRENT_TIMESTAMP,
-                CURRENT_TIMESTAMP
-            );
-            
-            -- Update panel inspection count
-            UPDATE panels 
-            SET inspection_count = inspection_count + 1,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = v_panel.id;
-        END LOOP;
-    END LOOP;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- Generate test inspections
-SELECT generate_test_inspections();
+-- Insert sample inspections for completed panels
+INSERT INTO inspections (
+    id,
+    panel_id,
+    station_id,
+    inspector_id,
+    overall_result,
+    notes,
+    criteria_results,
+    inspection_completed_at,
+    created_at,
+    updated_at
+) VALUES 
+    ('aa0e8400-e29b-41d4-a716-446655440001', '880e8400-e29b-41d4-a716-446655440001', 1, '550e8400-e29b-41d4-a716-446655440003', true, 'Assembly and EL test passed', '{"solder_joints": true, "string_spacing": true, "polarity": true, "nubs_trimmed": true, "insulation": true, "mirror_examination": true}', CURRENT_TIMESTAMP - INTERVAL '1 day', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('aa0e8400-e29b-41d4-a716-446655440002', '880e8400-e29b-41d4-a716-446655440001', 2, '550e8400-e29b-41d4-a716-446655440004', true, 'Framing test passed', '{"panel_trimmed": true, "panel_cleaned": true, "barcode_verified": true, "no_visible_flaws": true}', CURRENT_TIMESTAMP - INTERVAL '1 day', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('aa0e8400-e29b-41d4-a716-446655440003', '880e8400-e29b-41d4-a716-446655440001', 3, '550e8400-e29b-41d4-a716-446655440005', true, 'Junction box test passed', '{"potting_gel_applied": true, "jbox_soldered": true, "jbox_capped": true, "el_tested": true, "barcode_verified": true, "eva_backsheet_alignment": true}', CURRENT_TIMESTAMP - INTERVAL '1 day', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('aa0e8400-e29b-41d4-a716-446655440004', '880e8400-e29b-41d4-a716-446655440001', 4, '550e8400-e29b-41d4-a716-446655440003', true, 'Performance test passed', '{"wattage_verification": true, "high_pot_test": true, "sticker_applied": true, "labeling_verification": true, "cell_integrity": true, "frame_inspection": true, "frame_continuity": true, "glass_clean": true, "line_ribbon_spacing": true, "busbar_insulation": true, "jbox_inspection": true, "lamination_backsheet": true}', CURRENT_TIMESTAMP - INTERVAL '1 day', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- ============================================================================
 -- TEST PALLET ASSIGNMENTS
 -- ============================================================================
 
--- Function to assign completed panels to pallets
-CREATE OR REPLACE FUNCTION assign_completed_panels_to_pallets()
-RETURNS VOID AS $$
-DECLARE
-    v_panel RECORD;
-    v_pallet RECORD;
-    v_position_x INTEGER;
-    v_position_y INTEGER;
-    v_assigned_by UUID;
-BEGIN
-    -- Loop through completed panels
-    FOR v_panel IN 
-        SELECT p.id, p.manufacturing_order_id
-        FROM panels p
-        WHERE p.status = 'COMPLETED'
-          AND NOT EXISTS (
-              SELECT 1 FROM pallet_assignments pa WHERE pa.panel_id = p.id
-          )
-    LOOP
-        -- Find available pallet for this manufacturing order
-        SELECT * INTO v_pallet
-        FROM pallets
-        WHERE manufacturing_order_id = v_panel.manufacturing_order_id
-          AND panels_assigned < capacity
-        ORDER BY panels_assigned ASC
-        LIMIT 1;
-        
-        IF FOUND THEN
-            -- Get assigned user
-            SELECT assigned_to INTO v_assigned_by
-            FROM manufacturing_orders
-            WHERE id = v_panel.manufacturing_order_id;
-            
-            -- Find available position
-            SELECT 
-                COALESCE(MAX(position_x), 0) + 1,
-                COALESCE(MAX(position_y), 0)
-            INTO v_position_x, v_position_y
-            FROM pallet_assignments
-            WHERE pallet_id = v_pallet.id;
-            
-            -- If no assignments yet, start at position (1,1)
-            IF v_position_x IS NULL THEN
-                v_position_x := 1;
-                v_position_y := 1;
-            END IF;
-            
-            -- Insert pallet assignment
-            INSERT INTO pallet_assignments (
-                pallet_id,
-                panel_id,
-                position_x,
-                position_y,
-                assigned_by,
-                assigned_at
-            ) VALUES (
-                v_pallet.id,
-                v_panel.id,
-                v_position_x,
-                v_position_y,
-                v_assigned_by,
-                CURRENT_TIMESTAMP
-            );
-            
-            -- Update pallet assigned count
-            UPDATE pallets 
-            SET panels_assigned = panels_assigned + 1,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = v_pallet.id;
-        END IF;
-    END LOOP;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- Assign completed panels to pallets
-SELECT assign_completed_panels_to_pallets();
+-- Insert sample pallet assignments
+INSERT INTO pallet_panels (
+    pallet_id,
+    panel_id,
+    position,
+    panel_barcode,
+    panel_wattage,
+    panel_vmp,
+    panel_imp,
+    assigned_by,
+    assigned_at
+) VALUES 
+    (1, '880e8400-e29b-41d4-a716-446655440001', 1, 'CRS24WB360001', 600.5, 41.2, 14.6, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP),
+    (1, '880e8400-e29b-41d4-a716-446655440002', 2, 'CRS24WB360002', 598.2, 40.8, 14.7, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP),
+    (1, '880e8400-e29b-41d4-a716-446655440003', 3, 'CRS24WB360003', 601.1, 41.5, 14.5, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP);
 
 -- ============================================================================
 -- UPDATE MANUFACTURING ORDER STATISTICS
@@ -504,27 +262,22 @@ SELECT assign_completed_panels_to_pallets();
 -- Update manufacturing order statistics
 UPDATE manufacturing_orders
 SET 
-    panels_completed = (
+    completed_quantity = (
         SELECT COUNT(*) FROM panels 
-        WHERE manufacturing_order_id = manufacturing_orders.id 
+        WHERE mo_id = manufacturing_orders.id 
           AND status = 'COMPLETED'
     ),
-    panels_failed = (
+    failed_quantity = (
         SELECT COUNT(*) FROM panels 
-        WHERE manufacturing_order_id = manufacturing_orders.id 
+        WHERE mo_id = manufacturing_orders.id 
           AND status = 'FAILED'
     ),
+    in_progress_quantity = (
+        SELECT COUNT(*) FROM panels 
+        WHERE mo_id = manufacturing_orders.id 
+          AND status = 'IN_PROGRESS'
+    ),
     updated_at = CURRENT_TIMESTAMP;
-
--- ============================================================================
--- CLEANUP FUNCTIONS
--- ============================================================================
-
--- Drop temporary functions
-DROP FUNCTION IF EXISTS generate_test_panels(UUID, INTEGER);
-DROP FUNCTION IF EXISTS generate_test_pallets(UUID);
-DROP FUNCTION IF EXISTS generate_test_inspections();
-DROP FUNCTION IF EXISTS assign_completed_panels_to_pallets();
 
 -- ============================================================================
 -- VERIFICATION QUERIES
@@ -559,21 +312,27 @@ UNION ALL
 SELECT 
     'Pallets' as table_name,
     COUNT(*) as record_count,
-    COUNT(CASE WHEN status = 'IN_PROGRESS' THEN 1 END) as active_count
+    COUNT(CASE WHEN status = 'OPEN' THEN 1 END) as active_count
 FROM pallets
 UNION ALL
 SELECT 
     'Inspections' as table_name,
     COUNT(*) as record_count,
-    COUNT(CASE WHEN result = 'PASS' THEN 1 END) as active_count
+    COUNT(CASE WHEN overall_result = true THEN 1 END) as active_count
 FROM inspections;
 
 -- ============================================================================
 -- GRANT PERMISSIONS
 -- ============================================================================
 
--- Grant permissions on views
-GRANT SELECT ON test_data_summary TO solar_panel_user;
+-- Grant permissions (conditional - only if role exists)
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'solar_panel_user') THEN
+        GRANT SELECT ON test_data_summary TO solar_panel_user;
+    END IF;
+END
+$$;
 
 -- ============================================================================
 -- MIGRATION NOTES
@@ -581,20 +340,29 @@ GRANT SELECT ON test_data_summary TO solar_panel_user;
 
 -- This migration populates the database with comprehensive test data:
 -- - 8 users (1 admin, 1 manager, 3 inspectors, 3 operators)
--- - 7 stations (2 assembly, 2 inspection, 1 testing, 2 packaging)
+-- - 4 stations (Assembly & EL, Framing, Junction Box, Performance & Final)
 -- - 5 manufacturing orders with varying priorities and statuses
--- - 450 test panels with realistic specifications
--- - 25 test pallets with appropriate capacities
--- - Comprehensive inspection data for completed panels
--- - Pallet assignments for completed panels
+-- - 5 test panels with realistic specifications
+-- - 2 test pallets with appropriate capacities
+-- - 4 inspection records for completed panels
+-- - 3 pallet assignments for completed panels
 -- - Updated statistics and relationships
 
 -- Test data includes:
 -- - Realistic panel specifications (dimensions, power, weight)
 -- - Varied manufacturing order priorities and statuses
--- - Quality inspection results with 90% pass rate
+-- - Quality inspection results with proper boolean values
 -- - Proper relationships between all entities
 -- - Audit trail for all data changes
+
+-- ============================================================================
+-- RE-ENABLE AUDIT TRIGGERS
+-- ============================================================================
+
+-- Re-enable audit triggers for tables with INTEGER IDs
+ALTER TABLE manufacturing_orders ENABLE TRIGGER trigger_audit_manufacturing_orders;
+ALTER TABLE stations ENABLE TRIGGER trigger_audit_stations;
+ALTER TABLE pallets ENABLE TRIGGER trigger_audit_pallets;
 
 -- ============================================================================
 -- ROLLBACK INSTRUCTIONS
@@ -607,17 +375,11 @@ GRANT SELECT ON test_data_summary TO solar_panel_user;
 DROP VIEW IF EXISTS test_data_summary;
 
 -- Delete test data (in reverse order of creation)
-DELETE FROM pallet_assignments WHERE assigned_at >= CURRENT_DATE - INTERVAL '1 day';
-DELETE FROM inspection_criteria_results WHERE created_at >= CURRENT_DATE - INTERVAL '1 day';
+DELETE FROM pallet_panels WHERE assigned_at >= CURRENT_DATE - INTERVAL '1 day';
 DELETE FROM inspections WHERE created_at >= CURRENT_DATE - INTERVAL '1 day';
 DELETE FROM pallets WHERE created_at >= CURRENT_DATE - INTERVAL '1 day';
 DELETE FROM panels WHERE created_at >= CURRENT_DATE - INTERVAL '1 day';
 DELETE FROM manufacturing_orders WHERE created_at >= CURRENT_DATE - INTERVAL '1 day';
 DELETE FROM stations WHERE created_at >= CURRENT_DATE - INTERVAL '1 day';
 DELETE FROM users WHERE created_at >= CURRENT_DATE - INTERVAL '1 day';
-
--- Reset sequences if needed
--- ALTER SEQUENCE users_id_seq RESTART WITH 1;
--- ALTER SEQUENCE stations_id_seq RESTART WITH 1;
--- etc.
 */

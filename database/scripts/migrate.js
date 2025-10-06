@@ -20,10 +20,12 @@ const __dirname = dirname(__filename);
 const config = {
   host: process.env.DB_HOST || 'localhost',
   port: parseInt(process.env.DB_PORT) || 5432,
-  database: process.env.DB_NAME || 'solar_panel_tracking',
-  user: process.env.DB_USER || 'solar_panel_user',
-  password: process.env.DB_PASSWORD || 'change_this_password'
+  database: process.env.DB_NAME || 'postgres', // Connect to postgres database first
+  user: process.env.DB_USER || 'postgres',
+  password: process.env.DB_PASSWORD || 'admin123'
 };
+
+const targetDatabase = process.env.DB_NAME || 'solar_panel_tracking_dev';
 
 const MIGRATIONS_DIR = join(__dirname, '../migrations');
 

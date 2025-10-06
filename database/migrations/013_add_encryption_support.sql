@@ -133,11 +133,12 @@ END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- Grant execute permissions on encryption functions
-GRANT EXECUTE ON FUNCTION encrypt_field_value(TEXT, TEXT, TEXT) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION decrypt_field_value(TEXT, TEXT, TEXT) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION generate_secure_random(INTEGER) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION hash_field_value(TEXT, TEXT) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION verify_hashed_field(TEXT, TEXT) TO solar_panel_user;
+
+
+
+
+
+
 
 -- Create view for encryption status
 CREATE OR REPLACE VIEW encryption_status AS
@@ -155,8 +156,20 @@ SELECT
 FROM encryption_metadata
 ORDER BY table_name, column_name;
 
--- Grant select on encryption status view
-GRANT SELECT ON encryption_status TO solar_panel_user;
+-- Grant permissions (conditional - only if role exists)
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'solar_panel_user') THEN
+        GRANT EXECUTE ON FUNCTION encrypt_field_value(TEXT, TEXT, TEXT) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION decrypt_field_value(TEXT, TEXT, TEXT) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION generate_secure_random(INTEGER) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION hash_field_value(TEXT, TEXT) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION verify_hashed_field(TEXT, TEXT) TO solar_panel_user;
+        GRANT SELECT ON encryption_status TO solar_panel_user;
+    END IF;
+END
+$$;
+
 
 -- Add comments for documentation
 COMMENT ON EXTENSION pgcrypto IS 'Provides cryptographic functions for field-level encryption';
@@ -177,7 +190,7 @@ INSERT INTO audit_logs (
     target_table,
     metadata
 ) VALUES (
-    'MIGRATION_COMPLETED',
+    'CONFIGURATION_CHANGE',
     'SYSTEM',
     'CREATE',
     'Migration 013: Added encryption support with pgcrypto extension',

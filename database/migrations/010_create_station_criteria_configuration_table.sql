@@ -5,7 +5,50 @@
 -- This migration creates a station criteria configuration table to define
 -- inspection criteria, parameters, and requirements for each station.
 
--- Create station criteria configuration table
+-- Create enums FIRST (with all values used in migration)
+CREATE TYPE criteria_type AS ENUM (
+    'VISUAL',
+    'ELECTRICAL',
+    'MECHANICAL',
+    'THERMAL',
+    'DIMENSIONAL',
+    'MATERIAL',
+    'FINISH',
+    'FUNCTIONAL',
+    'SAFETY',
+    'COMPLIANCE',
+    'DOCUMENTATION',
+    'PACKAGING',
+    'LABELING',
+    'CUSTOM'
+);
+
+CREATE TYPE criteria_category AS ENUM (
+    'SAFETY',
+    'QUALITY',
+    'PERFORMANCE',
+    'RELIABILITY',
+    'COMPLIANCE',
+    'AESTHETIC',
+    'FUNCTIONAL',
+    'DURABILITY',
+    'ENVIRONMENTAL',
+    'CUSTOM'
+);
+
+CREATE TYPE parameter_type AS ENUM (
+    'NUMERIC',
+    'TEXT',
+    'BOOLEAN',
+    'ENUM',
+    'RANGE',
+    'JSON',
+    'DATE',
+    'TIME',
+    'DATETIME'
+);
+
+-- Now create station criteria configuration table using enum types
 CREATE TABLE station_criteria_configurations (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     
@@ -13,12 +56,12 @@ CREATE TABLE station_criteria_configurations (
     station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
     criteria_name VARCHAR(255) NOT NULL,
     criteria_description TEXT,
-    criteria_type VARCHAR(100) NOT NULL,
-    criteria_category VARCHAR(100) NOT NULL,
+    criteria_type criteria_type NOT NULL,
+    criteria_category criteria_category NOT NULL,
     
     -- Criteria parameters
     parameter_name VARCHAR(255) NOT NULL,
-    parameter_type VARCHAR(50) NOT NULL, -- NUMERIC, TEXT, BOOLEAN, ENUM, RANGE
+    parameter_type parameter_type NOT NULL,
     parameter_value TEXT,
     parameter_value_numeric NUMERIC,
     parameter_value_boolean BOOLEAN,
@@ -103,14 +146,7 @@ ALTER TABLE station_criteria_configurations ADD CONSTRAINT check_criteria_name_l
 ALTER TABLE station_criteria_configurations ADD CONSTRAINT check_parameter_name_length 
     CHECK (char_length(parameter_name) >= 1 AND char_length(parameter_name) <= 255);
 
-ALTER TABLE station_criteria_configurations ADD CONSTRAINT check_criteria_type_length 
-    CHECK (char_length(criteria_type) >= 1 AND char_length(criteria_type) <= 100);
-
-ALTER TABLE station_criteria_configurations ADD CONSTRAINT check_criteria_category_length 
-    CHECK (char_length(criteria_category) >= 1 AND char_length(criteria_category) <= 100);
-
-ALTER TABLE station_criteria_configurations ADD CONSTRAINT check_parameter_type 
-    CHECK (parameter_type IN ('NUMERIC', 'TEXT', 'BOOLEAN', 'ENUM', 'RANGE', 'JSON'));
+-- Enum constraints removed - using enum types provides type safety
 
 ALTER TABLE station_criteria_configurations ADD CONSTRAINT check_version_positive 
     CHECK (version > 0);
@@ -172,55 +208,7 @@ COMMENT ON COLUMN station_criteria_configurations.effective_to IS 'When this cri
 COMMENT ON COLUMN station_criteria_configurations.metadata IS 'Additional metadata in JSON format';
 COMMENT ON COLUMN station_criteria_configurations.tags IS 'Array of tags for categorizing criteria';
 
--- Create criteria type enum
-CREATE TYPE criteria_type AS ENUM (
-    'VISUAL',
-    'ELECTRICAL',
-    'MECHANICAL',
-    'THERMAL',
-    'DIMENSIONAL',
-    'MATERIAL',
-    'FINISH',
-    'FUNCTIONAL',
-    'SAFETY',
-    'COMPLIANCE',
-    'DOCUMENTATION',
-    'PACKAGING',
-    'LABELING',
-    'CUSTOM'
-);
-
--- Create criteria category enum
-CREATE TYPE criteria_category AS ENUM (
-    'SAFETY',
-    'QUALITY',
-    'PERFORMANCE',
-    'RELIABILITY',
-    'COMPLIANCE',
-    'AESTHETIC',
-    'FUNCTIONAL',
-    'DURABILITY',
-    'ENVIRONMENTAL',
-    'CUSTOM'
-);
-
--- Create parameter type enum
-CREATE TYPE parameter_type AS ENUM (
-    'NUMERIC',
-    'TEXT',
-    'BOOLEAN',
-    'ENUM',
-    'RANGE',
-    'JSON',
-    'DATE',
-    'TIME',
-    'DATETIME'
-);
-
--- Add constraints using the new enums
-ALTER TABLE station_criteria_configurations ALTER COLUMN criteria_type TYPE criteria_type USING criteria_type::criteria_type;
-ALTER TABLE station_criteria_configurations ALTER COLUMN criteria_category TYPE criteria_category USING criteria_category::criteria_category;
-ALTER TABLE station_criteria_configurations ALTER COLUMN parameter_type TYPE parameter_type USING parameter_type::parameter_type;
+-- Enum types already created at the top of this file
 
 -- Create view for active criteria configurations
 CREATE VIEW active_station_criteria AS
@@ -310,37 +298,37 @@ CREATE OR REPLACE FUNCTION get_station_criteria(
 BEGIN
     RETURN QUERY
     SELECT 
-        asc.criteria_name,
-        asc.criteria_description,
-        asc.criteria_type,
-        asc.criteria_category,
-        asc.parameter_name,
-        asc.parameter_type,
-        asc.parameter_value,
-        asc.parameter_value_numeric,
-        asc.parameter_value_boolean,
-        asc.parameter_value_json,
-        asc.min_value,
-        asc.max_value,
-        asc.allowed_values,
-        asc.is_required,
-        asc.is_critical,
-        asc.unit_of_measurement,
-        asc.decimal_places,
-        asc.tolerance_percentage,
-        asc.tolerance_absolute,
-        asc.failure_threshold,
-        asc.warning_threshold,
-        asc.auto_fail_on_threshold,
-        asc.allow_manual_override,
-        asc.display_order,
-        asc.is_visible,
-        asc.display_name,
-        asc.help_text,
-        asc.tooltip_text
-    FROM active_station_criteria asc
-    WHERE asc.station_id = p_station_id
-    ORDER BY asc.display_order, asc.criteria_name;
+        sc.criteria_name,
+        sc.criteria_description,
+        sc.criteria_type,
+        sc.criteria_category,
+        sc.parameter_name,
+        sc.parameter_type,
+        sc.parameter_value,
+        sc.parameter_value_numeric,
+        sc.parameter_value_boolean,
+        sc.parameter_value_json,
+        sc.min_value,
+        sc.max_value,
+        sc.allowed_values,
+        sc.is_required,
+        sc.is_critical,
+        sc.unit_of_measurement,
+        sc.decimal_places,
+        sc.tolerance_percentage,
+        sc.tolerance_absolute,
+        sc.failure_threshold,
+        sc.warning_threshold,
+        sc.auto_fail_on_threshold,
+        sc.allow_manual_override,
+        sc.display_order,
+        sc.is_visible,
+        sc.display_name,
+        sc.help_text,
+        sc.tooltip_text
+    FROM active_station_criteria sc
+    WHERE sc.station_id = p_station_id
+    ORDER BY sc.display_order, sc.criteria_name;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
@@ -445,10 +433,10 @@ SELECT
     s.id as station_id,
     'Panel Dimensions' as criteria_name,
     'Check panel length and width dimensions' as criteria_description,
-    'DIMENSIONAL' as criteria_type,
-    'QUALITY' as criteria_category,
+    'DIMENSIONAL'::criteria_type as criteria_type,
+    'QUALITY'::criteria_category as criteria_category,
     'length_mm' as parameter_name,
-    'NUMERIC' as parameter_type,
+    'NUMERIC'::parameter_type as parameter_type,
     '1650' as parameter_value,
     true as is_required,
     true as is_critical,
@@ -467,16 +455,15 @@ SELECT
     true as is_active,
     CURRENT_TIMESTAMP as effective_from
 FROM stations s
-WHERE s.station_type = 'INSPECTION'
 UNION ALL
 SELECT 
     s.id as station_id,
     'Panel Dimensions' as criteria_name,
     'Check panel length and width dimensions' as criteria_description,
-    'DIMENSIONAL' as criteria_type,
-    'QUALITY' as criteria_category,
+    'DIMENSIONAL'::criteria_type as criteria_type,
+    'QUALITY'::criteria_category as criteria_category,
     'width_mm' as parameter_name,
-    'NUMERIC' as parameter_type,
+    'NUMERIC'::parameter_type as parameter_type,
     '992' as parameter_value,
     true as is_required,
     true as is_critical,
@@ -495,16 +482,15 @@ SELECT
     true as is_active,
     CURRENT_TIMESTAMP as effective_from
 FROM stations s
-WHERE s.station_type = 'INSPECTION'
 UNION ALL
 SELECT 
     s.id as station_id,
     'Visual Inspection' as criteria_name,
     'Check for visual defects and damage' as criteria_description,
-    'VISUAL' as criteria_type,
-    'QUALITY' as criteria_category,
+    'VISUAL'::criteria_type as criteria_type,
+    'QUALITY'::criteria_category as criteria_category,
     'has_defects' as parameter_name,
-    'BOOLEAN' as parameter_type,
+    'BOOLEAN'::parameter_type as parameter_type,
     'false' as parameter_value,
     true as is_required,
     true as is_critical,
@@ -522,14 +508,26 @@ SELECT
     1 as version,
     true as is_active,
     CURRENT_TIMESTAMP as effective_from
-FROM stations s
-WHERE s.station_type = 'INSPECTION';
+FROM stations s;
 
 -- Grant permissions
-GRANT SELECT, INSERT, UPDATE ON station_criteria_configurations TO solar_panel_user;
-GRANT SELECT ON active_station_criteria TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION get_station_criteria TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION set_station_criteria TO solar_panel_user;
+
+-- Grant permissions (conditional - only if role exists)
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'solar_panel_user') THEN
+        GRANT SELECT, INSERT, UPDATE ON station_criteria_configurations TO solar_panel_user;
+        GRANT SELECT ON active_station_criteria TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION get_station_criteria TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION set_station_criteria TO solar_panel_user;
+    END IF;
+END
+$$;
+
+
+
+
+
 
 -- Migration notes:
 -- - This creates a comprehensive station criteria configuration system

@@ -5,7 +5,50 @@
 -- This migration creates a comprehensive system configuration and settings table
 -- to store application settings, station configurations, and system parameters.
 
--- Create system configuration table
+-- Create configuration enums FIRST
+CREATE TYPE config_category AS ENUM (
+    'SYSTEM',
+    'SECURITY',
+    'AUTHENTICATION',
+    'DATABASE',
+    'NETWORK',
+    'EMAIL',
+    'NOTIFICATION',
+    'LOGGING',
+    'PERFORMANCE',
+    'UI',
+    'BUSINESS_LOGIC',
+    'INTEGRATION',
+    'BACKUP',
+    'MAINTENANCE',
+    'STATION_CONFIG',
+    'INSPECTION',
+    'MANUFACTURING',
+    'REPORTING',
+    'EXPORT',
+    'IMPORT'
+);
+
+CREATE TYPE config_scope AS ENUM (
+    'GLOBAL',
+    'STATION',
+    'USER',
+    'MANUFACTURING_ORDER',
+    'PALLET',
+    'DEPARTMENT',
+    'SHIFT'
+);
+
+CREATE TYPE config_data_type AS ENUM (
+    'TEXT',
+    'JSON',
+    'NUMERIC',
+    'BOOLEAN',
+    'TIMESTAMP',
+    'ENUM'
+);
+
+-- Now create system configuration table using enum types
 CREATE TABLE system_configurations (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     
@@ -13,7 +56,7 @@ CREATE TABLE system_configurations (
     config_key VARCHAR(255) NOT NULL UNIQUE,
     config_name VARCHAR(255) NOT NULL,
     config_description TEXT,
-    config_category VARCHAR(100) NOT NULL,
+    config_category config_category NOT NULL,
     config_subcategory VARCHAR(100),
     
     -- Configuration values
@@ -24,7 +67,7 @@ CREATE TABLE system_configurations (
     config_value_timestamp TIMESTAMP,
     
     -- Configuration metadata
-    data_type VARCHAR(50) NOT NULL, -- TEXT, JSON, NUMERIC, BOOLEAN, TIMESTAMP, ENUM
+    data_type config_data_type NOT NULL,
     is_encrypted BOOLEAN DEFAULT false,
     is_sensitive BOOLEAN DEFAULT false,
     is_readonly BOOLEAN DEFAULT false,
@@ -38,7 +81,7 @@ CREATE TABLE system_configurations (
     default_value TEXT,
     
     -- Scope and inheritance
-    scope VARCHAR(50) NOT NULL DEFAULT 'GLOBAL', -- GLOBAL, STATION, USER, MANUFACTURING_ORDER
+    scope config_scope NOT NULL DEFAULT 'GLOBAL',
     scope_id UUID, -- ID of the specific scope (station_id, user_id, etc.)
     
     -- Versioning and lifecycle
@@ -89,14 +132,7 @@ ALTER TABLE system_configurations ADD CONSTRAINT check_config_key_length
 ALTER TABLE system_configurations ADD CONSTRAINT check_config_name_length 
     CHECK (char_length(config_name) >= 1 AND char_length(config_name) <= 255);
 
-ALTER TABLE system_configurations ADD CONSTRAINT check_config_category_length 
-    CHECK (char_length(config_category) >= 1 AND char_length(config_category) <= 100);
-
-ALTER TABLE system_configurations ADD CONSTRAINT check_data_type 
-    CHECK (data_type IN ('TEXT', 'JSON', 'NUMERIC', 'BOOLEAN', 'TIMESTAMP', 'ENUM'));
-
-ALTER TABLE system_configurations ADD CONSTRAINT check_scope 
-    CHECK (scope IN ('GLOBAL', 'STATION', 'USER', 'MANUFACTURING_ORDER', 'PALLET'));
+-- Enum constraints removed - using enum types provides type safety
 
 ALTER TABLE system_configurations ADD CONSTRAINT check_version_positive 
     CHECK (version > 0);
@@ -137,56 +173,6 @@ COMMENT ON COLUMN system_configurations.effective_from IS 'When this configurati
 COMMENT ON COLUMN system_configurations.effective_to IS 'When this configuration expires';
 COMMENT ON COLUMN system_configurations.metadata IS 'Additional metadata in JSON format';
 COMMENT ON COLUMN system_configurations.tags IS 'Array of tags for categorizing configurations';
-
--- Create configuration category enum
-CREATE TYPE config_category AS ENUM (
-    'SYSTEM',
-    'SECURITY',
-    'AUTHENTICATION',
-    'DATABASE',
-    'NETWORK',
-    'EMAIL',
-    'NOTIFICATION',
-    'LOGGING',
-    'PERFORMANCE',
-    'UI',
-    'BUSINESS_LOGIC',
-    'INTEGRATION',
-    'BACKUP',
-    'MAINTENANCE',
-    'STATION_CONFIG',
-    'INSPECTION',
-    'MANUFACTURING',
-    'REPORTING',
-    'EXPORT',
-    'IMPORT'
-);
-
--- Create configuration scope enum
-CREATE TYPE config_scope AS ENUM (
-    'GLOBAL',
-    'STATION',
-    'USER',
-    'MANUFACTURING_ORDER',
-    'PALLET',
-    'DEPARTMENT',
-    'SHIFT'
-);
-
--- Create configuration data type enum
-CREATE TYPE config_data_type AS ENUM (
-    'TEXT',
-    'JSON',
-    'NUMERIC',
-    'BOOLEAN',
-    'TIMESTAMP',
-    'ENUM'
-);
-
--- Add constraints using the new enums
-ALTER TABLE system_configurations ALTER COLUMN config_category TYPE config_category USING config_category::config_category;
-ALTER TABLE system_configurations ALTER COLUMN scope TYPE config_scope USING scope::config_scope;
-ALTER TABLE system_configurations ALTER COLUMN data_type TYPE config_data_type USING data_type::config_data_type;
 
 -- Create view for active configurations
 CREATE VIEW active_configurations AS
@@ -404,12 +390,18 @@ INSERT INTO system_configurations (
 ('ui.language', 'UI Language', 'User interface language', 'UI', 'TEXT', 'en', 'GLOBAL', 1, true, CURRENT_TIMESTAMP, true),
 ('ui.timezone', 'UI Timezone', 'User interface timezone', 'UI', 'TEXT', 'UTC', 'GLOBAL', 1, true, CURRENT_TIMESTAMP, true);
 
--- Grant permissions
-GRANT SELECT, INSERT, UPDATE ON system_configurations TO solar_panel_user;
-GRANT SELECT ON active_configurations TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION get_config_value TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION set_config_value TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION get_scope_configurations TO solar_panel_user;
+-- Grant permissions (conditional - only if role exists)
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'solar_panel_user') THEN
+        GRANT SELECT, INSERT, UPDATE ON system_configurations TO solar_panel_user;
+        GRANT SELECT ON active_configurations TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION get_config_value(VARCHAR, VARCHAR, UUID) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION set_config_value(VARCHAR, TEXT, config_data_type, config_scope, UUID, TEXT, UUID) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION get_scope_configurations(config_scope, UUID) TO solar_panel_user;
+    END IF;
+END
+$$;
 
 -- Migration notes:
 -- - This creates a comprehensive system configuration management system

@@ -37,7 +37,7 @@ END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- Function to generate pallet barcode
-CREATE OR REPLACE FUNCTION generate_pallet_barcode(p_manufacturing_order_id UUID)
+CREATE OR REPLACE FUNCTION generate_pallet_barcode(p_manufacturing_order_id INTEGER)
 RETURNS VARCHAR(50) AS $$
 DECLARE
     v_barcode VARCHAR(50);
@@ -52,7 +52,7 @@ BEGIN
     -- Count existing pallets for this manufacturing order
     SELECT COALESCE(COUNT(*), 0) + 1 INTO v_pallet_count
     FROM pallets 
-    WHERE manufacturing_order_id = p_manufacturing_order_id;
+    WHERE mo_id = p_manufacturing_order_id;
     
     -- Generate pallet barcode
     v_barcode := 'PALLET_' || v_mo_number || '_' || LPAD(v_pallet_count::TEXT, 3, '0');
@@ -62,17 +62,18 @@ END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- Function to calculate panel efficiency
-CREATE OR REPLACE FUNCTION calculate_panel_efficiency(p_power_watts NUMERIC, p_length_mm NUMERIC, p_width_mm NUMERIC)
+CREATE OR REPLACE FUNCTION calculate_panel_efficiency(p_wattage_pmax NUMERIC, p_vmp NUMERIC, p_imp NUMERIC)
 RETURNS NUMERIC AS $$
 DECLARE
-    v_area_sqm NUMERIC;
     v_efficiency NUMERIC;
 BEGIN
-    -- Calculate area in square meters
-    v_area_sqm := (p_length_mm * p_width_mm) / 1000000;
-    
-    -- Calculate efficiency (W/m²)
-    v_efficiency := p_power_watts / v_area_sqm;
+    -- Calculate efficiency based on electrical characteristics
+    -- Efficiency = (Pmax / (Vmp * Imp)) * 100
+    IF p_vmp > 0 AND p_imp > 0 THEN
+        v_efficiency := (p_wattage_pmax / (p_vmp * p_imp)) * 100;
+    ELSE
+        v_efficiency := 0;
+    END IF;
     
     RETURN ROUND(v_efficiency, 2);
 END;
@@ -138,12 +139,10 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- Function to create a new panel
 CREATE OR REPLACE FUNCTION create_panel(
-    p_manufacturing_order_id UUID,
-    p_length_mm NUMERIC,
-    p_width_mm NUMERIC,
-    p_thickness_mm NUMERIC,
-    p_power_watts NUMERIC,
-    p_weight_kg NUMERIC,
+    p_manufacturing_order_id INTEGER,
+    p_panel_type panel_type_enum,
+    p_frame_type frame_type,
+    p_backsheet_type backsheet_type,
     p_created_by UUID,
     p_notes TEXT DEFAULT NULL
 )
@@ -151,44 +150,34 @@ RETURNS UUID AS $$
 DECLARE
     v_panel_id UUID;
     v_barcode VARCHAR(50);
-    v_efficiency NUMERIC;
 BEGIN
     -- Generate unique barcode
     v_barcode := generate_unique_barcode('PANEL');
     
-    -- Calculate efficiency
-    v_efficiency := calculate_panel_efficiency(p_power_watts, p_length_mm, p_width_mm);
-    
     -- Insert panel
     INSERT INTO panels (
-        manufacturing_order_id,
+        mo_id,
         barcode,
-        length_mm,
-        width_mm,
-        thickness_mm,
-        power_watts,
-        weight_kg,
-        efficiency_w_per_sqm,
+        panel_type,
+        frame_type,
+        backsheet_type,
         status,
         created_by,
-        notes
+        quality_notes
     ) VALUES (
         p_manufacturing_order_id,
         v_barcode,
-        p_length_mm,
-        p_width_mm,
-        p_thickness_mm,
-        p_power_watts,
-        p_weight_kg,
-        v_efficiency,
-        'IN_PROGRESS',
+        p_panel_type,
+        p_frame_type,
+        p_backsheet_type,
+        'PENDING',
         p_created_by,
         p_notes
     ) RETURNING id INTO v_panel_id;
     
     -- Update manufacturing order panel count
     UPDATE manufacturing_orders 
-    SET panels_created = panels_created + 1,
+    SET in_progress_quantity = in_progress_quantity + 1,
         updated_at = CURRENT_TIMESTAMP
     WHERE id = p_manufacturing_order_id;
     
@@ -224,7 +213,7 @@ BEGIN
     END IF;
     
     -- Check pallet capacity
-    SELECT capacity, panels_assigned 
+    SELECT max_capacity, current_panel_count 
     INTO v_pallet_capacity, v_current_assigned
     FROM pallets
     WHERE id = p_pallet_id;
@@ -239,32 +228,33 @@ BEGIN
     
     -- Check if position is available
     IF EXISTS (
-        SELECT 1 FROM pallet_assignments 
+        SELECT 1 FROM pallet_panels 
         WHERE pallet_id = p_pallet_id 
-          AND position_x = p_position_x 
-          AND position_y = p_position_y
+          AND position = p_position_x
     ) THEN
         RAISE EXCEPTION 'Position already occupied';
     END IF;
     
     -- Assign panel to pallet
-    INSERT INTO pallet_assignments (
+    INSERT INTO pallet_panels (
         pallet_id,
         panel_id,
-        position_x,
-        position_y,
+        position,
+        panel_barcode,
+        panel_wattage,
         assigned_by
     ) VALUES (
         p_pallet_id,
         p_panel_id,
         p_position_x,
-        p_position_y,
+        (SELECT barcode FROM panels WHERE id = p_panel_id),
+        (SELECT wattage_pmax FROM panels WHERE id = p_panel_id),
         p_assigned_by
     );
     
     -- Update pallet assigned count
     UPDATE pallets 
-    SET panels_assigned = panels_assigned + 1,
+    SET current_panel_count = current_panel_count + 1,
         updated_at = CURRENT_TIMESTAMP
     WHERE id = p_pallet_id;
     
@@ -290,7 +280,7 @@ DECLARE
     v_criteria_value TEXT;
 BEGIN
     -- Get manufacturing order ID
-    SELECT manufacturing_order_id INTO v_manufacturing_order_id
+    SELECT mo_id INTO v_manufacturing_order_id
     FROM panels
     WHERE id = p_panel_id;
     
@@ -299,16 +289,16 @@ BEGIN
         panel_id,
         station_id,
         inspector_id,
-        result,
+        overall_result,
         notes,
-        manufacturing_order_id
+        criteria_results
     ) VALUES (
         p_panel_id,
         p_station_id,
         p_inspector_id,
-        p_result,
+        CASE WHEN p_result = 'PASS' THEN TRUE ELSE FALSE END,
         p_notes,
-        v_manufacturing_order_id
+        p_criteria_results
     ) RETURNING id INTO v_inspection_id;
     
     -- Record criteria results if provided
@@ -331,10 +321,9 @@ BEGIN
         END LOOP;
     END IF;
     
-    -- Update panel inspection count
+    -- Update panel timestamp
     UPDATE panels 
-    SET inspection_count = inspection_count + 1,
-        updated_at = CURRENT_TIMESTAMP
+    SET updated_at = CURRENT_TIMESTAMP
     WHERE id = p_panel_id;
     
     -- Update panel status based on inspection result
@@ -381,13 +370,13 @@ BEGIN
     -- Count completed panels
     SELECT COUNT(*) INTO v_completed_panels
     FROM panels
-    WHERE manufacturing_order_id = p_manufacturing_order_id
+    WHERE mo_id = p_manufacturing_order_id
       AND status = 'COMPLETED';
     
     -- Count total panels
     SELECT COUNT(*) INTO v_total_panels
     FROM panels
-    WHERE manufacturing_order_id = p_manufacturing_order_id;
+    WHERE mo_id = p_manufacturing_order_id;
     
     -- Check if all panels are completed
     IF v_completed_panels < v_total_panels THEN
@@ -397,7 +386,7 @@ BEGIN
     -- Update manufacturing order status
     UPDATE manufacturing_orders
     SET status = 'COMPLETED',
-        end_date = CURRENT_TIMESTAMP,
+        completed_at = CURRENT_TIMESTAMP,
         updated_at = CURRENT_TIMESTAMP
     WHERE id = p_manufacturing_order_id;
     
@@ -409,14 +398,14 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 -- AUDIT TRIGGERS
 -- ============================================================================
 
--- Function to log audit events
-CREATE OR REPLACE FUNCTION log_audit_event()
+-- Function to log audit events (trigger version)
+CREATE OR REPLACE FUNCTION log_audit_event_trigger()
 RETURNS TRIGGER AS $$
 DECLARE
     v_user_id UUID;
-    v_event_type VARCHAR(100);
-    v_event_category VARCHAR(50);
-    v_action VARCHAR(50);
+    v_event_type audit_event_type;
+    v_event_category audit_event_category;
+    v_action audit_action;
     v_description TEXT;
     v_old_values JSONB;
     v_new_values JSONB;
@@ -428,31 +417,51 @@ BEGIN
     CASE TG_OP
         WHEN 'INSERT' THEN
             v_action := 'CREATE';
-            v_event_type := 'RECORD_CREATED';
+            -- Map to appropriate enum values based on table
+            CASE TG_TABLE_NAME
+                WHEN 'panels' THEN v_event_type := 'PANEL_CREATED'::audit_event_type;
+                WHEN 'manufacturing_orders' THEN v_event_type := 'MO_CREATED'::audit_event_type;
+                WHEN 'pallets' THEN v_event_type := 'PALLET_CREATED'::audit_event_type;
+                WHEN 'users' THEN v_event_type := 'USER_REGISTRATION'::audit_event_type;
+                ELSE v_event_type := 'SYSTEM_STARTUP'::audit_event_type; -- Generic fallback
+            END CASE;
             v_description := 'New ' || TG_TABLE_NAME || ' record created';
             v_new_values := to_jsonb(NEW);
         WHEN 'UPDATE' THEN
             v_action := 'UPDATE';
-            v_event_type := 'RECORD_UPDATED';
+            -- Map to appropriate enum values based on table
+            CASE TG_TABLE_NAME
+                WHEN 'panels' THEN v_event_type := 'PANEL_UPDATED'::audit_event_type;
+                WHEN 'manufacturing_orders' THEN v_event_type := 'MO_UPDATED'::audit_event_type;
+                WHEN 'pallets' THEN v_event_type := 'PALLET_ASSIGNED'::audit_event_type;
+                WHEN 'users' THEN v_event_type := 'USER_LOGIN'::audit_event_type; -- Generic user update
+                ELSE v_event_type := 'CONFIGURATION_CHANGE'::audit_event_type; -- Generic fallback
+            END CASE;
             v_description := TG_TABLE_NAME || ' record updated';
             v_old_values := to_jsonb(OLD);
             v_new_values := to_jsonb(NEW);
         WHEN 'DELETE' THEN
             v_action := 'DELETE';
-            v_event_type := 'RECORD_DELETED';
+            -- Map to appropriate enum values based on table
+            CASE TG_TABLE_NAME
+                WHEN 'panels' THEN v_event_type := 'PANEL_DELETED'::audit_event_type;
+                WHEN 'manufacturing_orders' THEN v_event_type := 'MO_CANCELLED'::audit_event_type;
+                WHEN 'users' THEN v_event_type := 'USER_LOGOUT'::audit_event_type; -- Generic user deletion
+                ELSE v_event_type := 'SYSTEM_SHUTDOWN'::audit_event_type; -- Generic fallback
+            END CASE;
             v_description := TG_TABLE_NAME || ' record deleted';
             v_old_values := to_jsonb(OLD);
     END CASE;
     
     -- Determine event category based on table
     CASE TG_TABLE_NAME
-        WHEN 'panels' THEN v_event_category := 'PANEL_MANAGEMENT';
-        WHEN 'manufacturing_orders' THEN v_event_category := 'ORDER_MANAGEMENT';
-        WHEN 'pallets' THEN v_event_category := 'PALLET_MANAGEMENT';
-        WHEN 'inspections' THEN v_event_category := 'QUALITY_CONTROL';
-        WHEN 'users' THEN v_event_category := 'USER_MANAGEMENT';
-        WHEN 'stations' THEN v_event_category := 'STATION_MANAGEMENT';
-        ELSE v_event_category := 'SYSTEM';
+        WHEN 'panels' THEN v_event_category := 'DATA_MODIFICATION'::audit_event_category;
+        WHEN 'manufacturing_orders' THEN v_event_category := 'BUSINESS_LOGIC'::audit_event_category;
+        WHEN 'pallets' THEN v_event_category := 'DATA_MODIFICATION'::audit_event_category;
+        WHEN 'inspections' THEN v_event_category := 'BUSINESS_LOGIC'::audit_event_category;
+        WHEN 'users' THEN v_event_category := 'AUTHENTICATION'::audit_event_category;
+        WHEN 'stations' THEN v_event_category := 'SYSTEM'::audit_event_category;
+        ELSE v_event_category := 'SYSTEM'::audit_event_category;
     END CASE;
     
     -- Insert audit log
@@ -473,12 +482,16 @@ BEGIN
         v_event_category,
         v_user_id,
         TG_TABLE_NAME,
-        COALESCE(NEW.id, OLD.id),
+        CASE 
+            WHEN TG_TABLE_NAME IN ('manufacturing_orders', 'stations', 'pallets', 'pallet_panels', 'security_events', 'encryption_metadata', 'mo_alerts') THEN NULL::UUID
+            WHEN COALESCE(NEW.id, OLD.id) IS NULL THEN NULL::UUID
+            ELSE COALESCE(NEW.id, OLD.id)::UUID
+        END,
         v_action,
         v_description,
         v_old_values,
         v_new_values,
-        'INFO',
+        'INFO'::audit_severity_level,
         true
     );
     
@@ -494,29 +507,27 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 CREATE OR REPLACE FUNCTION validate_panel_data()
 RETURNS TRIGGER AS $$
 BEGIN
-    -- Validate dimensions
-    IF NEW.length_mm <= 0 OR NEW.width_mm <= 0 OR NEW.thickness_mm <= 0 THEN
-        RAISE EXCEPTION 'Panel dimensions must be positive values';
-    END IF;
-    
-    -- Validate power output
-    IF NEW.power_watts <= 0 THEN
+    -- Validate electrical measurements if provided
+    IF NEW.wattage_pmax IS NOT NULL AND NEW.wattage_pmax <= 0 THEN
         RAISE EXCEPTION 'Panel power output must be positive';
     END IF;
     
-    -- Validate weight
-    IF NEW.weight_kg <= 0 THEN
-        RAISE EXCEPTION 'Panel weight must be positive';
+    IF NEW.vmp IS NOT NULL AND NEW.vmp <= 0 THEN
+        RAISE EXCEPTION 'Panel Vmp must be positive';
     END IF;
     
-    -- Validate efficiency
-    IF NEW.efficiency_w_per_sqm <= 0 THEN
-        RAISE EXCEPTION 'Panel efficiency must be positive';
+    IF NEW.imp IS NOT NULL AND NEW.imp <= 0 THEN
+        RAISE EXCEPTION 'Panel Imp must be positive';
     END IF;
     
     -- Validate barcode format
-    IF NEW.barcode !~ '^[A-Z0-9_-]+$' THEN
+    IF NEW.barcode !~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4}$' THEN
         RAISE EXCEPTION 'Invalid barcode format';
+    END IF;
+    
+    -- Validate rework count
+    IF NEW.rework_count < 0 THEN
+        RAISE EXCEPTION 'Rework count cannot be negative';
     END IF;
     
     RETURN NEW;
@@ -528,18 +539,18 @@ CREATE OR REPLACE FUNCTION validate_manufacturing_order_data()
 RETURNS TRIGGER AS $$
 BEGIN
     -- Validate quantity
-    IF NEW.quantity <= 0 THEN
-        RAISE EXCEPTION 'Manufacturing order quantity must be positive';
+    IF NEW.target_quantity <= 0 THEN
+        RAISE EXCEPTION 'Manufacturing order target quantity must be positive';
     END IF;
     
     -- Validate dates
-    IF NEW.start_date >= NEW.end_date THEN
-        RAISE EXCEPTION 'Start date must be before end date';
+    IF NEW.started_at IS NOT NULL AND NEW.completed_at IS NOT NULL AND NEW.started_at >= NEW.completed_at THEN
+        RAISE EXCEPTION 'Start date must be before completion date';
     END IF;
     
     -- Validate priority
-    IF NEW.priority NOT IN ('LOW', 'MEDIUM', 'HIGH', 'URGENT') THEN
-        RAISE EXCEPTION 'Invalid priority level';
+    IF NEW.priority < 0 THEN
+        RAISE EXCEPTION 'Priority must be non-negative';
     END IF;
     
     -- Validate status transitions
@@ -561,14 +572,14 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 CREATE OR REPLACE FUNCTION validate_inspection_data()
 RETURNS TRIGGER AS $$
 BEGIN
-    -- Validate result
-    IF NEW.result NOT IN ('PASS', 'FAIL', 'PENDING', 'IN_PROGRESS') THEN
-        RAISE EXCEPTION 'Invalid inspection result';
+    -- Validate overall result
+    IF NEW.overall_result IS NULL THEN
+        RAISE EXCEPTION 'Inspection result must be specified';
     END IF;
     
-    -- Validate inspection date
-    IF NEW.inspection_date > CURRENT_TIMESTAMP THEN
-        RAISE EXCEPTION 'Inspection date cannot be in the future';
+    -- Validate inspection completion date
+    IF NEW.inspection_completed_at > CURRENT_TIMESTAMP THEN
+        RAISE EXCEPTION 'Inspection completion date cannot be in the future';
     END IF;
     
     -- Check if panel exists and is active
@@ -623,18 +634,23 @@ BEGIN
     IF TG_OP = 'UPDATE' AND OLD.status != NEW.status THEN
         UPDATE manufacturing_orders
         SET 
-            panels_completed = (
+            completed_quantity = (
                 SELECT COUNT(*) FROM panels 
-                WHERE manufacturing_order_id = NEW.manufacturing_order_id 
+                WHERE mo_id = NEW.mo_id 
                   AND status = 'COMPLETED'
             ),
-            panels_failed = (
+            failed_quantity = (
                 SELECT COUNT(*) FROM panels 
-                WHERE manufacturing_order_id = NEW.manufacturing_order_id 
+                WHERE mo_id = NEW.mo_id 
                   AND status = 'FAILED'
             ),
+            in_progress_quantity = (
+                SELECT COUNT(*) FROM panels 
+                WHERE mo_id = NEW.mo_id 
+                  AND status = 'IN_PROGRESS'
+            ),
             updated_at = CURRENT_TIMESTAMP
-        WHERE id = NEW.manufacturing_order_id;
+        WHERE id = NEW.mo_id;
     END IF;
     
     RETURN NEW;
@@ -648,12 +664,12 @@ BEGIN
     -- Update pallet assigned count when assignments change
     IF TG_OP = 'INSERT' THEN
         UPDATE pallets
-        SET panels_assigned = panels_assigned + 1,
+        SET current_panel_count = current_panel_count + 1,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = NEW.pallet_id;
     ELSIF TG_OP = 'DELETE' THEN
         UPDATE pallets
-        SET panels_assigned = panels_assigned - 1,
+        SET current_panel_count = current_panel_count - 1,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = OLD.pallet_id;
     END IF;
@@ -669,27 +685,27 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 -- Audit triggers for all main tables
 CREATE TRIGGER trigger_audit_panels
     AFTER INSERT OR UPDATE OR DELETE ON panels
-    FOR EACH ROW EXECUTE FUNCTION log_audit_event();
+    FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
 CREATE TRIGGER trigger_audit_manufacturing_orders
     AFTER INSERT OR UPDATE OR DELETE ON manufacturing_orders
-    FOR EACH ROW EXECUTE FUNCTION log_audit_event();
+    FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
 CREATE TRIGGER trigger_audit_pallets
     AFTER INSERT OR UPDATE OR DELETE ON pallets
-    FOR EACH ROW EXECUTE FUNCTION log_audit_event();
+    FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
 CREATE TRIGGER trigger_audit_inspections
     AFTER INSERT OR UPDATE OR DELETE ON inspections
-    FOR EACH ROW EXECUTE FUNCTION log_audit_event();
+    FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
 CREATE TRIGGER trigger_audit_users
     AFTER INSERT OR UPDATE OR DELETE ON users
-    FOR EACH ROW EXECUTE FUNCTION log_audit_event();
+    FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
 CREATE TRIGGER trigger_audit_stations
     AFTER INSERT OR UPDATE OR DELETE ON stations
-    FOR EACH ROW EXECUTE FUNCTION log_audit_event();
+    FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
 -- Data validation triggers
 CREATE TRIGGER trigger_validate_panel_data
@@ -735,7 +751,7 @@ CREATE TRIGGER trigger_update_manufacturing_order_stats
     FOR EACH ROW EXECUTE FUNCTION update_manufacturing_order_stats();
 
 CREATE TRIGGER trigger_update_pallet_stats
-    AFTER INSERT OR DELETE ON pallet_assignments
+    AFTER INSERT OR DELETE ON pallet_panels
     FOR EACH ROW EXECUTE FUNCTION update_pallet_stats();
 
 -- ============================================================================
@@ -743,14 +759,31 @@ CREATE TRIGGER trigger_update_pallet_stats
 -- ============================================================================
 
 -- Grant permissions on functions
-GRANT EXECUTE ON FUNCTION generate_unique_barcode(VARCHAR) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION generate_pallet_barcode(UUID) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION calculate_panel_efficiency(NUMERIC, NUMERIC, NUMERIC) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION validate_inspection_criteria(UUID, VARCHAR, VARCHAR, TEXT) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION create_panel(UUID, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, UUID, TEXT) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION assign_panel_to_pallet(UUID, UUID, INTEGER, INTEGER, UUID) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION record_inspection_result(UUID, UUID, UUID, VARCHAR, TEXT, JSONB) TO solar_panel_user;
-GRANT EXECUTE ON FUNCTION complete_manufacturing_order(UUID) TO solar_panel_user;
+
+-- Grant permissions (conditional - only if role exists)
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'solar_panel_user') THEN
+        GRANT EXECUTE ON FUNCTION generate_unique_barcode(VARCHAR) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION generate_pallet_barcode(INTEGER) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION calculate_panel_efficiency(NUMERIC, NUMERIC, NUMERIC) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION validate_inspection_criteria(UUID, VARCHAR, VARCHAR, TEXT) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION create_panel(INTEGER, panel_type_enum, frame_type, backsheet_type, UUID, TEXT) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION assign_panel_to_pallet(UUID, UUID, INTEGER, INTEGER, UUID) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION record_inspection_result(UUID, UUID, UUID, VARCHAR, TEXT, JSONB) TO solar_panel_user;
+        GRANT EXECUTE ON FUNCTION complete_manufacturing_order(UUID) TO solar_panel_user;
+    END IF;
+END
+$$;
+
+
+
+
+
+
+
+
+
 
 -- ============================================================================
 -- MIGRATION NOTES
@@ -772,7 +805,7 @@ GRANT EXECUTE ON FUNCTION complete_manufacturing_order(UUID) TO solar_panel_user
 -- To rollback this migration:
 
 -- Drop triggers
-DROP TRIGGER IF EXISTS trigger_update_pallet_stats ON pallet_assignments;
+DROP TRIGGER IF EXISTS trigger_update_pallet_stats ON pallet_panels;
 DROP TRIGGER IF EXISTS trigger_update_manufacturing_order_stats ON panels;
 DROP TRIGGER IF EXISTS trigger_update_stations_timestamps ON stations;
 DROP TRIGGER IF EXISTS trigger_update_users_timestamps ON users;
@@ -797,13 +830,13 @@ DROP FUNCTION IF EXISTS update_timestamps();
 DROP FUNCTION IF EXISTS validate_inspection_data();
 DROP FUNCTION IF EXISTS validate_manufacturing_order_data();
 DROP FUNCTION IF EXISTS validate_panel_data();
-DROP FUNCTION IF EXISTS log_audit_event();
+DROP FUNCTION IF EXISTS log_audit_event_trigger();
 DROP FUNCTION IF EXISTS complete_manufacturing_order(UUID);
 DROP FUNCTION IF EXISTS record_inspection_result(UUID, UUID, UUID, VARCHAR, TEXT, JSONB);
 DROP FUNCTION IF EXISTS assign_panel_to_pallet(UUID, UUID, INTEGER, INTEGER, UUID);
-DROP FUNCTION IF EXISTS create_panel(UUID, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, UUID, TEXT);
+DROP FUNCTION IF EXISTS create_panel(INTEGER, panel_type_enum, frame_type, backsheet_type, UUID, TEXT);
 DROP FUNCTION IF EXISTS validate_inspection_criteria(UUID, VARCHAR, VARCHAR, TEXT);
 DROP FUNCTION IF EXISTS calculate_panel_efficiency(NUMERIC, NUMERIC, NUMERIC);
-DROP FUNCTION IF EXISTS generate_pallet_barcode(UUID);
+DROP FUNCTION IF EXISTS generate_pallet_barcode(INTEGER);
 DROP FUNCTION IF EXISTS generate_unique_barcode(VARCHAR);
 */

@@ -24,30 +24,29 @@ interface LayoutProps {
   children: ReactNode
 }
 
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: HomeIcon },
+// Station Panel Navigation
+const stationNavigation = [
+  { name: 'Station 1', href: '/station-1', icon: QrCodeIcon },
+  { name: 'Station 2', href: '/station-2', icon: CubeIcon },
+  { name: 'Station 3', href: '/station-3', icon: QrCodeIcon },
+  { name: 'Station 4', href: '/station-4', icon: QrCodeIcon },
   { name: 'Scan Panel', href: '/scan', icon: QrCodeIcon },
-  { name: 'Inspections', href: '/inspections', icon: ClipboardDocumentCheckIcon },
-  { 
-    name: 'Stations', 
-    icon: BuildingOfficeIcon,
-    submenu: [
-      { name: 'Station 1', href: '/station-1', icon: QrCodeIcon },
-      { name: 'Station 2', href: '/station-2', icon: CubeIcon },
-      { name: 'Station 3', href: '/station-3', icon: QrCodeIcon },
-      { name: 'Station 4', href: '/station-4', icon: QrCodeIcon },
-    ]
-  },
-  { name: 'Pallet Management', href: '/pallet-management', icon: Squares2X2Icon },
-  { name: 'Station Demo', href: '/station-demo', icon: QrCodeIcon },
+]
+
+// Admin Panel Navigation
+const adminNavigation = [
+  { name: 'Dashboard', href: '/admin/dashboard', icon: HomeIcon },
+  { name: 'Manufacturing Orders', href: '/admin/manufacturing-orders', icon: ClipboardDocumentCheckIcon },
+  { name: 'Pallet Management', href: '/admin/pallet-management', icon: Squares2X2Icon },
+  { name: 'Inspections', href: '/admin/inspections', icon: ClipboardDocumentCheckIcon },
   { 
     name: 'Settings', 
     icon: Cog6ToothIcon,
     submenu: [
-      { name: 'General Settings', href: '/settings', icon: Cog6ToothIcon },
-      { name: 'Performance', href: '/performance', icon: ChartBarIcon },
-      { name: 'Manual Sync', href: '/manual-sync', icon: ShieldCheckIcon },
-      { name: 'Security', href: '/security', icon: ShieldCheckIcon },
+      { name: 'General Settings', href: '/admin/settings', icon: Cog6ToothIcon },
+      { name: 'Performance', href: '/admin/performance', icon: ChartBarIcon },
+      { name: 'Manual Sync', href: '/admin/manual-sync', icon: ShieldCheckIcon },
+      { name: 'Security', href: '/admin/security', icon: ShieldCheckIcon },
     ]
   },
 ]
@@ -59,6 +58,10 @@ export default function Layout({ children }: LayoutProps) {
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false)
   const [stationsSubmenuOpen, setStationsSubmenuOpen] = useState(false)
   const [settingsSubmenuOpen, setSettingsSubmenuOpen] = useState(false)
+
+  // Determine which navigation to show based on the current path
+  const isAdminPanel = location.pathname.startsWith('/admin')
+  const navigation = isAdminPanel ? adminNavigation : stationNavigation
 
   const handleLogout = async () => {
     try {
@@ -81,8 +84,13 @@ export default function Layout({ children }: LayoutProps) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [desktopSidebarCollapsed])
 
-  // Redirect to login if not authenticated (except for login and auth-status pages)
-  if (!isLoading && !isAuthenticated && !['/login', '/auth-status', '/unauthorized'].includes(location.pathname)) {
+  // Redirect to appropriate login if not authenticated
+  if (!isLoading && !isAuthenticated && !['/login', '/admin/login', '/auth-status', '/unauthorized'].includes(location.pathname)) {
+    // Redirect to admin login if trying to access admin panel
+    if (isAdminPanel) {
+      return <Navigate to="/admin/login" state={{ from: location }} replace />
+    }
+    // Redirect to station login for station panel
     return <Navigate to="/login" state={{ from: location }} replace />
   }
 
@@ -118,14 +126,19 @@ export default function Layout({ children }: LayoutProps) {
                   alt="Crossroads Solar Logo" 
                   className="h-8 w-8"
                 />
-                <h1 className="text-xl font-semibold text-gray-900">
-                  Crossroads Solar Production Tracker
-                </h1>
+                <div>
+                  <h1 className="text-xl font-semibold text-gray-900">
+                    Crossroads Solar Production Tracker
+                  </h1>
+                  <p className="text-xs text-gray-500">
+                    {isAdminPanel ? 'Admin Panel' : 'Station Panel'}
+                  </p>
+                </div>
               </div>
             </div>
             <div className="flex items-center space-x-4">
               <div className="text-sm text-gray-500">
-                Production Floor
+                {user?.username}
               </div>
             </div>
           </div>

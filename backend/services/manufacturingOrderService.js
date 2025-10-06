@@ -60,7 +60,7 @@ class ManufacturingOrderService {
           completed_quantity: 0,
           created_by,
           notes,
-          status: 'PENDING',
+          status: 'DRAFT',
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
@@ -72,7 +72,7 @@ class ManufacturingOrderService {
       const query = `
         INSERT INTO manufacturing_orders (
           order_number, panel_type, target_quantity, created_by, notes, status
-        ) VALUES ($1, $2, $3, $4, $5, 'PENDING')
+        ) VALUES ($1, $2, $3, $4, $5, 'DRAFT')
         RETURNING *
       `;
 
@@ -96,7 +96,7 @@ class ManufacturingOrderService {
   async getManufacturingOrderById(moId) {
     try {
       const query = 'SELECT * FROM manufacturing_orders WHERE id = $1';
-      const result = await db.query(query, [moId]);
+      const result = await databaseManager.query(query, [moId]);
       return result.rows[0] || null;
     } catch (error) {
       logger.error('Error getting manufacturing order by ID', { error: error.message, moId });
@@ -112,7 +112,7 @@ class ManufacturingOrderService {
   async getManufacturingOrderByNumber(orderNumber) {
     try {
       const query = 'SELECT * FROM manufacturing_orders WHERE order_number = $1';
-      const result = await db.query(query, [orderNumber]);
+      const result = await databaseManager.query(query, [orderNumber]);
       return result.rows[0] || null;
     } catch (error) {
       logger.error('Error getting manufacturing order by number', { error: error.message, orderNumber });
@@ -136,7 +136,7 @@ class ManufacturingOrderService {
             panel_type: 'Mono-PERC 370W',
             target_quantity: 100,
             completed_quantity: 0,
-            status: 'PENDING',
+            status: 'DRAFT',
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
             created_by: 'admin1'
@@ -147,7 +147,7 @@ class ManufacturingOrderService {
             panel_type: 'Poly-Si 320W',
             target_quantity: 150,
             completed_quantity: 75,
-            status: 'IN_PROGRESS',
+            status: 'ACTIVE',
             created_at: new Date(Date.now() - 86400000).toISOString(),
             updated_at: new Date().toISOString(),
             created_by: 'admin1'
@@ -220,10 +220,10 @@ class ManufacturingOrderService {
     try {
       const query = `
         SELECT * FROM manufacturing_orders 
-        WHERE status IN ('ACTIVE', 'PENDING') 
+        WHERE status IN ('ACTIVE', 'DRAFT') 
         ORDER BY created_at DESC
       `;
-      const result = await db.query(query);
+      const result = await databaseManager.query(query);
       return result.rows;
     } catch (error) {
       logger.error('Error getting active manufacturing orders', { error: error.message });
@@ -266,7 +266,7 @@ class ManufacturingOrderService {
         RETURNING *
       `;
 
-      const result = await db.query(query, values);
+      const result = await databaseManager.query(query, values);
 
       if (result.rows.length === 0) {
         throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
@@ -289,7 +289,7 @@ class ManufacturingOrderService {
   async deleteManufacturingOrder(moId) {
     try {
       const query = 'DELETE FROM manufacturing_orders WHERE id = $1 RETURNING *';
-      const result = await db.query(query, [moId]);
+      const result = await databaseManager.query(query, [moId]);
 
       if (result.rows.length === 0) {
         throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');

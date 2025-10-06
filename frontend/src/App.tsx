@@ -11,23 +11,30 @@ import { NotificationsProvider } from './hooks/useNotifications';
 import HighContrastToggle from './components/ui/HighContrastToggle';
 
 // Lazy load page components for code splitting
-const Dashboard = lazy(() => import('./pages/Dashboard'))
-const PanelScan = lazy(() => import('./pages/PanelScan'))
-const Inspections = lazy(() => import('./pages/Inspections'))
-const Settings = lazy(() => import('./pages/Settings'))
-const Station = lazy(() => import('./pages/Station'))
+// Station Panel Pages
 const StationOne = lazy(() => import('./pages/StationOne'))
 const Station2 = lazy(() => import('./pages/Station2'))
 const Station3 = lazy(() => import('./pages/Station3'))
 const Station4 = lazy(() => import('./pages/Station4'))
+const Station = lazy(() => import('./pages/Station'))
+const PanelScan = lazy(() => import('./pages/PanelScan'))
+
+// Admin Panel Pages
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const ManufacturingOrders = lazy(() => import('./pages/ManufacturingOrders'))
 const PalletManagement = lazy(() => import('./pages/PalletManagement'))
+const Inspections = lazy(() => import('./pages/Inspections'))
+const Settings = lazy(() => import('./pages/Settings'))
 const ManualSyncConsole = lazy(() => import('./pages/ManualSyncConsole'))
-const AuthStatus = lazy(() => import('./components/auth/AuthStatus'))
-const LoginForm = lazy(() => import('./components/auth/LoginForm'))
-const AuthDemo = lazy(() => import('./pages/AuthDemo'))
-const Unauthorized = lazy(() => import('./pages/Unauthorized'))
 const PerformanceMonitoringDashboard = lazy(() => import('./components/PerformanceMonitoringDashboard'))
 const Security = lazy(() => import('./pages/Security'))
+
+// Auth Pages
+const AuthStatus = lazy(() => import('./components/auth/AuthStatus'))
+const StationLogin = lazy(() => import('./pages/StationLogin'))
+const AdminLogin = lazy(() => import('./pages/AdminLogin'))
+const AuthDemo = lazy(() => import('./pages/AuthDemo'))
+const Unauthorized = lazy(() => import('./pages/Unauthorized'))
 const ProtectedRoute = lazy(() => import('./components/auth/ProtectedRoute'))
 
 // Loading component for Suspense fallback
@@ -68,54 +75,17 @@ function App() {
           <Layout>
             <Suspense fallback={<PageLoading />}>
               <Routes>
+                {/* Default route redirects to station panel */}
                 <Route 
                   path="/" 
                   element={
-                    <ProtectedRoute>
-                      <Dashboard />
-                    </ProtectedRoute>
-                  } 
-                />
-                <Route 
-                  path="/dashboard" 
-                  element={
-                    <ProtectedRoute>
-                      <Dashboard />
-                    </ProtectedRoute>
-                  } 
-                />
-                <Route 
-                  path="/scan" 
-                  element={
                     <ProtectedRoute requiredPermission="scan_panels">
-                      <PanelScan />
+                      <StationOne />
                     </ProtectedRoute>
                   } 
                 />
-                <Route 
-                  path="/inspections" 
-                  element={
-                    <ProtectedRoute requiredPermission="record_inspections">
-                      <Inspections />
-                    </ProtectedRoute>
-                  } 
-                />
-                <Route 
-                  path="/settings" 
-                  element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
-                      <Settings />
-                    </ProtectedRoute>
-                  } 
-                />
-                <Route 
-                  path="/station/:stationId" 
-                  element={
-                    <ProtectedRoute requiredPermission="scan_panels">
-                      <Station />
-                    </ProtectedRoute>
-                  } 
-                />
+
+                {/* Station Panel Routes */}
                 <Route 
                   path="/station-1" 
                   element={
@@ -148,8 +118,101 @@ function App() {
                     </ProtectedRoute>
                   } 
                 />
+                <Route 
+                  path="/station/:stationId" 
+                  element={
+                    <ProtectedRoute requiredPermission="scan_panels">
+                      <Station />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/scan" 
+                  element={
+                    <ProtectedRoute requiredPermission="scan_panels">
+                      <PanelScan />
+                    </ProtectedRoute>
+                  } 
+                />
+
+                {/* Admin Panel Routes */}
+                <Route 
+                  path="/admin" 
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <Dashboard />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/admin/dashboard" 
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <Dashboard />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/admin/manufacturing-orders" 
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <ManufacturingOrders />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/admin/pallet-management" 
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <PalletManagement />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/admin/inspections" 
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <Inspections />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/admin/settings" 
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <Settings />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/admin/manual-sync" 
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <ManualSyncConsole />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/admin/performance" 
+                  element={
+                    <ProtectedRoute requiredRole="SYSTEM_ADMIN">
+                      <PerformanceMonitoringDashboard />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route
+                  path="/admin/security"
+                  element={
+                    <ProtectedRoute requiredRole="SYSTEM_ADMIN">
+                      <Security />
+                    </ProtectedRoute>
+                  }
+                />
+
+                {/* Auth Routes */}
                 <Route path="/auth-status" element={<AuthStatus />} />
-                <Route path="/login" element={<LoginForm />} />
+                <Route path="/login" element={<StationLogin />} />
+                <Route path="/admin/login" element={<AdminLogin />} />
                 <Route 
                   path="/auth-demo" 
                   element={
@@ -159,38 +222,6 @@ function App() {
                   } 
                 />
                 <Route path="/unauthorized" element={<Unauthorized />} />
-                <Route 
-                  path="/performance" 
-                  element={
-                    <ProtectedRoute requiredRole="SYSTEM_ADMIN">
-                      <PerformanceMonitoringDashboard />
-                    </ProtectedRoute>
-                  } 
-                />
-                <Route 
-                  path="/manual-sync" 
-                  element={
-                    <ProtectedRoute>
-                      <ManualSyncConsole />
-                    </ProtectedRoute>
-                  } 
-                />
-                <Route 
-                  path="/pallet-management" 
-                  element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
-                      <PalletManagement />
-                    </ProtectedRoute>
-                  } 
-                />
-                <Route
-                  path="/security"
-                  element={
-                    <ProtectedRoute requiredRole="SYSTEM_ADMIN">
-                      <Security />
-                    </ProtectedRoute>
-                  }
-                />
               </Routes>
             </Suspense>
           </Layout>

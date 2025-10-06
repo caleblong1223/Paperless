@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon, ClockIcon } from '@heroicons/react/24/outline'
+// @ts-ignore - apiClient is a JavaScript file without type declarations
 import apiClient from '../services/apiClient'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
@@ -141,8 +142,8 @@ export default function ManufacturingOrders() {
         <Button
           onClick={handleCreateOrder}
           variant="primary"
-          icon={PlusIcon}
         >
+          <PlusIcon className="h-5 w-5 mr-2" />
           Create Order
         </Button>
       </div>
@@ -452,7 +453,7 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
             />
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={() => {
                 const now = new Date()
@@ -506,7 +507,7 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
           <Button
             type="button"
             onClick={onClose}
-            variant="outline"
+            variant="secondary"
             disabled={isCreating}
           >
             Cancel
@@ -645,7 +646,7 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
           <Button
             type="button"
             onClick={onClose}
-            variant="outline"
+            variant="secondary"
             disabled={isUpdating}
           >
             Cancel

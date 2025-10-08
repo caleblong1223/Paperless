@@ -12,15 +12,14 @@ import {
 } from '@heroicons/react/24/outline';
 import BarcodeScanner from './BarcodeScanner';
 import BarcodeScanIntegration from './BarcodeScanIntegration';
-import stationWorkflowService from '../services/stationWorkflowService';
+import stationWorkflowService, { StationWorkflowError } from '../services/stationWorkflowService';
 import type { 
   StationInfo, 
   PanelInfo, 
   WorkflowState, 
   WorkflowStep, 
   InspectionCriteria,
-  StationCriteriaResponse,
-  StationWorkflowError 
+  StationCriteriaResponse
 } from '../services/stationWorkflowService';
 import { useAuth } from '../contexts/AuthContext';
 import LoadingSpinner from './ui/LoadingSpinner';
@@ -46,6 +45,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [workflowState, setWorkflowState] = useState<WorkflowState | null>(null);
   const [currentStep, setCurrentStep] = useState<WorkflowStep | null>(null);
   const [inspectionCriteria, setInspectionCriteria] = useState<InspectionCriteria[]>([]);
+  const [inspectionResult, setInspectionResult] = useState<'PASS' | 'FAIL'>('PASS');
+  const [inspectionNotes, setInspectionNotes] = useState<string>('');
   const [stationCriteria, setStationCriteria] = useState<StationCriteriaResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -195,12 +196,90 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       }
     } catch (err) {
       console.error('Failed to process barcode scan:', err);
-      setError(err instanceof StationWorkflowError ? err.message : 'Failed to process barcode scan');
-      track('scan_error', { error: err instanceof StationWorkflowError ? err.message : String(err) });
+      const errorMessage = err instanceof StationWorkflowError ? err.message : 'Failed to process barcode scan';
+      const errorCode = err instanceof StationWorkflowError ? err.code : '';
+      
+      // Show user-friendly error message
+      // Check for duplicate barcode by error code or message
+      if (errorMessage.includes('already exists') || errorMessage.includes('duplicate') || errorCode === 'DUPLICATE_BARCODE' || errorMessage.includes('409')) {
+        const restart = confirm(`⚠️ Barcode Already Scanned\n\nBarcode ${barcode} has already been scanned and is in the system.\n\nWould you like to restart the workflow for this panel?\n\nClick OK to restart workflow, or Cancel to scan a different panel.`);
+        
+        if (restart) {
+          // Reset the panel workflow
+          setIsProcessing(true);
+          setError(null); // Clear error before reset
+          try {
+            const resetResponse = await fetch(`/api/v1/stations/${currentStationId}/reset-panel`, {
+              method: 'POST',
+              headers: {
+                'Authorization': `Bearer ${localStorage.getItem('token')}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({ barcode })
+            });
+
+            if (resetResponse.ok) {
+              alert('✅ Workflow Reset\n\nThe panel has been reset. Scanning again...');
+              
+              // Now retry the scan - this time it should succeed
+              try {
+                const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
+                setCurrentPanel(panelInfo);
+                setWorkflowStatus('scanning');
+                
+                // Load workflow steps for this station type
+                if (stationInfo) {
+                  const steps = await stationWorkflowService.getWorkflowSteps(stationInfo.type);
+                  const newWorkflowState: WorkflowState = {
+                    currentStep: 0,
+                    totalSteps: steps.length,
+                    steps,
+                    isCompleted: false,
+                    canProceed: true,
+                    nextAction: 'Begin inspection workflow'
+                  };
+                  setWorkflowState(newWorkflowState);
+                  
+                  // Start with first step
+                  if (steps.length > 0) {
+                    setCurrentStep(steps[0]);
+                    await loadInspectionCriteria(steps[0].id);
+                    setWorkflowStatus('inspecting');
+                  }
+                }
+              } catch (retryErr) {
+                console.error('Failed to retry scan after reset:', retryErr);
+                setError('Failed to restart workflow after reset');
+              }
+            } else {
+              const resetError = await resetResponse.json();
+              alert(`❌ Reset Failed\n\n${resetError.error || 'Failed to reset panel workflow'}\n\nPlease contact your supervisor.`);
+              setError('Failed to reset panel workflow');
+            }
+          } catch (resetErr) {
+            alert('❌ Reset Failed\n\nFailed to connect to the server.\n\nPlease contact your supervisor.');
+            console.error('Failed to reset panel:', resetErr);
+            setError('Failed to reset panel workflow');
+          } finally {
+            setIsProcessing(false);
+          }
+        } else {
+          // User cancelled - set error so they know to scan a different panel
+          setError(errorMessage);
+        }
+      } else if (errorMessage.includes('Invalid barcode') || errorMessage.includes('invalid format')) {
+        alert(`❌ Invalid Barcode Format\n\nBarcode ${barcode} does not match the expected format.\n\nExpected format: CRSYYFBPP##### (e.g., CRS25WT3600001)`);
+        setError(errorMessage);
+      } else {
+        alert(`❌ Scan Error\n\n${errorMessage}\n\nPlease try again or contact support.`);
+        setError(errorMessage);
+      }
+      
+      track('scan_error', { error: errorMessage });
     } finally {
       setIsProcessing(false);
     }
-  }, [currentStationId, stationInfo, loadInspectionCriteria]);
+  }, [currentStationId, stationInfo, loadInspectionCriteria, track]);
 
   // Handle scan error
   const handleScanError = useCallback((error: string) => {
@@ -229,7 +308,9 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       const result = await stationWorkflowService.submitInspectionResults(
         currentStationId,
         currentPanel.id,
-        inspectionCriteria
+        inspectionCriteria,
+        inspectionResult,
+        inspectionNotes?.trim() || undefined
       );
 
       // Update local workflow state optimistically
@@ -555,6 +636,41 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                   ))}
                 </div>
               )}
+
+              {/* Result selection */}
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="flex items-center space-x-3">
+                  <label className="text-sm font-medium text-gray-900">Result</label>
+                  <button
+                    type="button"
+                    onClick={() => setInspectionResult('PASS')}
+                    className={`px-3 py-1 rounded border text-sm ${inspectionResult === 'PASS' ? 'bg-green-600 text-white border-green-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                    disabled={isProcessing}
+                  >
+                    PASS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInspectionResult('FAIL')}
+                    className={`px-3 py-1 rounded border text-sm ${inspectionResult === 'FAIL' ? 'bg-red-600 text-white border-red-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                    disabled={isProcessing}
+                  >
+                    FAIL
+                  </button>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium text-gray-900 mb-1">Notes (optional)</label>
+                  <textarea
+                    className="w-full rounded border border-gray-300 p-2 text-sm"
+                    rows={2}
+                    value={inspectionNotes}
+                    onChange={(e) => setInspectionNotes(e.target.value)}
+                    placeholder={inspectionResult === 'FAIL' ? 'Add failure reason...' : 'Notes'}
+                    disabled={isProcessing}
+                  />
+                </div>
+              </div>
 
               {stationCriteria && (
                 <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">

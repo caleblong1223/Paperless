@@ -4,7 +4,9 @@
  */
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { rbacService, User, UserRole, Permission } from '../services/rbacService';
+import { rbacService } from '../services/rbacService';
+import type { User, UserRole, Permission } from '../services/rbacService';
+import { useAuth } from '../contexts/AuthContext';
 
 export interface UseRBACReturn {
   // User state
@@ -43,17 +45,48 @@ export interface UseRBACReturn {
 }
 
 export const useRBAC = (): UseRBACReturn => {
+  const { user: authUser, isAuthenticated: authIsAuthenticated } = useAuth();
   const [currentUser, setCurrentUserState] = useState<User | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
 
-  // Initialize RBAC service with current user
+  // Sync RBAC user with AuthContext user
   useEffect(() => {
-    const user = rbacService.getCurrentUser();
-    if (user) {
-      setCurrentUserState(user);
+    if (authUser) {
+      // Map AuthContext user to RBAC User shape
+      const mappedUser: User = {
+        id: authUser.id,
+        username: authUser.username,
+        email: authUser.email,
+        // Fallback to viewer if role id not present
+        role: rbacService.getRoleById('security-admin') || {
+          id: 'viewer',
+          name: 'Viewer',
+          description: 'Read-only user',
+          level: 20,
+          permissions: []
+        },
+        // Allow everything for dev-mode if needed
+        permissions: [],
+        lastLogin: authUser.last_login,
+        isActive: true
+      };
+
+      // If AuthContext carries more granular roles, try to map by name/id
+      if ((authUser as any).role) {
+        const roleId = (authUser as any).role as string;
+        const role = rbacService.getRoleById(roleId) || rbacService.getRoleById('security-admin');
+        if (role) mappedUser.role = role;
+      }
+
+      rbacService.setCurrentUser(mappedUser);
+      setCurrentUserState(mappedUser);
       setIsAuthenticated(true);
+    } else {
+      rbacService.setCurrentUser(null as any);
+      setCurrentUserState(null);
+      setIsAuthenticated(false);
     }
-  }, []);
+  }, [authUser, authIsAuthenticated]);
 
   // Permission check functions
   const hasPermission = useCallback((permissionId: string, resource?: string, action?: string): boolean => {

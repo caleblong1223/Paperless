@@ -201,8 +201,8 @@ export class BarcodeScanningService {
    * Parse barcode components offline
    */
   private parseBarcodeOffline(barcode: string): any {
-    // CRSYYFBPP##### format parsing
-    const match = barcode.match(/^CRS(\d{2})YF(\d{2})PP(\d{5})$/);
+    // CRSYYFBPP##### format parsing (YY, Frame=W|B, Backsheet=T|W|B, PanelType one of 36/40/60/72/144, 5-digit sequence)
+    const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/);
     if (!match) {
       throw new BarcodeScanningError(
         'Invalid barcode format',
@@ -211,31 +211,30 @@ export class BarcodeScanningService {
       );
     }
 
-    const [, yearStr, facilityStr, sequenceStr] = match;
-    const year = parseInt(yearStr);
-    const facility = parseInt(facilityStr);
+    const [, yearStr, frame, backsheet, panelType, sequenceStr] = match;
+    const year = 2000 + parseInt(yearStr);
     const sequence = parseInt(sequenceStr);
 
-    // Map facility to panel type and power rating
-    const facilityConfigs: Record<number, { panelType: string; powerRating: string }> = {
-      1: { panelType: 'BP', powerRating: '550' },
-      2: { panelType: 'BP', powerRating: '600' },
-      3: { panelType: 'BP', powerRating: '650' },
-      4: { panelType: 'BP', powerRating: '700' },
+    // Simple power rating heuristic by panel type (placeholder values)
+    const powerByType: Record<string, string> = {
+      '36': '150W',
+      '40': '180W',
+      '60': '300W',
+      '72': '360W',
+      '144': '550W'
     };
-
-    const config = facilityConfigs[facility] || { panelType: 'BP', powerRating: '550' };
+    const powerRating = powerByType[panelType] || '300W';
 
     return {
       raw: barcode,
       company: 'CRS',
-      year: 2000 + year,
-      facility: facility,
-      panelType: config.panelType,
-      powerRating: config.powerRating,
+      year,
+      facility: `${frame}${backsheet}`,
+      panelType,
+      powerRating,
       sequence: sequence,
-      lineNumber: facility,
-      stationNumber: facility,
+      lineNumber: panelType === '144' ? 2 : 1,
+      stationNumber: 1,
     };
   }
 
@@ -388,8 +387,8 @@ export class BarcodeScanningService {
    * Validate barcode format (client-side validation)
    */
   validateBarcodeFormat(barcode: string): { isValid: boolean; error?: string } {
-    // CRSYYFBPP##### format validation
-    const barcodePattern = /^CRS\d{2}YF\d{2}PP\d{5}$/;
+    // CRSYYFBPP##### format validation (YY, [WB], [TWB], panel type, 5-digit sequence)
+    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/;
     
     if (!barcodePattern.test(barcode)) {
       return {

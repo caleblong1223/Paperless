@@ -155,18 +155,18 @@ RETURNS TABLE(
     backsheet_type backsheet_type
 ) AS $$
 BEGIN
-    -- Validate barcode format
-    IF NOT (barcode_input ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4}$') THEN
+    -- Validate barcode format (updated to match PRD specification)
+    IF NOT (barcode_input ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{5}$') THEN
         RAISE EXCEPTION 'Invalid barcode format: %', barcode_input;
     END IF;
     
-    -- Extract frame type
+    -- Extract frame type (position 6: W=silver, B=black)
     CASE substring(barcode_input, 6, 1)
         WHEN 'W' THEN frame_type = 'SILVER';
         WHEN 'B' THEN frame_type = 'BLACK';
     END CASE;
     
-    -- Extract backsheet type  
+    -- Extract backsheet type (position 7: T=transparent, W=white, B=black)
     CASE substring(barcode_input, 7, 1)
         WHEN 'T' THEN backsheet_type = 'TRANSPARENT';
         WHEN 'W' THEN backsheet_type = 'WHITE';

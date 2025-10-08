@@ -3,13 +3,15 @@ import { Html5Qrcode } from 'html5-qrcode';
 import { QrCodeIcon, CameraIcon, XMarkIcon, ArrowRightIcon } from '@heroicons/react/24/outline';
 import audioFeedbackService from '../services/audioFeedbackService';
 import barcodeScanningService from '../services/barcodeScanningService';
-import { barcodePerformanceService } from '../services/barcodePerformanceService';
+// import { barcodePerformanceService } from '../services/barcodePerformanceService'; // DISABLED
+const barcodePerformanceService = { recordScanMetrics: () => {}, checkPerformanceAlerts: () => {} }; // Mock
 
 interface BarcodeScannerProps {
   onScanSuccess: (barcode: string) => void;
   onScanError: (error: string) => void;
   onManualEntry: (barcode: string) => void;
   className?: string;
+  autoStart?: boolean;
 }
 
 interface CameraDevice {
@@ -21,7 +23,8 @@ export default function BarcodeScanner({
   onScanSuccess,
   onScanError,
   onManualEntry,
-  className = ''
+  className = '',
+  autoStart = false
 }: BarcodeScannerProps) {
   const [isScanning, setIsScanning] = useState(false);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
@@ -31,12 +34,15 @@ export default function BarcodeScanner({
   const [errorMessage, setErrorMessage] = useState('');
   const [errorCount, setErrorCount] = useState(0);
   const [maxErrors] = useState(5);
-  const [scanMode, setScanMode] = useState<'camera' | 'manual'>('camera' as 'camera' | 'manual');
+  const [scanMode, setScanMode] = useState<'camera' | 'manual' | 'usb'>('camera' as 'camera' | 'manual' | 'usb');
+  const usbInputRef = useRef<HTMLInputElement>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [maxRetries] = useState(3);
+  const [isCameraActive, setIsCameraActive] = useState(false);
   
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const videoContainerRef = useRef<HTMLDivElement>(null);
+  const scannerElementIdRef = useRef<string>(`barcode-scanner-video-${Math.random().toString(36).slice(2)}`);
 
   // Initialize audio feedback service
   useEffect(() => {
@@ -51,10 +57,10 @@ export default function BarcodeScanner({
     const initializeCameras = async () => {
       try {
         if (videoContainerRef.current) {
-          const html5QrCode = new Html5Qrcode('barcode-scanner-video');
+          const html5QrCode = new Html5Qrcode(scannerElementIdRef.current);
           scannerRef.current = html5QrCode;
           
-          const devices = await html5QrCode.getCameras();
+          const devices = await (Html5Qrcode as any).getCameras();
           setCameras(devices);
           
           if (devices.length > 0) {
@@ -74,8 +80,16 @@ export default function BarcodeScanner({
       if (scannerRef.current && isScanning) {
         scannerRef.current.stop().catch(console.error);
       }
+      setIsCameraActive(false);
     };
   }, []);
+
+  // Auto-start camera if requested
+  useEffect(() => {
+    if (autoStart && selectedCamera && !isScanning && cameras.length > 0) {
+      startScanning();
+    }
+  }, [autoStart, selectedCamera, isScanning, cameras.length]);
 
   // Start scanning
   const startScanning = useCallback(async () => {
@@ -94,57 +108,78 @@ export default function BarcodeScanner({
       setIsScanning(true);
       setScanStatus('scanning');
       setErrorMessage('');
+      setIsCameraActive(false);
       
       // Play scan start sound
       audioFeedbackService.playScan();
 
       const cameraInitStart = performance.now();
-      await scannerRef.current.start(
-        selectedCamera,
-        {
-          fps: 10,
-          qrbox: { width: 250, height: 250 },
-          aspectRatio: 1.0,
-          disableFlip: false
-        },
-        (decodedText: string) => {
-          const detectionStart = performance.now();
-          barcodeDetectionTime = detectionStart - scanStartTime;
-          
-          // Validate barcode format (CRSYYFBPP#####)
-          const validationStart = performance.now();
-          if (isValidBarcode(decodedText)) {
-            const validationEnd = performance.now();
-            validationTime = validationEnd - validationStart;
+      try {
+        await scannerRef.current.start(
+          { deviceId: { exact: selectedCamera } } as any,
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 },
+            aspectRatio: 1.0,
+            disableFlip: false
+          },
+          (decodedText: string) => {
+            const detectionStart = performance.now();
+            barcodeDetectionTime = detectionStart - scanStartTime;
             
-            setScanStatus('success');
-            audioFeedbackService.playSuccess();
+            // Validate barcode format (CRSYYFBPP#####)
+            const validationStart = performance.now();
+            if (isValidBarcode(decodedText)) {
+              const validationEnd = performance.now();
+              validationTime = validationEnd - validationStart;
+              
+              setScanStatus('success');
+              audioFeedbackService.playSuccess();
+              
+              // Record successful scan metrics
+              const totalTime = performance.now() - scanStartTime;
+              barcodePerformanceService.recordScanMetrics({
+                scanTime: totalTime,
+                cameraInitTime,
+                barcodeDetectionTime,
+                validationTime,
+                totalProcessingTime: totalTime,
+                scanMode: 'camera',
+                success: true,
+                timestamp: Date.now()
+              });
+              
+              onScanSuccess(decodedText);
+              stopScanning();
+            } else {
+              const validationEnd = performance.now();
+              validationTime = validationEnd - validationStart;
+              
+              setScanStatus('error');
+              const validation = barcodeScanningService.validateBarcodeFormat(decodedText);
+              setErrorMessage(validation.error || 'Invalid barcode format. Expected: CRSYYFBPP#####');
+              audioFeedbackService.playError();
+              
+              // Record failed scan metrics
+              const totalTime = performance.now() - scanStartTime;
+              barcodePerformanceService.recordScanMetrics({
+                scanTime: totalTime,
+                cameraInitTime,
+                barcodeDetectionTime,
+                validationTime,
+                totalProcessingTime: totalTime,
+                scanMode: 'camera',
+                success: false,
+                errorType: 'validation_failed',
+                timestamp: Date.now()
+              });
+            }
+          },
+          (error: any) => {
+            console.log('Scan error:', error);
+            handleScanError(error);
             
-            // Record successful scan metrics
-            const totalTime = performance.now() - scanStartTime;
-            barcodePerformanceService.recordScanMetrics({
-              scanTime: totalTime,
-              cameraInitTime,
-              barcodeDetectionTime,
-              validationTime,
-              totalProcessingTime: totalTime,
-              scanMode: 'camera',
-              success: true,
-              timestamp: Date.now()
-            });
-            
-            onScanSuccess(decodedText);
-            stopScanning();
-          } else {
-            const validationEnd = performance.now();
-            validationTime = validationEnd - validationStart;
-            
-            setScanStatus('error');
-            const validation = barcodeScanningService.validateBarcodeFormat(decodedText);
-            setErrorMessage(validation.error || 'Invalid barcode format. Expected: CRSYYFBPP#####');
-            audioFeedbackService.playError();
-            
-            // Record failed scan metrics
+            // Record error metrics
             const totalTime = performance.now() - scanStartTime;
             barcodePerformanceService.recordScanMetrics({
               scanTime: totalTime,
@@ -154,67 +189,86 @@ export default function BarcodeScanner({
               totalProcessingTime: totalTime,
               scanMode: 'camera',
               success: false,
-              errorType: 'validation_failed',
+              errorType: error.name || 'scan_error',
               timestamp: Date.now()
             });
           }
-        },
-        (error: any) => {
-          console.log('Scan error:', error);
-          handleScanError(error);
-          
-          // Record error metrics
-          const totalTime = performance.now() - scanStartTime;
-          barcodePerformanceService.recordScanMetrics({
-            scanTime: totalTime,
-            cameraInitTime,
-            barcodeDetectionTime,
-            validationTime,
-            totalProcessingTime: totalTime,
-            scanMode: 'camera',
-            success: false,
-            errorType: error.name || 'scan_error',
-            timestamp: Date.now()
-          });
-        }
-      );
+        );
+        setIsCameraActive(true);
+      } catch (primaryErr) {
+        // Fallback to rear camera by facingMode
+        console.warn('Primary camera start failed, falling back to facingMode: environment', primaryErr);
+        await scannerRef.current.start(
+          { facingMode: { exact: 'environment' } } as any,
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 },
+            aspectRatio: 1.0,
+            disableFlip: false
+          },
+          (decodedText: string) => {
+            const detectionStart = performance.now();
+            barcodeDetectionTime = detectionStart - scanStartTime;
+            const validationStart = performance.now();
+            if (isValidBarcode(decodedText)) {
+              const validationEnd = performance.now();
+              validationTime = validationEnd - validationStart;
+              setScanStatus('success');
+              audioFeedbackService.playSuccess();
+              const totalTime = performance.now() - scanStartTime;
+              barcodePerformanceService.recordScanMetrics({
+                scanTime: totalTime,
+                cameraInitTime,
+                barcodeDetectionTime,
+                validationTime,
+                totalProcessingTime: totalTime,
+                scanMode: 'camera',
+                success: true,
+                timestamp: Date.now()
+              });
+              onScanSuccess(decodedText);
+              stopScanning();
+            }
+          },
+          (error: any) => {
+            console.log('Scan error (fallback):', error);
+            handleScanError(error);
+          }
+        );
+        setIsCameraActive(true);
+      }
       
       cameraInitTime = performance.now() - cameraInitStart;
-    } catch (error) {
-      console.error('Failed to start scanning:', error);
-      setErrorMessage('Failed to start camera scanning');
-      setScanStatus('error');
+    } catch (err: any) {
+      console.error('Failed to start scanning:', err);
+      setErrorMessage(err?.message || 'Failed to start camera');
+      setIsCameraActive(false);
       setIsScanning(false);
-      audioFeedbackService.playError();
-      
-      // Record error metrics
-      const totalTime = performance.now() - scanStartTime;
-      barcodePerformanceService.recordScanMetrics({
-        scanTime: totalTime,
-        cameraInitTime,
-        barcodeDetectionTime,
-        validationTime,
-        totalProcessingTime: totalTime,
-        scanMode: 'camera',
-        success: false,
-        errorType: 'camera_init_failed',
-        timestamp: Date.now()
-      });
     }
-  }, [selectedCamera, onScanSuccess]);
+  }, [selectedCamera]);
 
-  // Stop scanning
   const stopScanning = useCallback(async () => {
-    if (scannerRef.current && isScanning) {
-      try {
-        await scannerRef.current.stop();
-        setIsScanning(false);
-        setScanStatus('idle');
-      } catch (error) {
-        console.error('Failed to stop scanning:', error);
-      }
+    if (!scannerRef.current) return;
+    try {
+      await scannerRef.current.stop();
+      setIsScanning(false);
+      setScanStatus('idle');
+      setIsCameraActive(false);
+    } catch (error) {
+      console.error('Failed to stop scanning:', error);
     }
-  }, [isScanning]);
+  }, []);
+
+  const resetErrorState = useCallback(() => {
+    setErrorMessage('');
+    setErrorCount(0);
+    setRetryCount(0);
+  }, []);
+
+  const isValidBarcode = (text: string) => {
+    // CRSYYFBPP##### where F=[W|B], B=[T|W|B], PP in (36,40,60,72,144)
+    return /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/.test(text.trim());
+  };
 
   // Enhanced error handling
   const handleScanError = useCallback((error: any) => {
@@ -268,21 +322,7 @@ export default function BarcodeScanner({
     }, 1000);
   }, [retryCount, maxRetries]);
 
-  // Reset error state
-  const resetErrorState = useCallback(() => {
-    setErrorCount(0);
-    setRetryCount(0);
-    setErrorMessage('');
-    setScanStatus('idle');
-  }, []);
-
-  // Validate barcode format using backend service
-  const isValidBarcode = (barcode: string): boolean => {
-    const validation = barcodeScanningService.validateBarcodeFormat(barcode);
-    return validation.isValid;
-  };
-
-  // Handle manual barcode submission
+  // Handle manual/USB barcode submission
   const handleManualSubmit = () => {
     if (manualBarcode.trim()) {
       const startTime = performance.now();
@@ -301,7 +341,7 @@ export default function BarcodeScanner({
           barcodeDetectionTime: 0,
           validationTime,
           totalProcessingTime: totalTime,
-          scanMode: 'manual',
+          scanMode: (scanMode as string) as any,
           success: true,
           timestamp: Date.now()
         });
@@ -320,7 +360,7 @@ export default function BarcodeScanner({
           barcodeDetectionTime: 0,
           validationTime,
           totalProcessingTime: totalTime,
-          scanMode: 'manual',
+          scanMode: (scanMode as string) as any,
           success: false,
           errorType: 'validation_failed',
           timestamp: Date.now()
@@ -328,6 +368,13 @@ export default function BarcodeScanner({
       }
     }
   };
+
+  // Focus USB input when mode switches to usb
+  useEffect(() => {
+    if ((scanMode as string) === 'usb' && usbInputRef.current) {
+      usbInputRef.current.focus();
+    }
+  }, [scanMode]);
 
   // Handle camera selection change
   const handleCameraChange = (cameraId: string) => {
@@ -340,7 +387,49 @@ export default function BarcodeScanner({
   };
 
   return (
-    <div className={`space-y-6 ${className}`}>
+    <div className={`space-y-4 ${className}`}>
+      {/* Scan Mode Toggle - persistent across modes */}
+      <div className="flex space-x-2">
+        <button
+          onClick={() => {
+            setScanMode('camera');
+            resetErrorState();
+          }}
+          className={`px-3 py-1 rounded text-sm ${
+            (scanMode as string) === 'camera' 
+              ? 'bg-primary-100 text-primary-800' 
+              : 'bg-gray-100 text-gray-600'
+          }`}
+        >
+          Camera
+        </button>
+        <button
+          onClick={() => {
+            setScanMode('manual');
+            resetErrorState();
+          }}
+          className={`px-3 py-1 rounded text-sm ${
+            (scanMode as string) === 'manual' 
+              ? 'bg-primary-100 text-primary-800' 
+              : 'bg-gray-100 text-gray-600'
+          }`}
+        >
+          Manual
+        </button>
+        <button
+          onClick={() => {
+            setScanMode('usb');
+            resetErrorState();
+          }}
+          className={`px-3 py-1 rounded text-sm ${
+            (scanMode as string) === 'usb' 
+              ? 'bg-primary-100 text-primary-800' 
+              : 'bg-gray-100 text-gray-600'
+          }`}
+        >
+          USB Scanner
+        </button>
+      </div>
       {/* Camera Selection */}
       {scanMode === 'camera' && (
         <div className="card">
@@ -372,52 +461,34 @@ export default function BarcodeScanner({
         <div className="text-center">
           <div 
             ref={videoContainerRef}
-            id="barcode-scanner-video"
-            className="mx-auto bg-gray-100 rounded-lg overflow-hidden mb-4"
+            className="mx-auto bg-gray-100 rounded-lg overflow-hidden mb-4 relative"
             style={{ width: '320px', height: '240px' }}
           >
-            {!isScanning && (
-              <div className="flex items-center justify-center h-full">
-                <CameraIcon className="h-16 w-16 text-gray-400" />
+            <div id={scannerElementIdRef.current} className="w-full h-full" />
+            {/* Overlay (sibling), not inside scanner element */}
+            {!isCameraActive && (
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="text-center">
+                  <CameraIcon className="h-16 w-16 text-gray-400 mx-auto mb-2" />
+                  <p className="text-sm text-gray-500">Camera preview will appear here</p>
+                </div>
+              </div>
+            )}
+            {isScanning && !isCameraActive && (
+              <div className="absolute inset-0 bg-gray-900/60 rounded flex items-center justify-center">
+                <div className="text-white text-center">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto mb-2"></div>
+                  <p className="text-sm">Starting camera...</p>
+                </div>
               </div>
             )}
           </div>
           
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center">
               <h3 className="text-lg font-medium text-gray-900">
                 {scanStatus === 'scanning' ? 'Scanning...' : 'Ready to Scan'}
               </h3>
-              
-              {/* Scan Mode Toggle */}
-              <div className="flex space-x-2">
-                <button
-                  onClick={() => {
-                    setScanMode('camera');
-                    resetErrorState();
-                  }}
-                  className={`px-3 py-1 rounded text-sm ${
-                    (scanMode as string) === 'camera' 
-                      ? 'bg-primary-100 text-primary-800' 
-                      : 'bg-gray-100 text-gray-600'
-                  }`}
-                >
-                  Camera
-                </button>
-                <button
-                  onClick={() => {
-                    setScanMode('manual');
-                    resetErrorState();
-                  }}
-                  className={`px-3 py-1 rounded text-sm ${
-                    (scanMode as string) === 'manual' 
-                      ? 'bg-primary-100 text-primary-800' 
-                      : 'bg-gray-100 text-gray-600'
-                  }`}
-                >
-                  Manual
-                </button>
-              </div>
             </div>
             
             {scanStatus === 'scanning' && (
@@ -496,7 +567,7 @@ export default function BarcodeScanner({
       )}
 
       {/* Manual Entry */}
-      {scanMode === 'manual' && (
+      {(scanMode as string) === 'manual' && (
         <div className="card">
           <h3 className="text-lg font-medium text-gray-900 mb-4">Manual Entry</h3>
           <div className="space-y-4">
@@ -510,7 +581,7 @@ export default function BarcodeScanner({
                 value={manualBarcode}
                 onChange={(e) => setManualBarcode(e.target.value)}
                 className="input"
-                placeholder="Enter barcode manually (CRSYYFBPP#####)"
+                placeholder="Enter barcode manually (CRS25WT3600001)"
                 onKeyPress={(e) => e.key === 'Enter' && handleManualSubmit()}
                 autoFocus
               />
@@ -523,6 +594,51 @@ export default function BarcodeScanner({
               >
                 <QrCodeIcon className="h-5 w-5 mr-2" />
                 Submit Barcode
+              </button>
+              <button
+                onClick={() => {
+                  setScanMode('camera');
+                  resetErrorState();
+                }}
+                className="touch-button btn-secondary"
+              >
+                <CameraIcon className="h-5 w-5 mr-2" />
+                Try Camera
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* USB Scanner (Keyboard Wedge) */}
+      {(scanMode as string) === 'usb' && (
+        <div className="card">
+          <h3 className="text-lg font-medium text-gray-900 mb-4">USB Scanner</h3>
+          <div className="space-y-4">
+            <div className="form-group">
+              <label htmlFor="usb-barcode" className="label">
+                Scan with USB Barcode Scanner
+              </label>
+              <input
+                type="text"
+                id="usb-barcode"
+                ref={usbInputRef}
+                value={manualBarcode}
+                onChange={(e) => setManualBarcode(e.target.value)}
+                className="input"
+                placeholder="Scan (e.g., CRS25WT3600001)"
+                onKeyPress={(e) => e.key === 'Enter' && handleManualSubmit()}
+                autoFocus
+              />
+            </div>
+            <div className="flex space-x-3">
+              <button 
+                onClick={handleManualSubmit}
+                disabled={!manualBarcode.trim()}
+                className="touch-button btn-primary"
+              >
+                <QrCodeIcon className="h-5 w-5 mr-2" />
+                Submit Scan
               </button>
               <button
                 onClick={() => {

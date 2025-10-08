@@ -200,9 +200,9 @@ describe('Input Validation Middleware', () => {
 
   describe('Panel Type Validation', () => {
     test('should accept valid panel types', async () => {
-      const validPanelTypes = ['36', '40', '60', '72', '144'];
+      const validPanelTypesList = ['36', '40', '60', '72', '144'];
       
-      for (const panelType of validPanelTypes) {
+      for (const panelType of validPanelTypesList) {
         const response = await request(app)
           .post('/test/panel-type')
           .send({ panelType });

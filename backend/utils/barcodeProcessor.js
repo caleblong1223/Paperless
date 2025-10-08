@@ -7,31 +7,32 @@ import { metricsService } from '../services/metricsService.js';
 
 /**
  * Barcode format: CRSYYFBPP#####
- * - CRS: Company prefix (fixed)
- * - YY: Year (2 digits)
- * - F: Factory identifier (single character)
- * - B: Batch indicator (single character) 
+ * - CRS: Crossroads Solar (company prefix)
+ * - YY: Year (2 digits, e.g., 25 for 2025)
+ * - F: Frame type (W=silver, B=black)
+ * - B: Backsheet type (T=transparent, W=white, B=black)
  * - PP: Panel type (36, 40, 60, 72, 144)
  * - #####: Sequential number (5 digits)
  */
 
 // Barcode format constants
 export const BARCODE_CONFIG = {
-  // Total length including all components
-  TOTAL_LENGTH: 13,
+  // Total length including all components (variable: 13-15 depending on panel type)
+  MIN_LENGTH: 13,
+  MAX_LENGTH: 15,
   
   // Component positions and lengths
   COMPANY_PREFIX: { start: 0, length: 3, value: 'CRS' },
   YEAR: { start: 3, length: 2 },
-  FACTORY: { start: 5, length: 1 },
-  BATCH: { start: 6, length: 1 },
+  FRAME_TYPE: { start: 5, length: 1 },
+  BACKSHEET_TYPE: { start: 6, length: 1 },
   PANEL_TYPE: { start: 7, length: 3 }, // Changed to 3 to accommodate 144
   SEQUENCE: { start: 10, length: 5 }, // Adjusted start position
   
   // Valid values
   VALID_PANEL_TYPES: ['36', '40', '60', '72', '144'],
-  VALID_FACTORY_CODES: ['W', 'B', 'T'], // West, Blue, Test facilities
-  VALID_BATCH_CODES: ['T', 'W', 'B'], // Test, Week, Batch indicators
+  VALID_FRAME_TYPES: ['W', 'B'], // W=silver, B=black
+  VALID_BACKSHEET_TYPES: ['T', 'W', 'B'], // T=transparent, W=white, B=black
   
   // Line assignment rules
   LINE_ASSIGNMENTS: {
@@ -42,11 +43,15 @@ export const BARCODE_CONFIG = {
   // Additional properties for barcode generator compatibility
   format: 'CRSYYFBPPP#####',
   panelTypes: ['36', '40', '60', '72', '144'],
-  factoryCodes: ['CRS'],
-  constructionTypes: [
+  companyCodes: ['CRS'],
+  frameTypes: [
     { code: 'W', name: 'Silver Frame' },
-    { code: 'B', name: 'Black Frame' },
-    { code: 'T', name: 'Test' }
+    { code: 'B', name: 'Black Frame' }
+  ],
+  backsheetTypes: [
+    { code: 'T', name: 'Transparent' },
+    { code: 'W', name: 'White' },
+    { code: 'B', name: 'Black' }
   ]
 };
 
@@ -74,41 +79,51 @@ export function parseBarcode(barcodeString) {
   // Remove any whitespace and convert to uppercase
   const cleanBarcode = barcodeString.trim().toUpperCase();
   
-  // Check total length
-  if (cleanBarcode.length !== BARCODE_CONFIG.TOTAL_LENGTH) {
+  // Check total length (variable based on panel type)
+  if (cleanBarcode.length < BARCODE_CONFIG.MIN_LENGTH || cleanBarcode.length > BARCODE_CONFIG.MAX_LENGTH) {
     throw new BarcodeError(
-      `Invalid barcode length. Expected ${BARCODE_CONFIG.TOTAL_LENGTH}, got ${cleanBarcode.length}`,
+      `Invalid barcode length. Expected ${BARCODE_CONFIG.MIN_LENGTH}-${BARCODE_CONFIG.MAX_LENGTH}, got ${cleanBarcode.length}`,
       'INVALID_LENGTH'
     );
   }
 
-  // Extract components
+  // Extract fixed components
+  const companyPrefix = cleanBarcode.substring(0, 3); // CRS
+  const year = cleanBarcode.substring(3, 5); // YY
+  const frameType = cleanBarcode.substring(5, 6); // F
+  const backsheetType = cleanBarcode.substring(6, 7); // B
+  
+  // Extract variable-length components (panel type + sequence)
+  const remainingPart = cleanBarcode.substring(7); // Everything after CRSYYFB
+  
+  // Find panel type by matching against valid types (longest first to match 144 before 14)
+  let panelType = '';
+  let sequence = '';
+  const sortedPanelTypes = BARCODE_CONFIG.VALID_PANEL_TYPES.sort((a, b) => b.length - a.length);
+  
+  for (const validPanelType of sortedPanelTypes) {
+    if (remainingPart.startsWith(validPanelType)) {
+      panelType = validPanelType;
+      sequence = remainingPart.substring(validPanelType.length);
+      break;
+    }
+  }
+  
+  if (!panelType || sequence.length !== 5) {
+    throw new BarcodeError(
+      `Invalid panel type or sequence in barcode: ${remainingPart}`,
+      'INVALID_PANEL_SEQUENCE'
+    );
+  }
+  
   const components = {
     raw: cleanBarcode,
-    companyPrefix: cleanBarcode.substring(
-      BARCODE_CONFIG.COMPANY_PREFIX.start,
-      BARCODE_CONFIG.COMPANY_PREFIX.start + BARCODE_CONFIG.COMPANY_PREFIX.length
-    ),
-    year: cleanBarcode.substring(
-      BARCODE_CONFIG.YEAR.start,
-      BARCODE_CONFIG.YEAR.start + BARCODE_CONFIG.YEAR.length
-    ),
-    factory: cleanBarcode.substring(
-      BARCODE_CONFIG.FACTORY.start,
-      BARCODE_CONFIG.FACTORY.start + BARCODE_CONFIG.FACTORY.length
-    ),
-    batch: cleanBarcode.substring(
-      BARCODE_CONFIG.BATCH.start,
-      BARCODE_CONFIG.BATCH.start + BARCODE_CONFIG.BATCH.length
-    ),
-    panelType: cleanBarcode.substring(
-      BARCODE_CONFIG.PANEL_TYPE.start,
-      BARCODE_CONFIG.PANEL_TYPE.start + BARCODE_CONFIG.PANEL_TYPE.length
-    ),
-    sequence: cleanBarcode.substring(
-      BARCODE_CONFIG.SEQUENCE.start,
-      BARCODE_CONFIG.SEQUENCE.start + BARCODE_CONFIG.SEQUENCE.length
-    )
+    companyPrefix,
+    year,
+    frameType,
+    backsheetType,
+    panelType,
+    sequence
   };
 
   return components;
@@ -140,21 +155,21 @@ export function validateBarcodeComponents(components) {
     });
   }
 
-  // Validate factory code
-  if (!BARCODE_CONFIG.VALID_FACTORY_CODES.includes(components.factory)) {
+  // Validate frame type
+  if (!BARCODE_CONFIG.VALID_FRAME_TYPES.includes(components.frameType)) {
     errors.push({
-      component: 'factory',
-      message: `Invalid factory code '${components.factory}'. Valid codes: ${BARCODE_CONFIG.VALID_FACTORY_CODES.join(', ')}`,
-      code: 'INVALID_FACTORY'
+      component: 'frameType',
+      message: `Invalid frame type '${components.frameType}'. Valid codes: ${BARCODE_CONFIG.VALID_FRAME_TYPES.join(', ')} (W=silver, B=black)`,
+      code: 'INVALID_FRAME_TYPE'
     });
   }
 
-  // Validate batch code
-  if (!BARCODE_CONFIG.VALID_BATCH_CODES.includes(components.batch)) {
+  // Validate backsheet type
+  if (!BARCODE_CONFIG.VALID_BACKSHEET_TYPES.includes(components.backsheetType)) {
     errors.push({
-      component: 'batch',
-      message: `Invalid batch code '${components.batch}'. Valid codes: ${BARCODE_CONFIG.VALID_BATCH_CODES.join(', ')}`,
-      code: 'INVALID_BATCH'
+      component: 'backsheetType',
+      message: `Invalid backsheet type '${components.backsheetType}'. Valid codes: ${BARCODE_CONFIG.VALID_BACKSHEET_TYPES.join(', ')} (T=transparent, W=white, B=black)`,
+      code: 'INVALID_BACKSHEET_TYPE'
     });
   }
 
@@ -354,20 +369,23 @@ export function getBarcodeFormatInfo() {
     format: 'CRSYYFBPP#####',
     description: 'Solar Panel Barcode Format',
     components: {
-      CRS: 'Company prefix (fixed)',
-      YY: 'Year (2 digits)',
-      F: 'Factory identifier',
-      B: 'Batch indicator',
+      CRS: 'Crossroads Solar (company prefix)',
+      YY: 'Year (2 digits, e.g., 25 for 2025)',
+      F: 'Frame type (W=silver, B=black)',
+      B: 'Backsheet type (T=transparent, W=white, B=black)',
       PP: 'Panel type (36/40/60/72/144)',
       '#####': 'Sequential number (5 digits)'
     },
-    totalLength: BARCODE_CONFIG.TOTAL_LENGTH,
+    minLength: BARCODE_CONFIG.MIN_LENGTH,
+    maxLength: BARCODE_CONFIG.MAX_LENGTH,
     validPanelTypes: BARCODE_CONFIG.VALID_PANEL_TYPES,
+    validFrameTypes: BARCODE_CONFIG.VALID_FRAME_TYPES,
+    validBacksheetTypes: BARCODE_CONFIG.VALID_BACKSHEET_TYPES,
     lineAssignments: BARCODE_CONFIG.LINE_ASSIGNMENTS,
     examples: [
-      'CRS24W T36 00001', // Line 1 example
-      'CRS24WT14400001'   // Line 2 example
-    ].map(ex => ex.replace(/ /g, ''))
+      'CRS25WT3600001', // 2025, Silver frame, Transparent backsheet, 36-cell
+      'CRS25BB7200001'  // 2025, Black frame, Black backsheet, 72-cell
+    ]
   };
 }
 

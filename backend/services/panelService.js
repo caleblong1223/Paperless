@@ -120,14 +120,12 @@ export class PanelService {
         const insertQuery = `
           INSERT INTO panels (
             barcode, panel_type, line_assignment, status, mo_id,
-            factory_code, batch_code, sequence_number, production_year,
-            nominal_wattage, construction_type, frame_color, quality_grade,
+            frame_type, backsheet_type,
+            wattage_pmax,
             voc_theoretical, isc_theoretical,
-            manual_override, override_reason, override_by, override_timestamp,
-            special_instructions, qc_notes, created_at
+            quality_notes, created_at
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-            $16, $17, $18, $19, $20, $21, $22
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
           ) RETURNING *
         `;
 
@@ -137,23 +135,13 @@ export class PanelService {
           dbFormat.panel_type,
           dbFormat.line_assignment,
           'PENDING', // Initial status
-          moId || null,
-          dbFormat.factory_code,
-          dbFormat.batch_code,
-          dbFormat.sequence_number,
-          dbFormat.production_year,
-          dbFormat.nominal_wattage,
-          dbFormat.construction_type,
-          dbFormat.frame_color,
-          dbFormat.quality_grade,
+          moId || 1, // Default to MO 1 if not provided
+          dbFormat.frame_type,
+          dbFormat.backsheet_type,
+          dbFormat.nominal_wattage || theoreticalValues.wattage || 300,
           theoreticalValues.voc,
           theoreticalValues.isc,
-          dbFormat.manual_override,
-          dbFormat.override_reason,
-          dbFormat.override_by,
-          dbFormat.override_timestamp,
-          dbFormat.special_instructions,
-          dbFormat.qc_notes,
+          dbFormat.qc_notes || metadata.qcNotes || null,
           new Date().toISOString()
         ];
 
@@ -287,7 +275,7 @@ export class PanelService {
         const insertQuery = `
           INSERT INTO panels (
             barcode, panel_type, line_assignment, status, mo_id,
-            factory_code, batch_code, sequence_number, production_year,
+            frame_type, backsheet_type, sequence_number, production_year,
             nominal_wattage, construction_type, frame_color, quality_grade,
             voc_theoretical, isc_theoretical,
             manual_override, override_reason, override_by, override_timestamp,
@@ -305,8 +293,8 @@ export class PanelService {
           dbFormat.line_assignment,
           'PENDING',
           specification.moId || null,
-          dbFormat.factory_code,
-          dbFormat.batch_code,
+          dbFormat.frame_type,
+          dbFormat.backsheet_type,
           dbFormat.sequence_number,
           dbFormat.production_year,
           dbFormat.nominal_wattage,

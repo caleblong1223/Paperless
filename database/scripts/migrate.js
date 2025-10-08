@@ -12,6 +12,10 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import pkg from 'pg';
 const { Client } = pkg;
+import dotenv from 'dotenv';
+
+// Load environment variables from database/.env file
+dotenv.config({ path: join(dirname(fileURLToPath(import.meta.url)), '../.env') });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

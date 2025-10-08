@@ -165,7 +165,7 @@ export default defineConfig({
       },
       // Enhanced development and deployment features
       devOptions: {
-        enabled: true,
+        enabled: false, // TEMPORARILY DISABLED to fix caching issue
         type: 'module',
         navigateFallback: 'index.html',
         navigateFallbackAllowlist: [
@@ -188,6 +188,13 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
-    host: true
+    host: true,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false
+      }
+    }
   }
 })

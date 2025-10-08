@@ -13,7 +13,7 @@ import panelsRoutes from './panels.js';
 import stationsRoutes from './stations.js';
 import inspectionsRoutes from './inspections.js';
 import palletsRoutes from './pallets.js';
-import station4Routes from './station4Routes.js';
+import analyticsRoutes from './analytics.js';
 import apiRoutes from './api.js';
 
 const router = express.Router();
@@ -209,11 +209,11 @@ router.get('/api/v1', (req, res) => {
 // Mount route modules
 router.use('/api/v1/auth', authRoutes);
 router.use('/api/v1/barcode', barcodeRoutes);
-router.use('/api/v1/stations', stationRoutes.default);
-router.use('/api/v1/panels', panelRoutes.default);
+router.use('/api/v1/stations', stationsRoutes);
+router.use('/api/v1/panels', panelsRoutes);
 router.use('/api/v1/manufacturing-orders', manufacturingOrderRoutes.default);
-router.use('/api/v1/inspections', inspectionRoutes.default);
-router.use('/api/v1/pallets', palletRoutes.default);
+router.use('/api/v1/inspections', inspectionsRoutes);
+router.use('/api/v1/pallets', palletsRoutes);
 router.use('/api/v1/performance', performanceRoutes.default);
 router.use('/api/v1/security-events', securityEventsRoutes.default);
 router.use('/api/v1/compliance', complianceRoutes.default);
@@ -229,7 +229,7 @@ router.use('/api/v1/station-performance', stationPerformanceRoutes.default);
 router.use('/api/v1/offline', offlineRoutes.default);
 router.use('/api/v1/sync', syncRoutes.default);
 router.use('/api/v1/stations/3', station3Routes.default);
-router.use('/api/v1/station4', station4Routes);
+// Station 4 routes are handled by the main stations router at /api/v1/stations
 router.use('/api/v1/usb-export', usbExportRoutes.default);
 router.use('/api/v1/exports', exportsRoutes.default);
 
@@ -237,8 +237,10 @@ router.use('/api/v1/exports', exportsRoutes.default);
 router.use('/api/v1/performance-monitoring', performanceMonitoringRoutes.default);
 router.use('/api/v1/performance-monitoring', performanceWebSocketRoutes.default);
 
-
 // Mount API documentation routes
 router.use('/api/v1', apiRoutes);
+
+// Mount analytics routes AFTER apiRoutes to avoid conflicts
+router.use('/api/v1/analytics', analyticsRoutes);
 
 export default router;

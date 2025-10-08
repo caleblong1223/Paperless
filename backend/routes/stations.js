@@ -3,14 +3,18 @@
 
 import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
+import { ManufacturingLogger } from '../middleware/logger.js';
 import stationCriteriaConfigService from '../services/stationCriteriaConfig.js';
 import workflowRoutingService from '../services/workflowRoutingService.js';
 import stationConfigService from '../services/stationConfigService.js';
 import panelWorkflowEngine from '../services/panelWorkflowEngine.js';
 import stationCriteriaValidationEngine from '../services/stationCriteriaValidation.js';
+import { panelService } from '../services/panelService.js';
+import simplePanelService from '../services/simplePanelService.js';
 // import { stationController } from '../controllers/index.js'; // Will be implemented in Task 6-9
 
 const router = express.Router();
+const logger = new ManufacturingLogger('StationsRoute');
 
 // Minimal in-memory workflow state to support Station 1 integration
 const inMemoryWorkflows = new Map(); // key: stationId, value: WorkflowState
@@ -30,13 +34,20 @@ function getDefaultStepsForType(type) {
       { id: 2005, name: 'Frame Assembly', description: 'Assemble frame components securely', status: 'PENDING', isRequired: true },
       { id: 2006, name: 'Quality Validation', description: 'Final quality check and validation', status: 'PENDING', isRequired: true }
     ],
-    'JUNCTION_BOX': [
+'JUNCTION_BOX': [
       { id: 3001, name: 'Potting Gel Application', description: 'Apply potting gel to junction box area with correct coverage and thickness', status: 'PENDING', isRequired: true },
       { id: 3002, name: 'Junction Box Soldering', description: 'Solder junction box connections with good joint integrity', status: 'PENDING', isRequired: true },
       { id: 3003, name: 'Junction Box Capping', description: 'Secure junction box with proper cap and sealing', status: 'PENDING', isRequired: true },
       { id: 3004, name: 'EL Testing', description: 'Perform electroluminescence testing with no defects detected', status: 'PENDING', isRequired: true },
       { id: 3005, name: 'Barcode Verification', description: 'Verify barcode readability and positioning', status: 'PENDING', isRequired: true },
       { id: 3006, name: 'EVA and Backsheet Alignment', description: 'Check EVA and backsheet alignment within tolerance', status: 'PENDING', isRequired: true }
+    ],
+    'PERFORMANCE': [
+      { id: 4001, name: 'Performance Data Entry', description: 'Enter manual performance test measurements (Voc, Isc, Pmax)', status: 'PENDING', isRequired: true },
+      { id: 4002, name: 'High-Pot Test', description: 'Perform high-potential dielectric test', status: 'PENDING', isRequired: true },
+      { id: 4003, name: 'EL Test', description: 'Perform electroluminescence test for cell defects', status: 'PENDING', isRequired: true },
+      { id: 4004, name: 'Quality Inspection', description: 'Final quality inspection and visual assessment', status: 'PENDING', isRequired: true },
+      { id: 4005, name: 'Sticker Printing', description: 'Print and apply product label/sticker', status: 'PENDING', isRequired: true }
     ]
   };
   return stepsByType[type] ? stepsByType[type].map(s => ({ ...s })) : null;
@@ -117,44 +128,62 @@ router.get('/', asyncHandler(async (req, res) => {
  */
 router.get('/:id', asyncHandler(async (req, res) => {
   const idParam = String(req.params.id).trim();
-  // Minimal implementation for Station 1 to unblock Station 1 workflow UI
-  // Map numeric IDs to logical configs (default to LINE_1 for now)
-  const stationMap = {
-    '1': { id: 1, name: 'Station 1 - Assembly & EL', type: 'ASSEMBLY_EL', lineNumber: 1 },
-    '2': { id: 2, name: 'Station 2 - Framing', type: 'FRAMING', lineNumber: 1 },
-    '3': { id: 3, name: 'Station 3 - Junction Box', type: 'JUNCTION_BOX', lineNumber: 1 },
-    'STATION_1': { id: 1, name: 'Station 1 - Assembly & EL', type: 'ASSEMBLY_EL', lineNumber: 1 },
-    'STATION_2': { id: 2, name: 'Station 2 - Framing', type: 'FRAMING', lineNumber: 1 },
-    'STATION_3': { id: 3, name: 'Station 3 - Junction Box', type: 'JUNCTION_BOX', lineNumber: 1 }
-  };
+  
+  try {
+    // Get station from configuration service
+    let station = null;
+    
+    // Try to find station by numeric ID first (default to LINE_1)
+    const numericId = parseInt(idParam);
+    if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
+      station = stationConfigService.getStationById(`STATION_${numericId}_LINE_1`);
+    } else {
+      // Try direct ID lookup
+      station = stationConfigService.getStationById(idParam);
+    }
+    
+    if (!station) {
+      return res.status(404).json({
+        success: false,
+        error: 'Station not found',
+        code: 'STATION_NOT_FOUND',
+        stationId: idParam,
+        availableStations: stationConfigService.getAllStations().map(s => ({
+          id: s.id,
+          logicalStation: s.logicalStation,
+          stationType: s.stationType,
+          line: s.line
+        }))
+      });
+    }
 
-  const station = stationMap[idParam];
-  if (!station) {
-    return res.status(404).json({
+    const data = {
+      id: station.id,
+      name: `${station.logicalStation.replace('_', ' ')} - ${stationConfigService.getStationType(station.stationType)?.name || station.stationType}`,
+      type: station.stationType,
+      lineNumber: station.line === 'LINE_1' ? 1 : 2,
+      isActive: station.status !== 'OFFLINE',
+      currentPanel: station.currentPanel,
+      status: station.status,
+      workflowState: inMemoryWorkflows.get(String(station.id)) || {
+        currentStep: 0,
+        totalSteps: 0,
+        steps: [],
+        isCompleted: false,
+        canProceed: true
+      }
+    };
+
+    return res.status(200).json({ success: true, data });
+  } catch (err) {
+    console.error('Error fetching station:', err);
+    return res.status(500).json({
       success: false,
-      error: 'Station not found',
-      code: 'STATION_NOT_FOUND',
-      stationId: idParam
+      error: 'Failed to fetch station details',
+      code: 'STATION_FETCH_ERROR',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
     });
   }
-
-  const data = {
-    id: station.id,
-    name: station.name,
-    type: station.type,
-    lineNumber: station.lineNumber,
-    isActive: true,
-    currentPanel: null,
-    workflowState: inMemoryWorkflows.get(String(station.id)) || {
-      currentStep: 0,
-      totalSteps: 0,
-      steps: [],
-      isCompleted: false,
-      canProceed: true
-    }
-  };
-
-  return res.status(200).json({ success: true, data });
 }));
 
 /**
@@ -238,22 +267,81 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     return res.status(400).json({ success: false, error: 'Missing barcode', code: 'MISSING_BARCODE' });
   }
 
-  // Minimal mocked panel info to unblock frontend
-  const panelData = {
-    id: barcode,
-    barcode,
-    panelType: '60-cell',
-    powerRating: '300W',
-    status: 'SCANNED',
-    manufacturingOrder: 'MO-TEST-001',
-    lineNumber: 1,
-    stationNumber: Number(stationId) || 1,
-    scannedAt: new Date().toISOString(),
-    assignedTo: 'operator.test'
-  };
+  // Get station configuration
+  let station = null;
+  const numericId = parseInt(stationId);
+  if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
+    station = stationConfigService.getStationById(`STATION_${numericId}_LINE_1`);
+  } else {
+    station = stationConfigService.getStationById(stationId);
+  }
+
+  if (!station) {
+    return res.status(404).json({
+      success: false,
+      error: 'Station not found',
+      code: 'STATION_NOT_FOUND',
+      stationId
+    });
+  }
+
+  // Create panel data using the database (simplified service)
+  let panelData;
+  try {
+    const result = await simplePanelService.createPanelFromBarcode(barcode, {
+      overrides: {
+        wattage_pmax: 300,
+        voc_theoretical: 45.0,
+        isc_theoretical: 9.0
+      },
+      metadata: {
+        userId: req.user?.id || 'system',
+        stationId: stationId
+      }
+    });
+
+    // Extract panel data from the result
+    if (result.success && result.panel) {
+      panelData = {
+        id: result.panel.id,
+        barcode: result.panel.barcode,
+        panelType: result.panel.panel_type,
+        powerRating: result.panel.wattage_pmax + 'W',
+        status: 'SCANNED',
+        manufacturingOrder: result.panel.mo_id ? `MO-${result.panel.mo_id}` : 'UNASSIGNED',
+        lineNumber: result.panel.line_assignment === 'LINE_1' ? 1 : 2,
+        stationNumber: Number(stationId) || 1,
+        scannedAt: result.panel.created_at,
+        assignedTo: 'operator.test',
+        currentStep: 1,
+        totalSteps: 5
+      };
+    } else {
+      throw new Error('Panel creation failed - invalid result structure');
+    }
+  } catch (error) {
+    logger.error('Failed to create panel from barcode', { error: error.message, barcode, stationId });
+    
+    // Check if it's a duplicate barcode error
+    if (error.message && error.message.includes('already exists')) {
+      return res.status(409).json({
+        success: false,
+        error: error.message,
+        code: 'DUPLICATE_BARCODE',
+        details: process.env.NODE_ENV === 'development' ? error.message : undefined
+      });
+    }
+    
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to create panel from barcode',
+      code: 'PANEL_CREATION_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
 
   // Initialize workflow steps for this station if not present
-  const logicalStationType = 'ASSEMBLY_EL';
+  const logicalStationType = station.stationType;
   const steps = getDefaultStepsForType(logicalStationType) || [];
   const workflowState = {
     currentStep: 0,
@@ -683,6 +771,85 @@ router.post('/:id/release-panel', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * @route   POST /api/v1/stations/:id/clear
+ * @desc    Clear current panel and workflow state for the station (dev convenience)
+ * @access  Private (Inspector role)
+ * @param   id - Station ID
+ */
+router.post('/:id/clear', asyncHandler(async (req, res) => {
+  const stationId = String(req.params.id).trim();
+
+  // Clear in-memory workflow for this station
+  inMemoryWorkflows.delete(stationId);
+
+  // Do not modify stationConfigService persistent state here; this is a lightweight reset
+  return res.status(200).json({ success: true, data: { stationId, cleared: true } });
+}));
+
+/**
+ * @route   POST /api/v1/stations/:id/reset-panel
+ * @desc    Reset a panel's workflow to allow re-scanning and reprocessing
+ * @access  Private (Inspector role)
+ * @param   id - Station ID
+ * @body    { barcode: string }
+ */
+router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
+  const stationId = String(req.params.id).trim();
+  const { barcode } = req.body || {};
+
+  if (!barcode) {
+    return res.status(400).json({ 
+      success: false, 
+      error: 'Missing barcode', 
+      code: 'MISSING_BARCODE' 
+    });
+  }
+
+  try {
+    // Delete the panel from the database to allow re-scanning
+    const result = await simplePanelService.pool.query(
+      'DELETE FROM panels WHERE barcode = $1 RETURNING id, barcode',
+      [barcode]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        success: false,
+        error: `Panel with barcode ${barcode} not found`,
+        code: 'PANEL_NOT_FOUND'
+      });
+    }
+
+    // Clear in-memory workflow for this station
+    inMemoryWorkflows.delete(stationId);
+
+    logger.info('Panel workflow reset', { 
+      barcode, 
+      stationId, 
+      panelId: result.rows[0].id 
+    });
+
+    return res.status(200).json({ 
+      success: true, 
+      data: { 
+        barcode, 
+        stationId, 
+        reset: true,
+        message: 'Panel deleted and workflow cleared. You can now scan this barcode again.' 
+      } 
+    });
+  } catch (error) {
+    logger.error('Failed to reset panel workflow', { error: error.message, barcode, stationId });
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to reset panel workflow',
+      code: 'RESET_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
  * @route   GET /api/v1/stations/maintenance/required
  * @desc    Get stations requiring maintenance
  * @access  Private (Admin role)
@@ -984,6 +1151,13 @@ router.get('/workflow/:stationType/steps', asyncHandler(async (req, res) => {
       { id: 3004, name: 'EL Testing', description: 'Perform electroluminescence testing with no defects detected', status: 'PENDING', isRequired: true },
       { id: 3005, name: 'Barcode Verification', description: 'Verify barcode readability and positioning', status: 'PENDING', isRequired: true },
       { id: 3006, name: 'EVA and Backsheet Alignment', description: 'Check EVA and backsheet alignment within tolerance', status: 'PENDING', isRequired: true }
+    ],
+    'PERFORMANCE': [
+      { id: 4001, name: 'Performance Data Entry', description: 'Enter manual performance test measurements (Voc, Isc, Pmax)', status: 'PENDING', isRequired: true },
+      { id: 4002, name: 'High-Pot Test', description: 'Perform high-potential dielectric test', status: 'PENDING', isRequired: true },
+      { id: 4003, name: 'EL Test', description: 'Perform electroluminescence test for cell defects', status: 'PENDING', isRequired: true },
+      { id: 4004, name: 'Quality Inspection', description: 'Final quality inspection and visual assessment', status: 'PENDING', isRequired: true },
+      { id: 4005, name: 'Sticker Printing', description: 'Print and apply product label/sticker', status: 'PENDING', isRequired: true }
     ]
   };
 
@@ -1083,6 +1257,49 @@ router.get('/workflow/steps/:stepId/criteria', asyncHandler(async (req, res) => 
       { id: 'final_quality_check', name: 'Final Quality Check', type: 'VISUAL', description: 'Final quality validation completed', isRequired: true, passCondition: 'Meets all quality standards' },
       { id: 'documentation_complete', name: 'Documentation Complete', type: 'ADMINISTRATIVE', description: 'All documentation completed', isRequired: true, passCondition: 'All forms filled correctly' },
       { id: 'ready_for_next_station', name: 'Ready for Next Station', type: 'ADMINISTRATIVE', description: 'Panel ready for next station', isRequired: true, passCondition: 'All criteria met' }
+    ];
+  } else if (stepId === 3001) {
+    // Station 3 - Potting Gel Application
+    criteria = [
+      { id: 'potting_gel_applied', name: 'Potting Gel Applied', type: 'VISUAL', description: 'Potting gel applied to junction box area', isRequired: true, passCondition: 'Complete coverage' },
+      { id: 'gel_thickness', name: 'Gel Thickness', type: 'MEASUREMENT', description: 'Gel thickness within specifications', isRequired: true, passCondition: 'Within tolerance' },
+      { id: 'gel_uniformity', name: 'Gel Uniformity', type: 'VISUAL', description: 'Gel applied uniformly', isRequired: true, passCondition: 'Even distribution' }
+    ];
+  } else if (stepId === 3002) {
+    // Station 3 - Junction Box Soldering
+    criteria = [
+      { id: 'jbox_soldered', name: 'J-box Soldered', type: 'FUNCTIONAL', description: 'Junction box connections soldered', isRequired: true, passCondition: 'Good solder joints' },
+      { id: 'solder_quality', name: 'Solder Quality', type: 'VISUAL', description: 'Solder joint quality acceptable', isRequired: true, passCondition: 'No cold joints or bridges' },
+      { id: 'electrical_continuity', name: 'Electrical Continuity', type: 'FUNCTIONAL', description: 'Electrical continuity verified', isRequired: true, passCondition: 'Continuity confirmed' }
+    ];
+  } else if (stepId === 3003) {
+    // Station 3 - Junction Box Capping
+    criteria = [
+      { id: 'jbox_capped', name: 'J-box Capped', type: 'VISUAL', description: 'Junction box properly capped', isRequired: true, passCondition: 'Cap secure' },
+      { id: 'cap_sealing', name: 'Cap Sealing', type: 'VISUAL', description: 'Cap sealing complete', isRequired: true, passCondition: 'Properly sealed' },
+      { id: 'no_gaps', name: 'No Gaps', type: 'VISUAL', description: 'No gaps in cap assembly', isRequired: true, passCondition: 'Tight fit' }
+    ];
+  } else if (stepId === 3004) {
+    // Station 3 - EL Testing
+    criteria = [
+      { id: 'el_tested', name: 'EL Tested', type: 'FUNCTIONAL', description: 'Electroluminescence test performed', isRequired: true, passCondition: 'Test completed' },
+      { id: 'no_el_defects', name: 'No EL Defects', type: 'FUNCTIONAL', description: 'No defects detected in EL test', isRequired: true, passCondition: 'No dark spots or cracks' },
+      { id: 'cell_integrity', name: 'Cell Integrity', type: 'FUNCTIONAL', description: 'Cell integrity confirmed', isRequired: true, passCondition: 'All cells functioning' }
+    ];
+  } else if (stepId === 3005) {
+    // Station 3 - Barcode Verification
+    criteria = [
+      { id: 'barcode_verified', name: 'Barcode Verified', type: 'FUNCTIONAL', description: 'Barcode readability confirmed', isRequired: true, passCondition: 'Scans successfully' },
+      { id: 'barcode_matches', name: 'Barcode Matches', type: 'FUNCTIONAL', description: 'Barcode matches panel data', isRequired: true, passCondition: 'Data matches' },
+      { id: 'barcode_condition', name: 'Barcode Condition', type: 'VISUAL', description: 'Barcode in good condition', isRequired: true, passCondition: 'No damage' }
+    ];
+  } else if (stepId === 3006) {
+    // Station 3 - EVA and Backsheet Alignment
+    criteria = [
+      { id: 'eva_alignment', name: 'EVA Alignment', type: 'VISUAL', description: 'EVA properly aligned', isRequired: true, passCondition: 'Within alignment tolerance' },
+      { id: 'backsheet_alignment', name: 'Backsheet Alignment', type: 'VISUAL', description: 'Backsheet properly aligned', isRequired: true, passCondition: 'Within alignment tolerance' },
+      { id: 'no_wrinkles', name: 'No Wrinkles', type: 'VISUAL', description: 'No wrinkles or bubbles', isRequired: true, passCondition: 'Smooth surface' },
+      { id: 'edge_coverage', name: 'Edge Coverage', type: 'VISUAL', description: 'Proper edge coverage', isRequired: true, passCondition: 'Complete coverage' }
     ];
   } else {
     return res.status(404).json({ success: false, error: 'Criteria not found for step', code: 'CRITERIA_NOT_FOUND', stepId });

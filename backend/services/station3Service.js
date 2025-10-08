@@ -73,7 +73,7 @@ class Station3Service {
    * Validate barcode format and extract panel information
    */
   validateBarcode(barcode) {
-    const barcodePattern = /^CRS(\d{2})([WB])([TWB])(\d{2})(\d{5})$/;
+    const barcodePattern = /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/;
     const match = barcode.match(barcodePattern);
     
     if (!match) {

@@ -130,7 +130,7 @@ export class StationWorkflowService {
           let errorData: any = {};
           try { errorData = await response.json(); } catch (_) {}
           throw new StationWorkflowError(
-            errorData.message || `Request failed with status ${response.status}`,
+            errorData.error || errorData.message || `Request failed with status ${response.status}`,
             errorData.code || 'REQUEST_FAILED',
             errorData.details
           );
@@ -236,13 +236,23 @@ export class StationWorkflowService {
   async submitInspectionResults(
     stationId: number, 
     panelId: string, 
-    results: InspectionCriteria[]
+    results: InspectionCriteria[],
+    result: 'PASS' | 'FAIL' = 'PASS',
+    notes?: string
   ): Promise<{ success: boolean; nextStep?: WorkflowStep }> {
     try {
+      // Backend expects: { panelId, result, criteria, notes }
+      const payload = {
+        panelId,
+        result,
+        criteria: results,
+        notes,
+      };
+
       return await this.request<{ success: boolean; nextStep?: WorkflowStep }>(`${this.baseUrl}/api/v1/stations/${stationId}/inspect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ panelId, results, timestamp: new Date().toISOString() }),
+        body: JSON.stringify({ ...payload, timestamp: new Date().toISOString() }),
       });
     } catch (error) {
       if (error instanceof StationWorkflowError) {

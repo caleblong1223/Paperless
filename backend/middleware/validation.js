@@ -8,24 +8,22 @@ import { ValidationError } from './errorHandler.js';
 /**
  * Barcode format validation patterns for solar panel tracking
  * Format: CRSYYFBPP#####
- * - CR: Company/Customer Code (2 letters)
- * - S: Solar Panel Type (1 letter: S=Solar)
- * - YY: Year (2 digits: 24 for 2024)
- * - F: Framed indicator (1 letter: F=Framed, B=Unframed)
- * - B: Backsheet type (1 letter: T=Transparent, W=White, B=Black)
- * - PP: Panel type (2 digits: 36, 40, 60, 72, 144)
+ * - CRS: Crossroads Solar (company prefix)
+ * - YY: Year (2 digits: 25 for 2025)
+ * - F: Frame type (1 letter: W=silver, B=black)
+ * - B: Backsheet type (1 letter: T=transparent, W=white, B=black)
+ * - PP: Panel type (2-3 digits: 36, 40, 60, 72, 144)
  * - #####: Sequential Number (5 digits: 00001-99999)
  */
 export const BARCODE_PATTERNS = {
-  // Full barcode pattern: CRSYYFBPP#####
-  FULL: /^CRS\d{2}[FB][TWB](36|40|60|72|144)\d{5}$/,
+  // Full barcode pattern: CRSYYFBPP##### (variable length based on panel type)
+  FULL: /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/,
   
   // Individual component patterns
-  COMPANY_CODE: /^CR$/,
-  PANEL_TYPE: /^S$/, // S=Solar
+  COMPANY_CODE: /^CRS$/,
   YEAR: /^\d{2}$/,
-  FRAMED: /^[FB]$/, // F=Framed, B=Unframed
-  BACKSHEET: /^[TWB]$/, // T=Transparent, W=White, B=Black
+  FRAME_TYPE: /^[WB]$/, // W=silver, B=black
+  BACKSHEET: /^[TWB]$/, // T=transparent, W=white, B=black
   PANEL_SIZE: /^(36|40|60|72|144)$/,
   SEQUENCE: /^\d{5}$/ // 00001-99999
 };
@@ -108,32 +106,53 @@ export const validateBarcode = createValidationMiddleware([
     .withMessage('Barcode is required')
     .isString()
     .withMessage('Barcode must be a string')
-    .isLength({ min: 12, max: 12 })
-    .withMessage('Barcode must be exactly 12 characters')
+    .isLength({ min: 13, max: 15 })
+    .withMessage('Barcode must be 13-15 characters (CRSYYFBPP#####)')
     .matches(BARCODE_PATTERNS.FULL)
-    .withMessage('Invalid barcode format. Expected: CRSYYFBPP##### (CR=Company, S=Type, YY=Year, F=Factory, B=Batch, PP=Week, #####=Sequence)')
+    .withMessage('Invalid barcode format. Expected: CRSYYFBPP##### (CRS=Crossroads Solar, YY=Year, F=Frame type, B=Backsheet type, PP=Panel type, #####=Sequence)')
     .custom((value) => {
       // Additional validation for barcode components
-      if (value.length !== 12) return false;
+      if (value.length < 13 || value.length > 15) return false;
+      
+      // Extract components using dynamic parsing
+      const company = value.substring(0, 3); // CRS
+      const year = value.substring(3, 5); // YY
+      const frameType = value.substring(5, 6); // F
+      const backsheetType = value.substring(6, 7); // B
+      
+      // Extract variable-length components (panel type + sequence)
+      const remainingPart = value.substring(7); // Everything after CRSYYFB
+      
+      // Find panel type by matching against valid types (longest first)
+      let panelType = '';
+      let sequence = '';
+      const validPanelTypesList = ['36', '40', '60', '72', '144'];
+      const sortedPanelTypes = validPanelTypesList.sort((a, b) => b.length - a.length);
+      
+      for (const validType of sortedPanelTypes) {
+        if (remainingPart.startsWith(validType)) {
+          panelType = validType;
+          sequence = remainingPart.substring(validType.length);
+          break;
+        }
+      }
+      
+      if (!panelType || sequence.length !== 5) {
+        throw new Error(`Invalid panel type or sequence format: ${remainingPart}`);
+      }
       
       const components = {
-        company: value.substring(0, 2),
-        type: value.substring(2, 3),
-        year: value.substring(3, 5),
-        framed: value.substring(5, 6),
-        backsheet: value.substring(6, 7),
-        panelSize: value.substring(7, 9),
-        sequence: value.substring(9, 12)
+        company,
+        year,
+        frameType,
+        backsheetType,
+        panelType,
+        sequence
       };
 
-      // Validate company code (must be CR)
-      if (components.company !== 'CR') {
-        throw new Error(`Invalid company code. Expected 'CR', got '${components.company}'`);
-      }
-
-      // Validate panel type (must be S)
-      if (components.type !== 'S') {
-        throw new Error(`Invalid panel type. Expected 'S', got '${components.type}'`);
+      // Validate company code (must be CRS)
+      if (components.company !== 'CRS') {
+        throw new Error(`Invalid company code. Expected 'CRS', got '${components.company}'`);
       }
 
       // Validate current year (allow current year ±1)
@@ -143,20 +162,19 @@ export const validateBarcode = createValidationMiddleware([
         throw new Error(`Invalid year in barcode. Expected ${currentYear-1}-${currentYear+1}, got ${barcodeYear}`);
       }
 
-      // Validate framed indicator
-      if (!['F', 'B'].includes(components.framed)) {
-        throw new Error(`Invalid framed indicator. Expected 'F' or 'B', got '${components.framed}'`);
+      // Validate frame type (W=silver, B=black)
+      if (!['W', 'B'].includes(components.frameType)) {
+        throw new Error(`Invalid frame type. Expected 'W' or 'B', got '${components.frameType}'`);
       }
 
-      // Validate backsheet type
-      if (!['T', 'W', 'B'].includes(components.backsheet)) {
-        throw new Error(`Invalid backsheet type. Expected 'T', 'W', or 'B', got '${components.backsheet}'`);
+      // Validate backsheet type (T=transparent, W=white, B=black)
+      if (!['T', 'W', 'B'].includes(components.backsheetType)) {
+        throw new Error(`Invalid backsheet type. Expected 'T', 'W', or 'B', got '${components.backsheetType}'`);
       }
 
-      // Validate panel size
-      const validPanelSizes = ['36', '40', '60', '72', '144'];
-      if (!validPanelSizes.includes(components.panelSize)) {
-        throw new Error(`Invalid panel size. Expected one of ${validPanelSizes.join(', ')}, got '${components.panelSize}'`);
+      // Validate panel type
+      if (!validPanelTypesList.includes(components.panelType)) {
+        throw new Error(`Invalid panel type. Expected one of ${validPanelTypesList.join(', ')}, got '${components.panelType}'`);
       }
 
       // Validate sequence number (not 00000)

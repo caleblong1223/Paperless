@@ -4,7 +4,8 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import usbExportService, { 
+import usbExportService from '../services/usbExportService';
+import type { 
   USBDevice, 
   ExportOptions, 
   ExportResult,

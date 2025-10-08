@@ -37,10 +37,10 @@ class BarcodeFormatService {
   private readonly formats: BarcodeFormat[] = [
     {
       name: 'CRS Solar Panel',
-      pattern: /^CRS\d{2}[A-Z]\d{2}[A-Z]{2}\d{5}$/,
+      pattern: /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/,
       description: 'Solar panel barcode format (CRSYYFBPP#####)',
       minLength: 13,
-      maxLength: 13,
+      maxLength: 15,
       supportedTypes: ['solar_panel', 'manufacturing']
     },
     {
@@ -325,7 +325,7 @@ class BarcodeFormatService {
 
     // Pattern-specific suggestions
     if (format.name === 'CRS Solar Panel') {
-      suggestions.push('Expected format: CRSYYFBPP##### (e.g., CRS01YF01PP12345)');
+      suggestions.push('Expected format: CRSYYFBPP##### (e.g., CRS25WT3600001)');
     } else if (format.name === 'QR Code') {
       suggestions.push('QR codes should contain alphanumeric characters');
     } else if (format.name === 'Code 128') {

@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import {
   CheckCircleIcon,
   XCircleIcon,
@@ -17,6 +18,7 @@ import {
   CpuChipIcon,
   EyeIcon,
   WrenchScrewdriverIcon,
+  XMarkIcon,
   ClipboardDocumentListIcon
 } from '@heroicons/react/24/outline';
 import StationWorkflow from '../StationWorkflow';
@@ -35,6 +37,7 @@ import StickerPrintingInterface from './StickerPrintingInterface';
 import WorkflowCompletionInterface from './WorkflowCompletionInterface';
 import StationHelpPanel from '../StationHelpPanel';
 import { StationThemeProvider } from '../../contexts/StationThemeContext';
+import BarcodeScanner from '../BarcodeScanner';
 
 interface Station4InterfaceProps {
   stationId: number;
@@ -43,6 +46,7 @@ interface Station4InterfaceProps {
 
 export default function Station4Interface({ stationId, className = '' }: Station4InterfaceProps) {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const {
     data,
     isLoadingPanel,
@@ -65,8 +69,11 @@ export default function Station4Interface({ stationId, className = '' }: Station
     syncOfflineData
   } = useStation4(stationId);
 
+  // Local state for scanned panel (used until hook is updated)
+  const [scannedPanel, setScannedPanel] = useState<any>(null);
+
   // Extract data for easier access
-  const currentPanel = data.panel;
+  const currentPanel = scannedPanel || data.panel;
   const performanceData = data.performanceData;
   const testResults = data.testResults;
   const qualityScores = data.qualityInspections.reduce((acc, inspection) => {
@@ -82,6 +89,7 @@ export default function Station4Interface({ stationId, className = '' }: Station
   const [showQualityInspectionModal, setShowQualityInspectionModal] = useState(false);
   const [showStickerPrintModal, setShowStickerPrintModal] = useState(false);
   const [showWorkflowCompletionModal, setShowWorkflowCompletionModal] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
 
   // Handle performance data entry
   const handlePerformanceDataEntry = useCallback(async (data: any) => {
@@ -149,6 +157,102 @@ export default function Station4Interface({ stationId, className = '' }: Station
     }
   }, [completeWorkflow]);
 
+  // Handle barcode scan success
+  const handleScanSuccess = useCallback(async (barcode: string) => {
+    try {
+      // Send barcode to backend to process scan
+      const response = await fetch(`/api/v1/stations/${stationId}/scan`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ barcode })
+      });
+
+      if (response.ok) {
+        const result = await response.json();
+        if (result.success && result.data) {
+          // Set the panel data directly from the scan response using local state
+          setScannedPanel({
+            id: result.data.id,
+            barcode: result.data.barcode,
+            panelType: result.data.panelType,
+            lineNumber: result.data.lineNumber,
+            manufacturingOrderId: result.data.manufacturingOrder,
+            status: result.data.status,
+            createdAt: result.data.scannedAt,
+            orderNumber: result.data.manufacturingOrder,
+            priority: 'normal',
+            currentStep: result.data.currentStep || 1,
+            totalSteps: result.data.totalSteps || 5
+          });
+          console.log('✅ Panel loaded successfully:', result.data.barcode);
+        }
+      } else {
+        // Handle error response with user-friendly messages
+        try {
+          const error = await response.json();
+          const errorMessage = error?.error || error?.message || 'Unknown error';
+          
+          // Show user-friendly error message
+          if (errorMessage.includes('already exists')) {
+            const restart = confirm(`⚠️ Barcode Already Scanned\n\nBarcode ${barcode} has already been scanned and is in the system.\n\nWould you like to restart the workflow for this panel?\n\nClick OK to restart workflow, or Cancel to scan a different panel.`);
+            
+            if (restart) {
+              // Reset the panel workflow
+              clearError(); // Clear any error state
+              try {
+                const resetResponse = await fetch(`/api/v1/stations/${stationId}/reset-panel`, {
+                  method: 'POST',
+                  headers: {
+                    'Authorization': `Bearer ${localStorage.getItem('token')}`,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({ barcode })
+                });
+
+                if (resetResponse.ok) {
+                  alert('✅ Workflow Reset\n\nThe panel has been reset. You can now scan it again.');
+                  // Automatically retry the scan
+                  await handleScanSuccess(barcode);
+                } else {
+                  const resetError = await resetResponse.json();
+                  alert(`❌ Reset Failed\n\n${resetError.error || 'Failed to reset panel workflow'}\n\nPlease contact your supervisor.`);
+                }
+              } catch (resetErr) {
+                alert('❌ Reset Failed\n\nFailed to connect to the server.\n\nPlease contact your supervisor.');
+                console.error('Failed to reset panel:', resetErr);
+              }
+            }
+          } else if (errorMessage.includes('Invalid barcode')) {
+            alert(`❌ Invalid Barcode Format\n\nBarcode ${barcode} does not match the expected format.\n\nExpected format: CRSYYFBPP##### (e.g., CRS25WT3600001)`);
+          } else {
+            alert(`❌ Scan Error\n\n${errorMessage}\n\nPlease try again or contact support.`);
+          }
+          
+          console.error('Scan failed:', errorMessage);
+        } catch (jsonError) {
+          alert(`❌ Scan Failed\n\nServer returned status ${response.status}: ${response.statusText}\n\nPlease try again.`);
+          console.error('Scan failed with status:', response.status, response.statusText);
+        }
+      }
+    } catch (error) {
+      alert(`❌ Connection Error\n\nFailed to connect to the server.\n\nPlease check your connection and try again.`);
+      console.error('Failed to process scanned barcode:', error);
+    }
+  }, [stationId]);
+
+  // Handle barcode scan error
+  const handleScanError = useCallback((error: string) => {
+    console.error('Barcode scan error:', error);
+  }, []);
+
+  // Handle manual barcode entry
+  const handleManualEntry = useCallback(async (barcode: string) => {
+    await handleScanSuccess(barcode);
+  }, [handleScanSuccess]);
+
   if (isLoadingPanel) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -173,11 +277,45 @@ export default function Station4Interface({ stationId, className = '' }: Station
 
   if (!currentPanel) {
     return (
-      <Card className="p-6 text-center">
-        <InformationCircleIcon className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-        <h3 className="text-lg font-medium text-gray-900 mb-2">No Panel Available</h3>
-        <p className="text-gray-600">Scan a panel barcode to begin Station 4 operations</p>
-      </Card>
+      <StationThemeProvider stationType={'PERFORMANCE'}>
+        <div className={`space-y-6 ${className}`}>
+          {/* Header */}
+          <div className="bg-white rounded-lg shadow p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="text-2xl font-bold text-gray-900">Station 4 - Performance & Final Inspection</h1>
+                <p className="text-gray-600 mt-1">Manual performance testing and comprehensive quality inspection</p>
+              </div>
+              <div className="flex items-center space-x-4">
+                <StatusIndicator 
+                  status="info"
+                  label="Ready for Panel"
+                />
+              </div>
+            </div>
+            {/* Station-specific guidance */}
+            <div className="mt-4">
+              <StationHelpPanel stationType={'PERFORMANCE'} />
+            </div>
+          </div>
+
+          {/* No Panel Available - Show Scanner Inline */}
+          <div className="bg-white rounded-lg shadow-sm border p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold text-gray-900">Scan Panel Barcode</h3>
+              <div className="text-sm text-gray-500">
+                No panel in process - scan a barcode to begin
+              </div>
+            </div>
+            <BarcodeScanner
+              onScanSuccess={handleScanSuccess}
+              onScanError={handleScanError}
+              onManualEntry={handleManualEntry}
+              autoStart={true}
+            />
+          </div>
+        </div>
+      </StationThemeProvider>
     );
   }
 
@@ -531,6 +669,7 @@ export default function Station4Interface({ stationId, className = '' }: Station
           isLoading={isCompletingWorkflow}
         />
       </Modal>
+
     </div>
     </StationThemeProvider>
   );

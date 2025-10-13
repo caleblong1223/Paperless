@@ -8,9 +8,8 @@
 // Support Vite at runtime and Jest in tests (no import.meta in Jest)
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
-const API_BASE_URL = (typeof window !== 'undefined' && (import.meta as any)?.env?.VITE_API_BASE_URL)
-  || process.env.VITE_API_BASE_URL
-  || 'http://localhost:3000';
+// Use empty string to leverage Vite proxy (better for mobile/network reliability)
+const API_BASE_URL = '';
 
 // Import encryption service for secure offline storage
 import { encryptionService } from './encryptionService';

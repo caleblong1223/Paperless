@@ -3,8 +3,8 @@
  * Handles station-specific workflow operations and barcode scanning integration
  */
 
-// API base URL - can be configured based on environment
-const API_BASE_URL = (typeof window !== 'undefined' && (window as any).VITE_API_BASE_URL) || 'http://localhost:3000';
+// API base URL - use empty string to leverage Vite proxy (better for mobile)
+const API_BASE_URL = '';
 
 // API response types
 interface ApiResponse<T> {

@@ -192,7 +192,8 @@ class SecurityDashboardService {
 
   constructor() {
     // Backend runs on 3000 by default
-    this.baseUrl = (import.meta as any).env?.VITE_API_URL || 'http://localhost:3000';
+    // Use empty string to leverage Vite proxy (better for mobile/network reliability)
+    this.baseUrl = '';
     this.initializeSSE();
     this.initializeComplianceSSE();
   }

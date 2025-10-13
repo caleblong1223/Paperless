@@ -23,7 +23,6 @@ import type {
 } from '../services/stationWorkflowService';
 import { useAuth } from '../contexts/AuthContext';
 import LoadingSpinner from './ui/LoadingSpinner';
-import StationHelpPanel from './StationHelpPanel';
 import { StationThemeProvider } from '../contexts/StationThemeContext';
 import { useAnalytics } from '../hooks/useAnalytics';
 
@@ -47,12 +46,13 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [inspectionCriteria, setInspectionCriteria] = useState<InspectionCriteria[]>([]);
   const [inspectionResult, setInspectionResult] = useState<'PASS' | 'FAIL'>('PASS');
   const [inspectionNotes, setInspectionNotes] = useState<string>('');
+  const [panelWattage, setPanelWattage] = useState<string>(''); // For Station 4 performance testing
   const [stationCriteria, setStationCriteria] = useState<StationCriteriaResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workflowStatus, setWorkflowStatus] = useState<'idle' | 'scanning' | 'inspecting' | 'completed'>('idle');
-  const [queueStatus, setQueueStatus] = useState<{ pending: any[]; inProgress: any[] } | null>(null);
+  const [queueStatus, setQueueStatus] = useState<{ pending: any[]; inProgress: any[]; completed?: number; failed?: number } | null>(null);
   const [lastActionMessage, setLastActionMessage] = useState<string | null>(null);
   const liveRegionRef = useRef<HTMLDivElement | null>(null);
 
@@ -123,10 +123,18 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     if (!currentStationId) return;
     try {
       const status = await stationWorkflowService.getStationQueue(currentStationId);
-      const next = { pending: status.pending || [], inProgress: status.inProgress || [] };
+      const next = { 
+        pending: status.pending || [], 
+        inProgress: status.inProgress || [],
+        completed: status.completed || 0,
+        failed: status.failed || 0
+      };
       setQueueStatus(prev => {
         if (!prev) return next;
-        const sameLengths = prev.pending.length === next.pending.length && prev.inProgress.length === next.inProgress.length;
+        const sameLengths = prev.pending.length === next.pending.length && 
+                          prev.inProgress.length === next.inProgress.length &&
+                          prev.completed === next.completed &&
+                          prev.failed === next.failed;
         return sameLengths ? prev : next;
       });
     } catch (e) {
@@ -149,6 +157,18 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     loadStationCriteria();
   }, [currentStationId, stationInfo]);
 
+  // Load queue status on mount and when station changes
+  useEffect(() => {
+    loadQueue();
+  }, [loadQueue]);
+
+  // Auto-refresh queue status every 10 seconds
+  useEffect(() => {
+    if (!currentStationId) return;
+    const interval = setInterval(loadQueue, 10000);
+    return () => clearInterval(interval);
+  }, [loadQueue]);
+
   // Load inspection criteria for current step
   const loadInspectionCriteria = useCallback(async (stepId: number) => {
     try {
@@ -170,13 +190,18 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setIsProcessing(true);
       setError(null);
       
+      console.log('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId);
       const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
+      console.log('✅ Panel scanned:', panelInfo);
       setCurrentPanel(panelInfo);
+      setPanelWattage(''); // Clear previous wattage
       setWorkflowStatus('scanning');
       
       // Load workflow steps for this station type
       if (stationInfo) {
+        console.log('📋 Loading workflow steps for station type:', stationInfo.type);
         const steps = await stationWorkflowService.getWorkflowSteps(stationInfo.type);
+        console.log('✅ Workflow steps loaded:', steps.length, 'steps');
         const newWorkflowState: WorkflowState = {
           currentStep: 0,
           totalSteps: steps.length,
@@ -189,83 +214,145 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         
         // Start with first step
         if (steps.length > 0) {
+          console.log('🚀 Starting first step:', steps[0].name);
           setCurrentStep(steps[0]);
           await loadInspectionCriteria(steps[0].id);
           setWorkflowStatus('inspecting');
+          console.log('✅ Workflow started successfully');
         }
+      } else {
+        console.error('❌ Station info not loaded!');
+        setError('Station information not available');
       }
     } catch (err) {
-      console.error('Failed to process barcode scan:', err);
+      console.error('❌ Failed to process barcode scan:', err);
       const errorMessage = err instanceof StationWorkflowError ? err.message : 'Failed to process barcode scan';
       const errorCode = err instanceof StationWorkflowError ? err.code : '';
       
       // Show user-friendly error message
       // Check for duplicate barcode by error code or message
       if (errorMessage.includes('already exists') || errorMessage.includes('duplicate') || errorCode === 'DUPLICATE_BARCODE' || errorMessage.includes('409')) {
-        const restart = confirm(`⚠️ Barcode Already Scanned\n\nBarcode ${barcode} has already been scanned and is in the system.\n\nWould you like to restart the workflow for this panel?\n\nClick OK to restart workflow, or Cancel to scan a different panel.`);
+        // First dialog: Continue or Reset?
+        const continueChoice = confirm(`⚠️ Duplicate Panel Detected\n\nBarcode: ${barcode}\n\nThis panel has already been processed.\n\n✅ OK = CONTINUE with existing panel (re-inspect)\n❌ Cancel = DELETE panel and start fresh`);
         
-        if (restart) {
-          // Reset the panel workflow
+        if (continueChoice) {
+          // User chose to CONTINUE with existing panel
           setIsProcessing(true);
-          setError(null); // Clear error before reset
+          setError(null);
           try {
-            const resetResponse = await fetch(`/api/v1/stations/${currentStationId}/reset-panel`, {
-              method: 'POST',
+            console.log('🔄 Fetching existing panel:', barcode);
+            const response = await fetch(`/api/v1/stations/${currentStationId}/scan/existing/${barcode}`, {
+              method: 'GET',
               headers: {
-                'Authorization': `Bearer ${localStorage.getItem('token')}`,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({ barcode })
+                'Authorization': `Bearer ${localStorage.getItem('token')}`
+              }
             });
 
-            if (resetResponse.ok) {
-              alert('✅ Workflow Reset\n\nThe panel has been reset. Scanning again...');
+            if (response.ok) {
+              const data = await response.json();
+              console.log('✅ Existing panel fetched:', data.data);
               
-              // Now retry the scan - this time it should succeed
-              try {
-                const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
-                setCurrentPanel(panelInfo);
-                setWorkflowStatus('scanning');
+              // Set panel
+              setCurrentPanel(data.data);
+              setPanelWattage(''); // Clear wattage for new inspection
+              setWorkflowStatus('scanning');
+              
+              // Load workflow steps for this station type (same as normal scan)
+              if (stationInfo) {
+                console.log('📋 Loading workflow steps for station type:', stationInfo.type);
+                const steps = await stationWorkflowService.getWorkflowSteps(stationInfo.type);
+                console.log('✅ Workflow steps loaded:', steps.length, 'steps');
+                const newWorkflowState: WorkflowState = {
+                  currentStep: 0,
+                  totalSteps: steps.length,
+                  steps,
+                  isCompleted: false,
+                  canProceed: true,
+                  nextAction: 'Begin inspection workflow'
+                };
+                setWorkflowState(newWorkflowState);
                 
-                // Load workflow steps for this station type
-                if (stationInfo) {
-                  const steps = await stationWorkflowService.getWorkflowSteps(stationInfo.type);
-                  const newWorkflowState: WorkflowState = {
-                    currentStep: 0,
-                    totalSteps: steps.length,
-                    steps,
-                    isCompleted: false,
-                    canProceed: true,
-                    nextAction: 'Begin inspection workflow'
-                  };
-                  setWorkflowState(newWorkflowState);
-                  
-                  // Start with first step
-                  if (steps.length > 0) {
-                    setCurrentStep(steps[0]);
-                    await loadInspectionCriteria(steps[0].id);
-                    setWorkflowStatus('inspecting');
-                  }
+                // Start with first step
+                if (steps.length > 0) {
+                  console.log('🚀 Starting first step:', steps[0].name);
+                  setCurrentStep(steps[0]);
+                  await loadInspectionCriteria(steps[0].id);
+                  setWorkflowStatus('inspecting');
+                  console.log('✅ Workflow started successfully');
                 }
-              } catch (retryErr) {
-                console.error('Failed to retry scan after reset:', retryErr);
-                setError('Failed to restart workflow after reset');
+              } else {
+                console.error('❌ Station info not loaded!');
+                setError('Station information not available');
+              }
+              
+              // Reload queue status only (don't overwrite workflow state we just created)
+              if (currentStationId) {
+                const queueInfo = await stationWorkflowService.getStationQueue(currentStationId);
+                setQueueStatus(queueInfo);
               }
             } else {
-              const resetError = await resetResponse.json();
-              alert(`❌ Reset Failed\n\n${resetError.error || 'Failed to reset panel workflow'}\n\nPlease contact your supervisor.`);
-              setError('Failed to reset panel workflow');
+              const fetchError = await response.json();
+              alert(`❌ Failed to Load Panel\n\n${fetchError.error || 'Failed to fetch existing panel'}\n\nPlease contact your supervisor.`);
+              setError('Failed to fetch existing panel');
             }
-          } catch (resetErr) {
-            alert('❌ Reset Failed\n\nFailed to connect to the server.\n\nPlease contact your supervisor.');
-            console.error('Failed to reset panel:', resetErr);
-            setError('Failed to reset panel workflow');
+          } catch (fetchErr) {
+            alert('❌ Failed to Load Panel\n\nFailed to connect to the server.\n\nPlease contact your supervisor.');
+            console.error('Failed to fetch existing panel:', fetchErr);
+            setError('Failed to fetch existing panel');
           } finally {
             setIsProcessing(false);
           }
         } else {
-          // User cancelled - set error so they know to scan a different panel
-          setError(errorMessage);
+          // User chose to DELETE/RESET - confirm this action
+          const confirmReset = confirm(`🗑️ Confirm Panel Reset\n\nAre you sure you want to DELETE this panel and start fresh?\n\nBarcode: ${barcode}\n\n⚠️ This will remove all inspection data.\n\n✅ OK = Delete and restart\n❌ Cancel = Keep panel and scan different barcode`);
+          
+          if (confirmReset) {
+            // Reset the panel workflow (delete from DB)
+            setIsProcessing(true);
+            setError(null);
+            try {
+              console.log('🗑️ Resetting panel:', barcode);
+              const resetResponse = await fetch(`/api/v1/stations/${currentStationId}/reset-panel`, {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${localStorage.getItem('token')}`,
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ barcode })
+              });
+
+              if (resetResponse.ok) {
+                console.log('✅ Panel reset successful - auto-restarting workflow');
+                
+                // Clear current state
+                setCurrentPanel(null);
+                setWorkflowState(null);
+                setCurrentStep(null);
+                setWorkflowStatus('idle');
+                setInspectionResult('PASS');
+                setInspectionNotes('');
+                setInspectionCriteria([]);
+                setPanelWattage('');
+                setError(null);
+                
+                // Automatically re-scan the same barcode to restart workflow
+                await handleScanSuccess(barcode);
+              } else {
+                const resetError = await resetResponse.json();
+                alert(`❌ Reset Failed\n\n${resetError.error || 'Failed to reset panel workflow'}\n\nPlease contact your supervisor.`);
+                setError('Failed to reset panel workflow');
+              }
+            } catch (resetErr) {
+              alert('❌ Reset Failed\n\nFailed to connect to the server.\n\nPlease contact your supervisor.');
+              console.error('Failed to reset panel:', resetErr);
+              setError('Failed to reset panel workflow');
+            } finally {
+              setIsProcessing(false);
+            }
+          } else {
+            // User cancelled both options - clear error so they can scan a different panel
+            setError(null);
+          }
         }
       } else if (errorMessage.includes('Invalid barcode') || errorMessage.includes('invalid format')) {
         alert(`❌ Invalid Barcode Format\n\nBarcode ${barcode} does not match the expected format.\n\nExpected format: CRSYYFBPP##### (e.g., CRS25WT3600001)`);
@@ -293,25 +380,93 @@ export default function StationWorkflow({ stationId: propStationId, className = 
 
   // Complete current workflow step
   const completeCurrentStep = useCallback(async () => {
-    if (!currentStationId || !currentStep) return;
+    console.log('[SUBMIT DEBUG] completeCurrentStep called', { 
+      currentStationId, 
+      currentStep, 
+      currentPanel,
+      inspectionResult,
+      hasStep: !!currentStep 
+    });
+    
+    if (!currentStationId) {
+      console.error('[SUBMIT ERROR] No currentStationId');
+      return;
+    }
+    
+    if (!currentPanel) {
+      console.error('[SUBMIT ERROR] No currentPanel');
+      setError('No panel scanned');
+      return;
+    }
+    
+    if (!inspectionResult) {
+      console.error('[SUBMIT ERROR] No inspectionResult selected');
+      setError('Please select PASS or FAIL');
+      return;
+    }
     
     try {
-      track('step_complete_clicked', { stepId: currentStep.id, stepName: currentStep.name });
+      track('step_complete_clicked', { stepId: currentStep?.id, stepName: currentStep?.name });
       setIsProcessing(true);
       setError(null);
 
-      // Prefer submitInspectionResults API which our backend implements
-      if (!currentPanel) {
-        throw new Error('No panel scanned');
+      // Station 4: Validate wattage is entered
+      if (currentStationId === 4 && (!panelWattage || parseFloat(panelWattage) <= 0)) {
+        setError('Panel wattage is required for Station 4');
+        setIsProcessing(false);
+        return;
       }
 
-      const result = await stationWorkflowService.submitInspectionResults(
-        currentStationId,
-        currentPanel.id,
-        inspectionCriteria,
-        inspectionResult,
-        inspectionNotes?.trim() || undefined
-      );
+      // For Station 4, include wattage in the inspection criteria
+      let criteriaToSubmit = inspectionCriteria;
+      let notesToSubmit = inspectionNotes?.trim() || undefined;
+      
+      console.log('[SUBMIT DEBUG] Preparing criteria', { 
+        stationId: currentStationId, 
+        criteriaCount: inspectionCriteria.length,
+        result: inspectionResult 
+      });
+      
+      if (currentStationId === 4 && panelWattage) {
+        // Add wattage to criteria
+        criteriaToSubmit = [
+          ...inspectionCriteria,
+          {
+            id: 'wattage_measured',
+            name: 'Wattage (Pmax)',
+            type: 'MEASUREMENT' as const,
+            description: 'Measured panel wattage',
+            isRequired: true,
+            passed: true,
+            value: parseFloat(panelWattage),
+            passCondition: 'Within rated tolerance'
+          }
+        ];
+        // Also include in notes for visibility
+        notesToSubmit = `Wattage: ${panelWattage}W${notesToSubmit ? '\n' + notesToSubmit : ''}`;
+      }
+
+      console.log('[SUBMIT DEBUG] Calling submitInspectionResults', {
+        stationId: currentStationId,
+        panelId: currentPanel.id,
+        criteriaCount: criteriaToSubmit.length,
+        result: inspectionResult
+      });
+
+      let result;
+      try {
+        result = await stationWorkflowService.submitInspectionResults(
+          currentStationId,
+          currentPanel.id,
+          criteriaToSubmit,
+          inspectionResult,
+          notesToSubmit
+        );
+        console.log('[SUBMIT DEBUG] API call successful', result);
+      } catch (apiError) {
+        console.error('[SUBMIT ERROR] API call failed:', apiError);
+        throw apiError;
+      }
 
       // Update local workflow state optimistically
       setWorkflowState(prev => {
@@ -351,22 +506,23 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         return newState;
       });
 
-      // Move to next step or complete workflow
-      if (!result?.nextStep) {
-        setWorkflowStatus('completed');
-        setCurrentStep(null);
-        setInspectionCriteria([]);
-        track('workflow_completed', { stationId: currentStationId });
-        setLastActionMessage('Workflow completed. Ready for next panel.');
-        playTone('success');
-        vibrate([20, 30, 20]);
-      } else {
-        setCurrentStep(result.nextStep);
-        await loadInspectionCriteria(result.nextStep.id);
-        setLastActionMessage(`Step completed. Next: ${result.nextStep.name}`);
-        track('step_advanced', { nextStepId: result.nextStep.id, nextStepName: result.nextStep.name });
-        playTone('success');
-        vibrate(30);
+      // Complete entire workflow in one go (no stepping through)
+      setWorkflowStatus('completed');
+      setCurrentStep(null);
+      setInspectionCriteria([]);
+      track('workflow_completed', { stationId: currentStationId });
+      setLastActionMessage('Inspection submitted. Panel workflow completed.');
+      playTone('success');
+      vibrate([20, 30, 20]);
+      
+      // Refresh queue status to show updated counts
+      if (currentStationId) {
+        try {
+          const queueInfo = await stationWorkflowService.getStationQueue(currentStationId);
+          setQueueStatus(queueInfo);
+        } catch (queueError) {
+          console.warn('Failed to refresh queue status:', queueError);
+        }
       }
     } catch (err) {
       console.error('Failed to complete workflow step:', err);
@@ -378,7 +534,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     } finally {
       setIsProcessing(false);
     }
-  }, [currentStationId, currentStep, currentPanel, inspectionCriteria, loadInspectionCriteria]);
+  }, [currentStationId, currentStep, currentPanel, inspectionCriteria, inspectionResult, inspectionNotes, panelWattage, loadInspectionCriteria]);
 
   // Clear current panel
   const clearCurrentPanel = useCallback(async () => {
@@ -394,6 +550,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setWorkflowState(null);
       setCurrentStep(null);
       setInspectionCriteria([]);
+      setPanelWattage(''); // Clear wattage input
       setWorkflowStatus('idle');
       
       // Reload station info
@@ -499,10 +656,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-xl font-bold text-gray-900">
-              Station {stationInfo.id} - {stationInfo.name}
+              {currentStationId === 3 ? 'Station 3 - Junction Box' : `Station ${stationInfo.id} - ${stationInfo.name}`}
             </h2>
             <p className="text-gray-600">
-              Line {stationInfo.lineNumber} • {stationInfo.type}
+              Line {stationInfo.lineNumber} • {stationInfo.type === 'JUNCTION_BOX' ? 'Junction Box' : stationInfo.type.replace(/_/g, ' ')}
             </p>
           </div>
           <div className="flex items-center space-x-2">
@@ -514,10 +671,6 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               {stationInfo.isActive ? 'Active' : 'Inactive'}
             </div>
           </div>
-        </div>
-        {/* Station-specific guidance */}
-        <div className="mt-4">
-          <StationHelpPanel stationType={(stationInfo?.type as any) || 'ASSEMBLY_EL'} />
         </div>
       </div>
 
@@ -550,90 +703,41 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       {queueStatus && (
         <div className="card">
           <h3 className="text-lg font-medium text-gray-900 mb-2">Queue Status</h3>
-          <div className="grid grid-cols-2 gap-4 text-sm text-gray-700">
-            <div>Pending: <span className="font-semibold">{queueStatus.pending.length}</span></div>
-            <div>In Progress: <span className="font-semibold">{queueStatus.inProgress.length}</span></div>
+          <div className="grid grid-cols-4 gap-4 text-sm text-gray-700">
+            <div>Pending: <span className="font-semibold">{queueStatus.pending?.length || 0}</span></div>
+            <div>In Progress: <span className="font-semibold text-blue-600">{queueStatus.inProgress?.length || 0}</span></div>
+            <div>Completed: <span className="font-semibold text-green-600">{queueStatus.completed || 0}</span></div>
+            <div>Failed Today: <span className="font-semibold text-red-600">{queueStatus.failed || 0}</span></div>
           </div>
         </div>
       )}
 
-      {/* Workflow Progress */}
-      {workflowState && (
+      {/* Inspection Section */}
+      {workflowState && currentStep && (
         <div className="card">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Workflow Progress</h3>
-          <div className="mb-4">
-            <div className="flex justify-between text-sm text-gray-600 mb-2">
-              {(() => {
-                const total = workflowState.totalSteps || workflowState.steps?.length || 0;
-                const currentIndex = Math.min(Math.max((workflowState.currentStep ?? 0), 0), Math.max(total - 1, 0));
-                const completed = total > 0 ? Math.round((currentIndex / total) * 100) : 0;
-                return (
-                  <>
-                    <span>Step {total > 0 ? currentIndex + 1 : 0} of {total}</span>
-                    <span>{completed}% Complete</span>
-                  </>
-                );
-              })()}
-            </div>
-            <div className="w-full bg-gray-200 rounded-full h-2">
-              {(() => {
-                const total = workflowState.totalSteps || workflowState.steps?.length || 0;
-                const currentIndex = Math.min(Math.max((workflowState.currentStep ?? 0), 0), Math.max(total - 1, 0));
-                const pct = total > 0 ? (currentIndex / total) * 100 : 0;
-                return (
-                  <div 
-                    className="bg-primary-600 h-2 rounded-full transition-all duration-300"
-                    style={{ width: `${pct}%` }}
-                  />
-                );
-              })()}
-            </div>
-          </div>
-          
-          {currentStep && (
-            <div className="border rounded-lg p-4 bg-gray-50">
-              <h4 className="font-medium text-gray-900 mb-2">{currentStep.name}</h4>
-              <p className="text-gray-600 mb-4">{currentStep.description}</p>
-
-              {/* Step-specific operator guidance for Glass Placement */}
-              {currentStep.name === 'Glass Placement' && (
-                <div className="mb-4 p-3 rounded-md bg-primary-50 border border-primary-200">
-                  <p className="text-primary-800 font-medium">Operator Guidance</p>
-                  <ul className="list-disc ml-5 text-primary-900 text-sm mt-1 space-y-1">
-                    <li>Place glass with smooth side down on alignment guides</li>
-                    <li>Ensure edges are within guide boundaries</li>
-                    <li>Verify surface is clean (no debris or bubbles)</li>
-                  </ul>
-                </div>
-              )}
-
-              {/* Step-specific operator guidance for Barcode Application */}
-              {currentStep.name === 'Barcode Application' && (
-                <div className="mb-4 p-3 rounded-md bg-primary-50 border border-primary-200">
-                  <p className="text-primary-800 font-medium">Operator Guidance</p>
-                  <ul className="list-disc ml-5 text-primary-900 text-sm mt-1 space-y-1">
-                    <li>Apply barcode label firmly to the designated area</li>
-                    <li>Ensure full adhesion with no peeling edges</li>
-                    <li>Scan the barcode to verify readability</li>
-                  </ul>
-                </div>
-              )}
-              
-              {inspectionCriteria.length > 0 && (
-                <div className="space-y-2">
-                  <h5 className="font-medium text-gray-900">Inspection Criteria:</h5>
-                  {inspectionCriteria.map((criteria) => (
-                    <div key={criteria.id} className="flex items-center space-x-2">
-                      <input
-                        type="checkbox"
-                        id={criteria.id}
-                        className="rounded border-gray-300"
-                      />
-                      <label htmlFor={criteria.id} className="text-sm text-gray-700">
-                        {criteria.name} {criteria.isRequired && <span className="text-error-500">*</span>}
-                      </label>
-                    </div>
-                  ))}
+          <div className="border rounded-lg p-4 bg-gray-50">
+              {/* Station 4: Panel Wattage Input (Required) */}
+              {currentStationId === 4 && (
+                <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                  <label className="block text-sm font-semibold text-gray-900 mb-2">
+                    Panel Wattage (Pmax) <span className="text-red-600">*</span>
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      max="1000"
+                      value={panelWattage}
+                      onChange={(e) => setPanelWattage(e.target.value)}
+                      placeholder="Enter measured wattage..."
+                      className="flex-1 rounded border border-gray-300 px-4 py-3 text-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                      disabled={isProcessing}
+                      required
+                    />
+                    <span className="text-gray-600 font-medium">W</span>
+                  </div>
+                  <p className="mt-1 text-xs text-gray-600">Required field - Enter the measured maximum power output</p>
                 </div>
               )}
 
@@ -700,31 +804,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                 </div>
               )}
 
-              {stationCriteria?.notApplicable && (
-                <div className="mt-6">
-                  <h5 className="font-medium text-gray-900 mb-2">Not Applicable for this Line</h5>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-gray-600">
-                    <div>
-                      <p className="font-medium mb-1">Pass (N/A)</p>
-                      <ul className="list-disc ml-5 space-y-1">
-                        {stationCriteria.notApplicable.pass.map(item => (
-                          <li key={item.id}>{item.label}</li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div>
-                      <p className="font-medium mb-1">Fail (N/A)</p>
-                      <ul className="list-disc ml-5 space-y-1">
-                        {stationCriteria.notApplicable.fail.map(item => (
-                          <li key={item.id}>{item.label}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          </div>
         </div>
       )}
 
@@ -745,74 +825,34 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       {/* Workflow Actions */}
       {currentPanel && (workflowStatus === 'inspecting' || workflowStatus === 'scanning') && (
         <div className="card">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">
-            {workflowStatus === 'inspecting' ? 'Inspection Actions' : 'Panel Actions'}
-          </h3>
-          <div className="flex flex-wrap gap-3">
-            {/* Show workflow step actions when inspecting */}
-            {workflowStatus === 'inspecting' && currentStep && (
-              <>
-                {/* Dedicated confirm button for Glass Placement step */}
-                {currentStep.name === 'Glass Placement' && (
-                  <button
-                    onClick={completeCurrentStep}
-                    disabled={isProcessing}
-                    className="touch-button btn-primary px-8 py-5 text-lg min-w-[220px] focus:outline-4 focus:outline-offset-2"
-                  >
-                    {isProcessing ? (
-                      <LoadingSpinner size="sm" />
-                    ) : (
-                      <>
-                        <CheckCircleIcon className="h-5 w-5 mr-2" />
-                        Confirm Glass Placement
-                      </>
-                    )}
-                  </button>
-                )}
+          <div className="flex gap-4">
+            {/* Submit Inspection button */}
+            <button
+              onClick={completeCurrentStep}
+              disabled={
+                isProcessing || 
+                !inspectionResult || 
+                (currentStationId === 4 && (!panelWattage || parseFloat(panelWattage) <= 0))
+              }
+              className="flex-1 touch-button btn-primary px-8 py-5 text-lg focus:outline-4 focus:outline-offset-2"
+            >
+              {isProcessing ? (
+                <LoadingSpinner size="sm" />
+              ) : (
+                <>
+                  <CheckCircleIcon className="h-6 w-6 mr-2" />
+                  Submit Inspection
+                </>
+              )}
+            </button>
 
-                {/* Dedicated confirm button for Barcode Application step */}
-                {currentStep.name === 'Barcode Application' && (
-                  <button
-                    onClick={completeCurrentStep}
-                    disabled={isProcessing}
-                    className="touch-button btn-primary px-8 py-5 text-lg min-w-[220px] focus:outline-4 focus:outline-offset-2"
-                  >
-                    {isProcessing ? (
-                      <LoadingSpinner size="sm" />
-                    ) : (
-                      <>
-                        <CheckCircleIcon className="h-5 w-5 mr-2" />
-                        Confirm Barcode Application
-                      </>
-                    )}
-                  </button>
-                )}
-
-                {/* Generic complete step button */}
-                <button
-                  onClick={completeCurrentStep}
-                  disabled={isProcessing}
-                  className="touch-button btn-primary px-8 py-5 text-lg min-w-[220px] focus:outline-4 focus:outline-offset-2"
-                >
-                  {isProcessing ? (
-                    <LoadingSpinner size="sm" />
-                  ) : (
-                    <>
-                      <CheckCircleIcon className="h-5 w-5 mr-2" />
-                      Complete Step
-                    </>
-                  )}
-                </button>
-              </>
-            )}
-
-            {/* Clear panel button - always available when there's a current panel */}
+            {/* Clear Panel button */}
             <button
               onClick={clearCurrentPanel}
               disabled={isProcessing}
-              className="touch-button btn-secondary px-8 py-5 text-lg min-w-[200px] focus:outline-4 focus:outline-offset-2"
+              className="flex-1 touch-button btn-secondary px-8 py-5 text-lg focus:outline-4 focus:outline-offset-2"
             >
-              <XCircleIcon className="h-5 w-5 mr-2" />
+              <XCircleIcon className="h-6 w-6 mr-2" />
               Clear Panel
             </button>
           </div>

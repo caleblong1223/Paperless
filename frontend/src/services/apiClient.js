@@ -3,8 +3,8 @@
 
 class ApiClient {
   constructor() {
-    // Use Vite env for frontend builds; default to backend dev port 3000
-    this.baseURL = import.meta.env?.VITE_API_URL || 'http://localhost:3000';
+    // Use empty string to leverage Vite proxy (better for mobile/network reliability)
+    this.baseURL = '';
     this.authToken = null;
     this.defaultHeaders = {
       'Content-Type': 'application/json',

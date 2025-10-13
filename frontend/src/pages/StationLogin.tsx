@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import React, { useState } from 'react'
 import { useNavigate, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import Button from '../components/ui/Button'
@@ -66,14 +66,19 @@ export default function StationLogin() {
     setErrors({})
 
     try {
-      await login(formData.username, formData.password, formData.stationId || undefined)
+      const result = await login(formData.username, formData.password, formData.stationId || undefined)
+      console.log('[StationLogin] Login completed, result:', result);
+      
+      // Wait a moment for state to update
+      await new Promise(resolve => setTimeout(resolve, 100));
       
       // Redirect to station panel
       const from = location.state?.from?.pathname
       const targetPath = (from && from.startsWith('/station')) ? from : '/station-1'
+      console.log('[StationLogin] Redirecting to:', targetPath);
       navigate(targetPath, { replace: true })
     } catch (error: any) {
-      console.error('Login error:', error)
+      console.error('[StationLogin] Login error:', error)
       setErrors({
         form: error.message || 'Login failed. Please check your credentials.'
       })

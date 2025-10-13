@@ -14,7 +14,7 @@ export default function Station2() {
       <div className="space-y-6">
         <div className="lg:hidden">
           <h1 className="text-2xl font-bold text-gray-900 mb-2">Station 2 - Framing</h1>
-          <p className="text-gray-600">Panel framing, quality validation, and pallet management</p>
+          <p className="text-gray-600">Panel framing and quality validation</p>
         </div>
         
         <Station2Interface stationId={2} />

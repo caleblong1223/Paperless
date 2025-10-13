@@ -18,9 +18,12 @@ const Station3 = lazy(() => import('./pages/Station3'))
 const Station4 = lazy(() => import('./pages/Station4'))
 const Station = lazy(() => import('./pages/Station'))
 const PanelScan = lazy(() => import('./pages/PanelScan'))
+const ReworkStation = lazy(() => import('./pages/ReworkStation'))
+const PalletManager = lazy(() => import('./pages/PalletManager'))
 
 // Admin Panel Pages
 const Dashboard = lazy(() => import('./pages/Dashboard'))
+const ReworkDashboard = lazy(() => import('./pages/ReworkDashboard'))
 const ManufacturingOrders = lazy(() => import('./pages/ManufacturingOrders'))
 const PalletManagement = lazy(() => import('./pages/PalletManagement'))
 const Inspections = lazy(() => import('./pages/Inspections'))
@@ -134,6 +137,22 @@ function App() {
                     </ProtectedRoute>
                   } 
                 />
+                <Route 
+                  path="/rework-station" 
+                  element={
+                    <ProtectedRoute requiredPermission="scan_panels">
+                      <ReworkStation />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/pallet-manager" 
+                  element={
+                    <ProtectedRoute requiredPermission="manage_production">
+                      <PalletManager />
+                    </ProtectedRoute>
+                  } 
+                />
 
                 {/* Admin Panel Routes */}
                 <Route 
@@ -205,6 +224,14 @@ function App() {
                   element={
                     <ProtectedRoute requiredRole="SYSTEM_ADMIN">
                       <Security />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/rework"
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                      <ReworkDashboard />
                     </ProtectedRoute>
                   }
                 />

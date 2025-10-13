@@ -47,12 +47,33 @@ type AuthAction =
   | { type: 'CLEAR_ERROR' }
   | { type: 'SET_LOADING'; payload: boolean };
 
-// Initial state
+// Load initial state from localStorage synchronously
+const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated'> => {
+  try {
+    const rawUser = localStorage.getItem('auth_user');
+    const rawTokens = localStorage.getItem('auth_tokens');
+    if (rawUser && rawTokens) {
+      const user: User = JSON.parse(rawUser);
+      const parsed = JSON.parse(rawTokens);
+      const tokens: AuthTokens = {
+        accessToken: parsed.accessToken,
+        refreshToken: parsed.refreshToken,
+        expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + 15 * 60 * 1000),
+      };
+      console.log('[AuthContext] Loaded auth from localStorage:', user.username);
+      return { user, tokens, isAuthenticated: true };
+    }
+  } catch (error) {
+    console.error('[AuthContext] Failed to load initial auth:', error);
+  }
+  return { user: null, tokens: null, isAuthenticated: false };
+};
+
+// Initial state with hydration from localStorage
+const hydratedAuth = loadInitialAuth();
 const initialState: AuthState = {
-  user: null,
-  tokens: null,
-  isAuthenticated: false,
-  isLoading: true,
+  ...hydratedAuth,
+  isLoading: false,
   error: null,
 };
 
@@ -116,8 +137,9 @@ const authReducer = (state: AuthState, action: AuthAction): AuthState => {
 // Create context
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Resolve API base URL for backend server (Vite env or fallback)
-const apiBaseUrl: string = (import.meta as any)?.env?.VITE_API_URL || 'http://localhost:3000';
+// Resolve API base URL for backend server
+// Use empty string to use Vite proxy (relative URLs) - works better on mobile
+const apiBaseUrl: string = '';
 
 // Provider component
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -137,33 +159,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Hydrate auth state from localStorage on mount
+  // Set auth token in apiClient if we loaded from localStorage
   useEffect(() => {
-    try {
-      const rawUser = localStorage.getItem('auth_user');
-      const rawTokens = localStorage.getItem('auth_tokens');
-      if (rawUser && rawTokens) {
-        const user: User = JSON.parse(rawUser);
-        const parsed = JSON.parse(rawTokens);
-        const tokens: AuthTokens = {
-          accessToken: parsed.accessToken,
-          refreshToken: parsed.refreshToken,
-          expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + 15 * 60 * 1000),
-        };
-        
-        
-        try { apiClient.setAuthToken(tokens.accessToken); } catch {}
-        dispatch({ type: 'AUTH_SUCCESS', payload: { user, tokens } });
-      } else {
-        console.log('[AuthContext] No stored auth data found');
+    if (state.tokens?.accessToken) {
+      try {
+        apiClient.setAuthToken(state.tokens.accessToken);
+        console.log('[AuthContext] Set API auth token from initial state');
+      } catch (e) {
+        console.error('[AuthContext] Failed to set API token:', e);
       }
-    } catch (error) {
-      console.error('[AuthContext] Hydration error:', error);
-      // ignore corrupt storage
     }
-    // Mark hydration complete
-    dispatch({ type: 'SET_LOADING', payload: false });
-  }, []);
+  }, []); // Run once on mount
 
   // Check if user has specific role
   const hasRole = React.useCallback((requiredRole: User['role']): boolean => {
@@ -251,14 +257,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       dispatch({ type: 'AUTH_START' });
       
-      const response = await fetch(`${apiBaseUrl}/api/v1/auth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ username, password, stationId }),
-        credentials: 'include', // Include cookies for refresh token
-      });
+      const loginUrl = `${apiBaseUrl}/api/v1/auth/login`;
+      console.log('[AuthContext] Login URL:', loginUrl);
+      
+      // Add timeout to fetch (60 seconds for slow networks)
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 60000);
+      
+      let response;
+      try {
+        response = await fetch(loginUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ username, password, stationId }),
+          credentials: 'include',
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+      } catch (fetchError: any) {
+        clearTimeout(timeoutId);
+        if (fetchError.name === 'AbortError') {
+          throw new Error('Request timeout - network too slow or server not responding');
+        }
+        throw new Error(`Network error: ${fetchError.message}`);
+      }
 
       if (!response.ok) {
         // Try to parse error JSON, fallback to text
@@ -275,24 +299,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const data = await response.json();
-      console.log('[AuthContext] Login response data:', data);
-      console.log('[AuthContext] Response structure check:', {
-        hasData: !!data.data,
-        hasUser: !!data.data?.user,
-        hasTokens: !!data.data?.tokens,
-        dataKeys: Object.keys(data),
-        dataDataKeys: data.data ? Object.keys(data.data) : 'no data.data'
-      });
       
-      // Note: do not early-return here; allow the function to resolve/return even if unmounted
-
-      console.log('[AuthContext] About to extract user and tokens from data.data');
-      console.log('[AuthContext] data.data:', data.data);
+      if (!data || !data.data) {
+        throw new Error('Invalid response structure from server');
+      }
+      
+      if (!data.data.user || !data.data.tokens) {
+        throw new Error('Missing user or tokens in response');
+      }
       
       // Extract user and tokens from response (normalize fields)
-      console.log('[AuthContext] Attempting destructuring...');
       const { user, tokens, permissions } = data.data;
-      console.log('[AuthContext] Successfully extracted:', { user, tokens, permissions });
       console.log('[AuthContext] About to create normalizedUser...');
       const normalizedUser: User = {
         id: user.id,
@@ -325,8 +342,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           refreshToken: authTokens.refreshToken,
           expiresAt: authTokens.expiresAt.toISOString(),
         }));
-        try { console.debug('[AuthContext] Stored auth_user and auth_tokens in localStorage'); } catch {}
-      } catch {}
+        console.log('[AuthContext] ✅ Saved to localStorage:', {
+          user: normalizedUser.username,
+          hasAccessToken: !!authTokens.accessToken,
+          hasRefreshToken: !!authTokens.refreshToken
+        });
+        
+        // Verify it was saved
+        const verify = localStorage.getItem('auth_user');
+        console.log('[AuthContext] Verification - localStorage has auth_user:', !!verify);
+      } catch (err) {
+        console.error('[AuthContext] ❌ Failed to save to localStorage:', err);
+        alert('CRITICAL: Cannot save login data. localStorage may be disabled.');
+      }
 
       dispatch({
         type: 'AUTH_SUCCESS',

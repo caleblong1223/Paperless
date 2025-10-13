@@ -52,11 +52,12 @@ export const login = asyncHandler(async (req, res) => {
       }
 
       // Record successful login and clear failed attempts
-      await accountLockoutService.recordSuccessfulLogin(
-        user.id, 
-        user.username, 
-        req.ip
-      );
+      // TEMPORARILY DISABLED due to audit trigger issue
+      // await accountLockoutService.recordSuccessfulLogin(
+      //   user.id, 
+      //   user.username, 
+      //   req.ip
+      // );
     }
     
     // Generate token pair

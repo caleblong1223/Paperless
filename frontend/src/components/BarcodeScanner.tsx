@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { QrCodeIcon, CameraIcon, XMarkIcon, ArrowRightIcon } from '@heroicons/react/24/outline';
 import audioFeedbackService from '../services/audioFeedbackService';
 import barcodeScanningService from '../services/barcodeScanningService';
-// import { barcodePerformanceService } from '../services/barcodePerformanceService'; // DISABLED
-const barcodePerformanceService = { recordScanMetrics: () => {}, checkPerformanceAlerts: () => {} }; // Mock
+import { barcodePerformanceService } from '../services/barcodePerformanceService';
 
 interface BarcodeScannerProps {
   onScanSuccess: (barcode: string) => void;
@@ -127,53 +126,29 @@ export default function BarcodeScanner({
             const detectionStart = performance.now();
             barcodeDetectionTime = detectionStart - scanStartTime;
             
-            // Validate barcode format (CRSYYFBPP#####)
+            // Accept ANY barcode - let backend validate
             const validationStart = performance.now();
-            if (isValidBarcode(decodedText)) {
-              const validationEnd = performance.now();
-              validationTime = validationEnd - validationStart;
-              
-              setScanStatus('success');
-              audioFeedbackService.playSuccess();
-              
-              // Record successful scan metrics
-              const totalTime = performance.now() - scanStartTime;
-              barcodePerformanceService.recordScanMetrics({
-                scanTime: totalTime,
-                cameraInitTime,
-                barcodeDetectionTime,
-                validationTime,
-                totalProcessingTime: totalTime,
-                scanMode: 'camera',
-                success: true,
-                timestamp: Date.now()
-              });
-              
-              onScanSuccess(decodedText);
-              stopScanning();
-            } else {
-              const validationEnd = performance.now();
-              validationTime = validationEnd - validationStart;
-              
-              setScanStatus('error');
-              const validation = barcodeScanningService.validateBarcodeFormat(decodedText);
-              setErrorMessage(validation.error || 'Invalid barcode format. Expected: CRSYYFBPP#####');
-              audioFeedbackService.playError();
-              
-              // Record failed scan metrics
-              const totalTime = performance.now() - scanStartTime;
-              barcodePerformanceService.recordScanMetrics({
-                scanTime: totalTime,
-                cameraInitTime,
-                barcodeDetectionTime,
-                validationTime,
-                totalProcessingTime: totalTime,
-                scanMode: 'camera',
-                success: false,
-                errorType: 'validation_failed',
-                timestamp: Date.now()
-              });
-            }
+            const validationEnd = performance.now();
+            validationTime = validationEnd - validationStart;
+            
+            setScanStatus('success');
+            audioFeedbackService.playSuccess();
+            
+            // Record successful scan metrics
+            const totalTime = performance.now() - scanStartTime;
+            barcodePerformanceService.recordScanMetrics({
+              scanTime: totalTime,
+              cameraInitTime,
+              barcodeDetectionTime,
+              validationTime,
+              totalProcessingTime: totalTime,
+              scanMode: 'camera',
+              success: true,
+              timestamp: Date.now()
+            });
+            
+            onScanSuccess(decodedText);
+            stopScanning();
           },
           (error: any) => {
             console.log('Scan error:', error);
@@ -209,26 +184,27 @@ export default function BarcodeScanner({
           (decodedText: string) => {
             const detectionStart = performance.now();
             barcodeDetectionTime = detectionStart - scanStartTime;
+            
+            // Accept ANY barcode - let backend validate
             const validationStart = performance.now();
-            if (isValidBarcode(decodedText)) {
-              const validationEnd = performance.now();
-              validationTime = validationEnd - validationStart;
-              setScanStatus('success');
-              audioFeedbackService.playSuccess();
-              const totalTime = performance.now() - scanStartTime;
-              barcodePerformanceService.recordScanMetrics({
-                scanTime: totalTime,
-                cameraInitTime,
-                barcodeDetectionTime,
-                validationTime,
-                totalProcessingTime: totalTime,
-                scanMode: 'camera',
-                success: true,
-                timestamp: Date.now()
-              });
-              onScanSuccess(decodedText);
-              stopScanning();
-            }
+            const validationEnd = performance.now();
+            validationTime = validationEnd - validationStart;
+            
+            setScanStatus('success');
+            audioFeedbackService.playSuccess();
+            const totalTime = performance.now() - scanStartTime;
+            barcodePerformanceService.recordScanMetrics({
+              scanTime: totalTime,
+              cameraInitTime,
+              barcodeDetectionTime,
+              validationTime,
+              totalProcessingTime: totalTime,
+              scanMode: 'camera',
+              success: true,
+              timestamp: Date.now()
+            });
+            onScanSuccess(decodedText);
+            stopScanning();
           },
           (error: any) => {
             console.log('Scan error (fallback):', error);
@@ -265,10 +241,6 @@ export default function BarcodeScanner({
     setRetryCount(0);
   }, []);
 
-  const isValidBarcode = (text: string) => {
-    // CRSYYFBPP##### where F=[W|B], B=[T|W|B], PP in (36,40,60,72,144)
-    return /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/.test(text.trim());
-  };
 
   // Enhanced error handling
   const handleScanError = useCallback((error: any) => {

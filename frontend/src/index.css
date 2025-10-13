@@ -4,6 +4,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Capacitor Barcode Scanner Styles */
+body.barcode-scanner-active {
+  background: transparent !important;
+}
+
+body.barcode-scanner-active .app-container {
+  visibility: hidden;
+}
+
 @layer base {
   html {
     font-family: 'Inter', system-ui, sans-serif;

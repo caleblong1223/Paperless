@@ -29,7 +29,6 @@ import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { SyncStatusIndicator } from '../ui/SyncStatusIndicator';
 import OfflineIndicator from '../OfflineIndicator';
 import OfflineStatusBar from '../OfflineStatusBar';
-import StationHelpPanel from '../StationHelpPanel';
 import { StationThemeProvider } from '../../contexts/StationThemeContext';
 import USBExportModal from './USBExportModal';
 import PerformanceDashboard from '../performance/PerformanceDashboard';
@@ -382,8 +381,8 @@ export default function Station3Interface({ stationId, className = '' }: Station
 
               if (resetResponse.ok) {
                 alert('✅ Workflow Reset\n\nThe panel has been reset. You can now scan it again.');
-                // Automatically retry the scan
-                await handleScanSuccess(barcode);
+                setLastAction('Panel reset successfully. Ready to scan.');
+                // Don't auto-retry - let user scan again manually
               } else {
                 const resetError = await resetResponse.json();
                 alert(`❌ Reset Failed\n\n${resetError.error || 'Failed to reset panel workflow'}\n\nPlease contact your supervisor.`);
@@ -435,7 +434,7 @@ export default function Station3Interface({ stationId, className = '' }: Station
               Station 3 - Junction Box
             </h1>
             <p className="text-gray-600 mt-1">
-              Junction box operations with offline-first capabilities
+              Frame assembly and junction box operations with offline-first capabilities
             </p>
           </div>
           <div className="flex items-center space-x-4">
@@ -464,10 +463,6 @@ export default function Station3Interface({ stationId, className = '' }: Station
         {/* Offline-first status bar */}
         <div className="mt-4">
           <OfflineStatusBar showDetails={true} showControls={true} showStats={true} />
-        </div>
-        {/* Station-specific guidance */}
-        <div className="mt-4">
-          <StationHelpPanel stationType={'JUNCTION_BOX'} />
         </div>
       </div>
 

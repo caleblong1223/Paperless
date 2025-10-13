@@ -1,4 +1,4 @@
-# Task ID: 11
+ Task ID: 11
 # Title: Rework Flow Management System
 # Status: pending
 # Dependencies: 5
@@ -11,21 +11,433 @@ Create rework system that routes failed panels to rework station, enables re-ent
 Rework routing tests, re-entry point tests, queue management tests
 
 # Subtasks:
-## 1. Implement Rework Routing and Queue Management [pending]
+## 1. Create Rework Database Schema [pending]
 ### Dependencies: None
-### Description: Build rework routing system for failed panels
+### Description: Create database tables for rework queue, failure reasons, process cycles, and rework actions
 ### Details:
-Create rework routing logic that directs failed panels to rework station, implements queue management for rework items, tracks failure reasons, and maintains separate rework queues per failure type.
+Create four new database tables:
+- `rework_queue`: Stores panels awaiting rework with failure details, priority, re-entry station
+- `failure_reasons`: Master table of failure codes with categories (COSMETIC, FUNCTIONAL, ELECTRICAL, STRUCTURAL), severity levels, typical rework times
+- `panel_process_cycles`: Tracks each attempt/cycle a panel goes through (initial + rework attempts)
+- `rework_actions`: Detailed log of specific repair actions taken during rework
 
-## 2. Build Re-entry Point Determination Logic [pending]
-### Dependencies: None
-### Description: Create system to determine correct re-entry station after rework
-### Details:
-Implement logic to determine re-entry station based on failure point (not Station 1), validate rework completion, automatically route to appropriate next station, and handle special cases for multi-station failures.
+Schema must support:
+- Priority-based queue management (1-10 scale)
+- Failure classification by category and severity
+- Re-entry point determination
+- Complete audit trail with timestamps and operators
+- Parts tracking (what components were replaced/repaired)
+- Photo evidence (before/after images)
+- Cycle time tracking for analytics
 
-## 3. Create Process Cycle History Tracking [pending]
-### Dependencies: None
-### Description: Implement comprehensive rework history and tracking
+Create migration file: database/migrations/XXX_create_rework_system_tables.sql
+
+## 2. Implement Failure Classification System [pending]
+### Dependencies: 11.1
+### Description: Build failure reason classification and categorization logic
 ### Details:
-Build process cycle history that tracks all attempts, failure reasons, rework actions taken, completion times, and maintains complete audit trail for each panel through multiple rework cycles.
+Create service to classify inspection failures into structured categories:
+
+Categories:
+- COSMETIC: Surface defects, scratches, discoloration
+- FUNCTIONAL: Performance issues, output below spec
+- ELECTRICAL: Connection issues, voltage problems, short circuits
+- STRUCTURAL: Frame damage, broken cells, delamination
+
+Implementation files:
+- backend/services/failureClassificationService.js
+- Seed failure_reasons table with common failure codes
+- Map inspection criteria results to failure categories
+- Calculate severity based on failure type and impact
+- Determine typical rework time estimates
+- Flag if specialist/certification required
+
+Methods needed:
+- classifyFailure(inspectionData) -> {code, category, severity, estimatedTime}
+- getFailureReasons() -> array of all failure codes
+- getFailuresByCategory(category) -> filtered failures
+- updateFailureReason(code, updates) -> admin function
+
+## 3. Build Re-entry Point Determination Engine [pending]
+### Dependencies: 11.1, 11.2
+### Description: Create logic to determine correct station re-entry after rework completion
+### Details:
+Implement decision matrix system in backend/services/reEntryEngine.js:
+
+Re-entry rules by failure category:
+- COSMETIC defects: Can skip to next station after failure point
+- STRUCTURAL issues: Must restart from Station 1 (complete revalidation)
+- FUNCTIONAL failures: Return to first testing station
+- ELECTRICAL issues: Return to assembly/wiring verification
+
+Logic considerations:
+- Panel type (36, 40, 60, 72, 144) affects routing
+- Production line assignment (LINE_1 vs LINE_2)
+- Number of previous rework attempts (escalation logic)
+- Failure point location in workflow
+- Rework action type performed
+
+Methods needed:
+- determineReEntryPoint(failureStationId, failureReason, panelType, reworkCount) -> targetStationId
+- validateReEntryEligibility(panelId, targetStation) -> boolean + reason
+- getStationValidationChecklist(stationId) -> required checks before re-entry
+- escalateToQuarantine(panelId, reason) -> for excessive rework attempts
+
+MAX_REWORK_ATTEMPTS = 3 before quarantine
+
+## 4. Extend Workflow Routing Service for Rework [pending]
+### Dependencies: 11.2, 11.3
+### Description: Enhance workflowRoutingService.js with comprehensive rework routing
+### Details:
+Extend backend/services/workflowRoutingService.js (currently has basic routeToRework at line 265):
+
+Enhancements needed:
+1. Enhanced routeToRework() method:
+   - Accept inspectionData with failure details
+   - Call failureClassificationService to classify failure
+   - Calculate rework priority based on severity + panel value + SLA + age
+   - Insert into rework_queue table with all metadata
+   - Update panel status to REWORK_REQUIRED
+   - Emit 'panelReworked' SSE event with priority and re-entry info
+
+2. Add new methods:
+   - getReworkQueue(filters) -> returns queue with priority sorting
+   - assignPanelToReworkStation(panelId, operatorId) -> assign from queue
+   - completeRework(panelId, reworkActions, outcome) -> mark rework done
+   - routeAfterRework(panelId) -> automatic routing to re-entry station
+   - cancelRework(panelId, reason) -> remove from queue
+
+3. Queue management:
+   - Priority calculation: (severity * 3) + (customerSLA * 2) + (agingDays * 1)
+   - FIFO within priority bands (1-3: low, 4-7: medium, 8-10: high)
+   - Separate queues per failure category for specialized teams
+   - Age-based escalation (auto-increase priority after 24hrs)
+
+## 5. Implement Process Cycle Tracking Service [pending]
+### Dependencies: 11.1
+### Description: Create service to track complete panel lifecycle through multiple cycles
+### Details:
+Create backend/services/processCycleTracker.js to maintain audit trail:
+
+Cycle tracking responsibilities:
+- Start new cycle when panel enters production or re-enters after rework
+- Record every station visit with timestamp, operator, action taken
+- Log all failure points with inspection data
+- Track rework actions (what was done, by whom, time spent, parts used)
+- Calculate cycle times (per station, total cycle, rework time)
+- Maintain cycle status (IN_PROGRESS, COMPLETED, FAILED)
+
+Methods needed:
+- startNewCycle(panelId, cycleType) -> creates cycle record (INITIAL or REWORK)
+- recordStationVisit(panelId, stationId, action, operator) -> logs station processing
+- recordFailurePoint(panelId, stationId, inspectionData) -> logs failure details
+- recordReworkAction(cycleId, actionData) -> detailed rework action log
+- completeCycle(panelId, status) -> closes cycle with end timestamp
+- getCurrentCycle(panelId) -> active cycle info
+- getFullHistory(panelId) -> complete multi-cycle history with all attempts
+
+Cycle data structure:
+- cycle_number: Sequential (1, 2, 3...)
+- stations_visited: JSONB array with timestamps
+- failure_points: JSONB array of all failures in this cycle
+- rework_actions: JSONB array of repairs performed
+- total_cycle_time: Minutes from start to completion
+- operator_notes: Free text for special circumstances
+
+## 6. Create Rework Action Logging System [pending]
+### Dependencies: 11.5
+### Description: Implement detailed logging for specific rework actions performed
+### Details:
+Enhance processCycleTracker with rework action logging in backend/services/reworkActionLogger.js:
+
+Action types:
+- REPAIR: Fix existing component
+- REPLACE: Swap component with new one
+- ADJUST: Calibration or alignment
+- CLEAN: Cleaning or preparation
+- TEST: Verification testing
+- REWORK_ASSEMBLY: Redo assembly steps
+
+Data captured per action:
+- Action type and detailed description
+- Performed by (operator ID and name)
+- Time spent (minutes)
+- Parts used: [{part_number, quantity, cost}]
+- Before photos (URLs/paths)
+- After photos (URLs/paths)
+- Verification result (PASS/FAIL)
+- Root cause analysis notes
+
+Methods needed:
+- logReworkAction(cycleId, reworkQueueId, actionData) -> creates action record
+- attachPhotos(actionId, photos) -> adds before/after evidence
+- recordPartsUsed(actionId, parts) -> tracks component usage
+- verifyReworkAction(actionId, result, notes) -> QC verification
+- getReworkActionsByCycle(cycleId) -> all actions for a cycle
+- getReworkActionsByPanel(panelId) -> all actions across all cycles
+- getReworkCostAnalysis(panelId) -> calculate total rework cost
+
+## 7. Add Workflow State Machine Rework States [pending]
+### Dependencies: 11.4
+### Description: Extend workflowStateMachine.js with rework-specific states
+### Details:
+Update backend/services/workflowStateMachine.js to add new states:
+
+New states to add to WORKFLOW_STATES:
+- REWORK_REQUIRED: Panel failed inspection, needs rework
+- REWORK_QUEUED: Panel in rework queue awaiting assignment
+- REWORK_IN_PROGRESS: Panel actively being reworked
+- REWORK_COMPLETE: Rework finished, awaiting QC verification
+- REWORK_QC_PASS: Rework verified, ready for re-entry
+- REWORK_QC_FAIL: Rework verification failed, needs additional work
+- QUARANTINED: Exceeded max rework attempts or unfixable
+
+State transitions:
+- INSPECTION_COMPLETE + FAIL -> REWORK_REQUIRED
+- REWORK_REQUIRED -> REWORK_QUEUED (when added to queue)
+- REWORK_QUEUED -> REWORK_IN_PROGRESS (when operator starts)
+- REWORK_IN_PROGRESS -> REWORK_COMPLETE (when finished)
+- REWORK_COMPLETE -> REWORK_QC_PASS or REWORK_QC_FAIL
+- REWORK_QC_PASS -> QUEUED (at re-entry station)
+- REWORK_QC_FAIL -> REWORK_IN_PROGRESS (additional work)
+- Any state -> QUARANTINED (if max attempts exceeded)
+
+Update transition validation logic to enforce rules and emit appropriate events
+
+## 8. Create Rework API Endpoints [pending]
+### Dependencies: 11.4, 11.5, 11.6, 11.7
+### Description: Add REST API endpoints for rework operations
+### Details:
+Create backend/routes/rework.js with comprehensive API:
+
+Endpoints needed:
+
+GET /api/v1/rework/queue
+- Query params: status, category, priority, line
+- Returns: Paginated rework queue with filtering
+
+GET /api/v1/rework/queue/:panelId
+- Returns: Specific panel's rework queue entry with full details
+
+POST /api/v1/rework/assign
+- Body: {panelId, operatorId, reworkStationId}
+- Action: Assign panel from queue to operator
+
+POST /api/v1/rework/:panelId/action
+- Body: {actionType, description, timeSpent, partsUsed}
+- Action: Log a rework action
+
+POST /api/v1/rework/:panelId/complete
+- Body: {outcome: PASS/FAIL, notes, photos}
+- Action: Mark rework complete, route to QC or re-entry
+
+GET /api/v1/rework/:panelId/history
+- Returns: Complete rework history for panel (all cycles)
+
+GET /api/v1/rework/stats
+- Query params: dateRange, line, category
+- Returns: Rework analytics (volume, cycle times, costs, top failures)
+
+POST /api/v1/rework/:panelId/quarantine
+- Body: {reason, notes}
+- Action: Move panel to quarantine
+
+DELETE /api/v1/rework/queue/:panelId
+- Action: Cancel rework (admin only)
+
+Add routes to backend/routes/index.js
+Add proper authentication and authorization middleware
+
+## 9. Build Frontend Rework Station Interface [pending]
+### Dependencies: 11.8
+### Description: Create operator interface for rework station workflow
+### Details:
+Create frontend/src/pages/ReworkStation.tsx:
+
+Interface sections:
+
+1. Rework Queue Display:
+   - List of panels in queue with priority indicators
+   - Filterable by category, severity, age
+   - Show estimated rework time per panel
+   - Visual priority indicators (red/yellow/green)
+
+2. Panel Assignment:
+   - Scan/select panel from queue
+   - Assign to current operator
+   - Display failure details from inspection
+   - Show recommended re-entry station
+   - Display panel history (previous rework attempts)
+
+3. Rework Action Entry:
+   - Form to log each repair action
+   - Action type selector (REPAIR, REPLACE, ADJUST, etc.)
+   - Time tracking (start/stop timer)
+   - Parts usage entry with autocomplete
+   - Photo upload (before/after)
+   - Notes field for details
+
+4. Completion Flow:
+   - Mark rework complete button
+   - QC verification checklist
+   - Outcome selection (PASS/FAIL)
+   - Auto-route to re-entry station on PASS
+   - Return to rework on FAIL
+
+5. Real-time Updates:
+   - SSE connection to backend events
+   - Live queue updates as panels added/removed
+   - Status change notifications
+   - Priority escalation alerts
+
+Create supporting components:
+- frontend/src/components/ReworkQueueList.tsx
+- frontend/src/components/ReworkActionForm.tsx
+- frontend/src/components/ReworkHistoryTimeline.tsx
+
+## 10. Create Rework Dashboard for Admin [pending]
+### Dependencies: 11.8, 11.9
+### Description: Build admin monitoring dashboard for rework operations
+### Details:
+Create frontend/src/pages/ReworkDashboard.tsx:
+
+Dashboard widgets:
+
+1. Queue Overview:
+   - Current queue depth by category
+   - Average wait time
+   - Aging analysis (panels > 24hrs)
+   - Priority distribution chart
+
+2. Rework Metrics:
+   - Daily/weekly rework volume
+   - Top 10 failure reasons
+   - Rework cycle time trends
+   - First-time fix rate
+   - Panels in quarantine count
+
+3. Cost Analysis:
+   - Total rework cost by time period
+   - Cost per panel type
+   - Parts cost breakdown
+   - Labor hour utilization
+
+4. Station Performance:
+   - Rework throughput by operator
+   - Average action completion time
+   - QC pass/fail rates
+   - Escalation frequency
+
+5. Live Operations View:
+   - Real-time queue status
+   - Active rework sessions
+   - Recent completions
+   - Alert feed for issues
+
+6. Historical Analysis:
+   - Panel search with full history
+   - Cycle comparison view
+   - Trend analysis charts
+   - Export capabilities (CSV/Excel)
+
+Add navigation link in Layout.tsx
+Restrict access to admin/manager roles
+
+## 11. Implement Real-time Queue Status Updates [pending]
+### Dependencies: 11.8, 11.9, 11.10
+### Description: Add SSE events for real-time rework queue monitoring
+### Details:
+Extend backend/services/workflowRoutingService.js SSE event system:
+
+New events to emit:
+- reworkQueued: Panel added to rework queue
+- reworkAssigned: Panel assigned to operator
+- reworkStarted: Operator began work
+- reworkActionLogged: New action recorded
+- reworkCompleted: Work finished, awaiting QC
+- reworkVerified: QC check complete
+- reworkReEntered: Panel routed back to production
+- reworkEscalated: Priority increased due to aging
+- reworkQuarantined: Panel moved to quarantine
+- queueDepthChanged: Overall queue metrics updated
+
+Event payload structure:
+{
+  event: 'reworkQueued',
+  data: {
+    panelId,
+    barcode,
+    failureCategory,
+    severity,
+    priority,
+    reEntryStation,
+    queuePosition,
+    estimatedWaitTime,
+    timestamp
+  }
+}
+
+Frontend integration:
+- Update stationWorkflowService.ts subscribeToStationEvents()
+- Add rework-specific event handlers
+- Update UI components on event receipt
+- Show toast notifications for critical events
+- Update dashboard metrics in real-time
+
+Test SSE connection reliability and reconnection logic
+
+## 12. Create Rework System Integration Tests [pending]
+### Dependencies: 11.1-11.11
+### Description: Build comprehensive test suite for rework flow
+### Details:
+Create backend/test/rework-system.test.js:
+
+Test scenarios:
+
+1. Complete Rework Cycle:
+   - Panel fails inspection at Station 3
+   - Routes to rework queue with correct priority
+   - Operator assigns and performs repair
+   - QC verification passes
+   - Panel re-enters at Station 4
+   - Completes successfully
+
+2. Multiple Rework Attempts:
+   - Panel fails initial inspection
+   - First rework attempt fails QC
+   - Second rework succeeds
+   - Verify cycle history correct
+
+3. Quarantine Flow:
+   - Panel fails 3 times
+   - Automatically quarantined
+   - Cannot be reassigned
+   - Admin notification sent
+
+4. Re-entry Point Logic:
+   - Test COSMETIC failure -> next station
+   - Test STRUCTURAL failure -> Station 1
+   - Test FUNCTIONAL failure -> test station
+   - Verify correct routing for each
+
+5. Queue Management:
+   - Priority calculation correct
+   - FIFO within priority bands
+   - Age-based escalation works
+   - Category segregation functions
+
+6. Process Cycle Tracking:
+   - All stations logged correctly
+   - Failure points captured
+   - Rework actions recorded
+   - Timestamps accurate
+   - Audit trail complete
+
+7. Cost Tracking:
+   - Parts usage recorded
+   - Labor time calculated
+   - Total cost computed
+   - Cost by panel type
+
+Run with: npm test -- rework-system.test.js
 

@@ -17,7 +17,8 @@ import {
   Squares2X2Icon,
   ArrowRightOnRectangleIcon,
   ChevronDownIcon,
-  BuildingOfficeIcon
+  BuildingOfficeIcon,
+  WrenchScrewdriverIcon
 } from '@heroicons/react/24/outline'
 
 interface LayoutProps {
@@ -30,12 +31,15 @@ const stationNavigation = [
   { name: 'Station 2', href: '/station-2', icon: CubeIcon },
   { name: 'Station 3', href: '/station-3', icon: QrCodeIcon },
   { name: 'Station 4', href: '/station-4', icon: QrCodeIcon },
+  { name: 'Pallet Manager', href: '/pallet-manager', icon: CubeIcon },
+  { name: 'Rework Station', href: '/rework-station', icon: WrenchScrewdriverIcon },
   { name: 'Scan Panel', href: '/scan', icon: QrCodeIcon },
 ]
 
 // Admin Panel Navigation
 const adminNavigation = [
   { name: 'Dashboard', href: '/admin/dashboard', icon: HomeIcon },
+  { name: 'Rework Dashboard', href: '/admin/rework', icon: WrenchScrewdriverIcon },
   { name: 'Manufacturing Orders', href: '/admin/manufacturing-orders', icon: ClipboardDocumentCheckIcon },
   { name: 'Pallet Management', href: '/admin/pallet-management', icon: Squares2X2Icon },
   { name: 'Inspections', href: '/admin/inspections', icon: ClipboardDocumentCheckIcon },

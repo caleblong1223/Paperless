@@ -160,6 +160,37 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * @route   GET /api/v1/pallets/current
+ * @desc    Get current open pallet (if any)
+ * @access  Private (All roles)
+ */
+router.get('/current', asyncHandler(async (req, res) => {
+  try {
+    const currentPallet = await palletGenerationService.getCurrentPallet();
+    
+    if (!currentPallet) {
+      return res.status(404).json({
+        success: false,
+        error: 'No active pallet found',
+        code: 'NO_ACTIVE_PALLET'
+      });
+    }
+    
+    return res.status(200).json({
+      success: true,
+      data: currentPallet
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to fetch current pallet',
+      code: 'CURRENT_PALLET_FETCH_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
  * @route   POST /api/v1/pallets
  * @desc    Create new pallet (automatic or manual)
  * @access  Private (Inspector/Supervisor roles)
@@ -187,6 +218,7 @@ router.post('/', asyncHandler(async (req, res) => {
   }
 
   try {
+    console.log(`[PALLET DEBUG] Creating ${manual ? 'manual' : 'automatic'} pallet for moId: ${moId}, capacity: ${capacity}, user: ${createdBy}`);
     let result;
     
     if (manual) {
@@ -195,6 +227,7 @@ router.post('/', asyncHandler(async (req, res) => {
         capacity,
         createdBy
       });
+      console.log('[PALLET DEBUG] Manual pallet created successfully:', result);
     } else {
       // Trigger automatic pallet generation
       const activeMOs = await palletGenerationService.getActiveManufacturingOrders();
@@ -223,6 +256,7 @@ router.post('/', asyncHandler(async (req, res) => {
     });
 
   } catch (error) {
+    console.error('[PALLET DEBUG] Error creating pallet:', error.message, error.stack);
     return res.status(500).json({
       success: false,
       error: 'Failed to create pallet',
@@ -455,8 +489,142 @@ router.get('/:palletNumber', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * @route   POST /api/v1/pallets/:palletId/panels
+ * @desc    Add panel to pallet (manual scanning at Pallet Manager)
+ * @access  Private (Inspector role)
+ * @param   palletId - Pallet ID (numeric)
+ * @body    { panelId: string, panelBarcode: string }
+ */
+router.post('/:palletId/panels', asyncHandler(async (req, res) => {
+  const palletId = parseInt(req.params.palletId);
+  const { panelId, panelBarcode } = req.body;
+  
+  if (isNaN(palletId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid pallet ID: must be a number',
+      code: 'INVALID_PALLET_ID'
+    });
+  }
+  
+  if (!panelId || !panelBarcode) {
+    return res.status(400).json({
+      success: false,
+      error: 'Missing required fields: panelId and panelBarcode',
+      code: 'MISSING_FIELDS'
+    });
+  }
+  
+  try {
+    // Get current pallet info
+    const palletQuery = 'SELECT * FROM pallets WHERE id = $1';
+    const palletResult = await databaseManager.getPool().query(palletQuery, [palletId]);
+    
+    if (palletResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Pallet not found',
+        code: 'PALLET_NOT_FOUND'
+      });
+    }
+    
+    const pallet = palletResult.rows[0];
+    
+    if (pallet.status !== 'OPEN') {
+      return res.status(400).json({
+        success: false,
+        error: `Pallet is ${pallet.status} and cannot accept more panels`,
+        code: 'PALLET_NOT_OPEN'
+      });
+    }
+    
+    // Check if panel is already on this pallet
+    const duplicateCheckQuery = `
+      SELECT id FROM pallet_panels 
+      WHERE pallet_id = $1 AND panel_id = $2
+    `;
+    const duplicateCheck = await databaseManager.getPool().query(duplicateCheckQuery, [palletId, panelId]);
+    
+    if (duplicateCheck.rows.length > 0) {
+      return res.status(409).json({
+        success: false,
+        error: 'Panel is already on this pallet',
+        code: 'DUPLICATE_PANEL'
+      });
+    }
+    
+    // Calculate next position
+    const nextPosition = (pallet.current_panel_count || 0) + 1;
+    
+    // Add panel to pallet
+    const addQuery = `
+      INSERT INTO pallet_panels (pallet_id, panel_id, panel_barcode, position, assigned_by)
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING id
+    `;
+    await databaseManager.getPool().query(addQuery, [palletId, panelId, panelBarcode, nextPosition, req.user?.id]);
+    
+    // Update pallet panel count and timestamp
+    const updateQuery = `
+      UPDATE pallets 
+      SET current_panel_count = current_panel_count + 1,
+          last_panel_added_at = CURRENT_TIMESTAMP
+      WHERE id = $1
+      RETURNING *
+    `;
+    const updateResult = await databaseManager.getPool().query(updateQuery, [palletId]);
+    
+    logger.info('Panel manually added to pallet', { 
+      panelId, 
+      panelBarcode,
+      palletId,
+      palletNumber: pallet.pallet_number,
+      newCount: nextPosition
+    });
+    
+    return res.status(200).json({
+      success: true,
+      data: {
+        palletId,
+        palletNumber: pallet.pallet_number,
+        panelBarcode,
+        position: nextPosition,
+        currentCount: nextPosition
+      }
+    });
+    
+  } catch (error) {
+    logger.error('Failed to add panel to pallet', { error: error.message, palletId, panelId });
+    
+    // Check for database constraint violations
+    if (error.message.includes('does not match pallet type')) {
+      return res.status(400).json({
+        success: false,
+        error: error.message,
+        code: 'PANEL_TYPE_MISMATCH'
+      });
+    }
+    
+    if (error.message.includes('Only completed panels')) {
+      return res.status(400).json({
+        success: false,
+        error: 'Panel must be COMPLETED before adding to pallet',
+        code: 'PANEL_NOT_COMPLETED'
+      });
+    }
+    
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to add panel to pallet',
+      code: 'PANEL_ADDITION_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
  * @route   POST /api/v1/pallets/:palletNumber/add-panel
- * @desc    Add panel to pallet
+ * @desc    Add panel to pallet (legacy endpoint - use /:palletId/panels instead)
  * @access  Private (Inspector role)
  * @param   palletNumber - Pallet identification number
  * @body    { panelBarcode: string, position?: number }

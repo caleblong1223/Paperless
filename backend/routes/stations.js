@@ -11,6 +11,7 @@ import panelWorkflowEngine from '../services/panelWorkflowEngine.js';
 import stationCriteriaValidationEngine from '../services/stationCriteriaValidation.js';
 import { panelService } from '../services/panelService.js';
 import simplePanelService from '../services/simplePanelService.js';
+import db from '../config/database.js';
 // import { stationController } from '../controllers/index.js'; // Will be implemented in Task 6-9
 
 const router = express.Router();
@@ -34,7 +35,7 @@ function getDefaultStepsForType(type) {
       { id: 2005, name: 'Frame Assembly', description: 'Assemble frame components securely', status: 'PENDING', isRequired: true },
       { id: 2006, name: 'Quality Validation', description: 'Final quality check and validation', status: 'PENDING', isRequired: true }
     ],
-'JUNCTION_BOX': [
+    'JUNCTION_BOX': [
       { id: 3001, name: 'Potting Gel Application', description: 'Apply potting gel to junction box area with correct coverage and thickness', status: 'PENDING', isRequired: true },
       { id: 3002, name: 'Junction Box Soldering', description: 'Solder junction box connections with good joint integrity', status: 'PENDING', isRequired: true },
       { id: 3003, name: 'Junction Box Capping', description: 'Secure junction box with proper cap and sealing', status: 'PENDING', isRequired: true },
@@ -43,6 +44,13 @@ function getDefaultStepsForType(type) {
       { id: 3006, name: 'EVA and Backsheet Alignment', description: 'Check EVA and backsheet alignment within tolerance', status: 'PENDING', isRequired: true }
     ],
     'PERFORMANCE': [
+      { id: 4001, name: 'Performance Data Entry', description: 'Enter manual performance test measurements (Voc, Isc, Pmax)', status: 'PENDING', isRequired: true },
+      { id: 4002, name: 'High-Pot Test', description: 'Perform high-potential dielectric test', status: 'PENDING', isRequired: true },
+      { id: 4003, name: 'EL Test', description: 'Perform electroluminescence test for cell defects', status: 'PENDING', isRequired: true },
+      { id: 4004, name: 'Quality Inspection', description: 'Final quality inspection and visual assessment', status: 'PENDING', isRequired: true },
+      { id: 4005, name: 'Sticker Printing', description: 'Print and apply product label/sticker', status: 'PENDING', isRequired: true }
+    ],
+    'PERFORMANCE_FINAL': [
       { id: 4001, name: 'Performance Data Entry', description: 'Enter manual performance test measurements (Voc, Isc, Pmax)', status: 'PENDING', isRequired: true },
       { id: 4002, name: 'High-Pot Test', description: 'Perform high-potential dielectric test', status: 'PENDING', isRequired: true },
       { id: 4003, name: 'EL Test', description: 'Perform electroluminescence test for cell defects', status: 'PENDING', isRequired: true },
@@ -322,13 +330,18 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
   } catch (error) {
     logger.error('Failed to create panel from barcode', { error: error.message, barcode, stationId });
     
-    // Check if it's a duplicate barcode error
+    // Check if it's a duplicate barcode error - notify user for confirmation
     if (error.message && error.message.includes('already exists')) {
       return res.status(409).json({
         success: false,
-        error: error.message,
+        error: 'Panel with this barcode already exists',
         code: 'DUPLICATE_BARCODE',
-        details: process.env.NODE_ENV === 'development' ? error.message : undefined
+        barcode: barcode,
+        message: 'This panel has already been processed. Would you like to continue with this panel?',
+        actions: {
+          proceed: true,  // Allow proceeding with existing panel
+          cancel: true
+        }
       });
     }
     
@@ -349,10 +362,96 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     steps: steps.map((s, idx) => ({ ...s, status: idx === 0 ? 'IN_PROGRESS' : 'PENDING' })),
     isCompleted: false,
     canProceed: true,
-    nextAction: 'Begin inspection workflow'
+    nextAction: 'Begin inspection workflow',
+    panelBarcode: barcode,
+    panelId: panelData.id
   };
   inMemoryWorkflows.set(stationId, workflowState);
 
+  return res.status(200).json({ success: true, data: panelData });
+}));
+
+/**
+ * @route   GET /api/v1/stations/:id/scan/existing/:barcode
+ * @desc    Fetch existing panel by barcode for re-processing
+ * @access  Private (Inspector role)
+ * @param   id - Station ID
+ * @param   barcode - Panel barcode
+ */
+router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
+  const stationId = String(req.params.id).trim();
+  const barcode = String(req.params.barcode).trim();
+  
+  logger.info('Fetching existing panel', { barcode, stationId });
+  
+  // Fetch the existing panel from the database
+  const existingPanelResult = await db.query(
+    'SELECT * FROM panels WHERE barcode = $1',
+    [barcode]
+  );
+  
+  if (existingPanelResult.rows.length === 0) {
+    return res.status(404).json({
+      success: false,
+      error: 'Panel not found',
+      code: 'PANEL_NOT_FOUND'
+    });
+  }
+  
+  const existingPanel = existingPanelResult.rows[0];
+  
+  // Convert to standard panel data format
+  const panelData = {
+    id: existingPanel.id,
+    barcode: existingPanel.barcode,
+    panelType: existingPanel.panel_type,
+    powerRating: existingPanel.wattage_pmax + 'W',
+    status: existingPanel.status || 'SCANNED',
+    manufacturingOrder: existingPanel.mo_id ? `MO-${existingPanel.mo_id}` : 'UNASSIGNED',
+    lineNumber: existingPanel.line_assignment === 'LINE_1' ? 1 : 2,
+    stationNumber: Number(stationId) || 1,
+    scannedAt: existingPanel.created_at,
+    assignedTo: 'operator.test',
+    currentStep: 1,
+    totalSteps: 5,
+    isExisting: true  // Flag to indicate this is an existing panel
+  };
+  
+  // Initialize workflow steps for this station
+  // Get station configuration using same logic as scan endpoint
+  let station = null;
+  const numericId = parseInt(stationId);
+  if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
+    station = stationConfigService.getStationById(`STATION_${numericId}_LINE_1`);
+  } else {
+    station = stationConfigService.getStationById(stationId);
+  }
+  
+  if (!station) {
+    return res.status(404).json({
+      success: false,
+      error: 'Station not found',
+      code: 'STATION_NOT_FOUND',
+      stationId
+    });
+  }
+  
+  const logicalStationType = station.stationType;
+  const steps = getDefaultStepsForType(logicalStationType) || [];
+  const workflowState = {
+    currentStep: 0,
+    totalSteps: steps.length,
+    steps: steps.map((s, idx) => ({ ...s, status: idx === 0 ? 'IN_PROGRESS' : 'PENDING' })),
+    isCompleted: false,
+    canProceed: true,
+    nextAction: 'Begin inspection workflow',
+    panelBarcode: barcode,
+    panelId: panelData.id
+  };
+  inMemoryWorkflows.set(stationId, workflowState);
+  
+  logger.info('Existing panel fetched and workflow initialized', { panelId: panelData.id, barcode, stationId });
+  
   return res.status(200).json({ success: true, data: panelData });
 }));
 
@@ -376,43 +475,124 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
     return res.status(409).json({ success: false, error: 'Workflow not initialized', code: 'WORKFLOW_NOT_INITIALIZED' });
   }
 
-  // Mark current IN_PROGRESS as COMPLETED, move next to IN_PROGRESS
-  const currentIdx = state.steps.findIndex(s => s.status === 'IN_PROGRESS');
-  if (currentIdx >= 0) {
-    state.steps[currentIdx].status = 'COMPLETED';
-    if (currentIdx + 1 < state.steps.length) {
-      state.steps[currentIdx + 1].status = 'IN_PROGRESS';
-      state.currentStep = currentIdx + 1;
-      state.isCompleted = false;
-    } else {
-      state.currentStep = state.steps.length - 1;
-      state.isCompleted = true;
+  // For Station 4: Complete ALL workflow steps in one submission (like other stations)
+  if (stationId === '4') {
+    // Mark ALL steps as COMPLETED
+    state.steps.forEach(step => {
+      step.status = 'COMPLETED';
+    });
+    state.currentStep = state.steps.length - 1;
+    state.isCompleted = true;
+    console.log('[STATION 4] All workflow steps completed in one submission');
+  } else {
+    // For other stations: Mark current IN_PROGRESS as COMPLETED, move next to IN_PROGRESS
+    const currentIdx = state.steps.findIndex(s => s.status === 'IN_PROGRESS');
+    if (currentIdx >= 0) {
+      state.steps[currentIdx].status = 'COMPLETED';
+      if (currentIdx + 1 < state.steps.length) {
+        state.steps[currentIdx + 1].status = 'IN_PROGRESS';
+        state.currentStep = currentIdx + 1;
+        state.isCompleted = false;
+      } else {
+        state.currentStep = state.steps.length - 1;
+        state.isCompleted = true;
+      }
     }
+  }
+
+  // Create inspection record in database and route to next station
+  try {
+    // Get station configuration
+    let station = null;
+    const numericId = parseInt(stationId);
+    if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
+      station = stationConfigService.getStationById(`STATION_${numericId}_LINE_1`);
+    } else {
+      station = stationConfigService.getStationById(stationId);
+    }
+    
+    if (station) {
+      const inspectionQuery = `
+        INSERT INTO inspections (
+          panel_id, station_id, inspector_id, overall_result, criteria_results, notes, inspection_completed_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+        RETURNING id
+      `;
+      
+      const overallResult = result === 'PASS';
+      const criteriaResults = criteria || {};
+      
+      const inspectionResult = await db.query(inspectionQuery, [
+        panelId,
+        station.id,
+        req.user?.id || null,
+        overallResult,
+        JSON.stringify(criteriaResults),
+        notes || null
+      ]);
+      
+      console.log(`[INSPECTION] Created inspection record:`, {
+        inspectionId: inspectionResult.rows[0].id,
+        panelId,
+        stationId: station.id,
+        result
+      });
+      
+      logger.info('Inspection record created', {
+        inspectionId: inspectionResult.rows[0].id,
+        panelId,
+        stationId: station.id,
+        result,
+        inspectedBy: req.user?.username
+      });
+      
+      // Route panel to next station if inspection passed
+      if (result === 'PASS' && state.isCompleted) {
+        try {
+          const routingResult = await workflowRoutingService.routeToNextStation(
+            panelId, 
+            station.id, 
+            result, 
+            { inspectionId: inspectionResult.rows[0].id, criteria, notes }
+          );
+          
+          console.log(`[ROUTING] Panel routed:`, {
+            panelId,
+            fromStation: station.id,
+            toStation: routingResult.nextStation || 'COMPLETED',
+            nextState: routingResult.nextState
+          });
+          
+          logger.info('Panel routed to next station', {
+            panelId,
+            fromStation: station.id,
+            toStation: routingResult.nextStation || 'COMPLETED',
+            result: routingResult
+          });
+        } catch (routingError) {
+          console.warn('[ROUTING] Failed to route panel:', routingError.message);
+          logger.warn('Failed to route panel to next station', {
+            error: routingError.message,
+            panelId,
+            stationId: station.id
+          });
+          // Don't fail the inspection if routing fails
+        }
+      }
+    }
+  } catch (inspectionError) {
+    console.error('[INSPECTION] Failed to create inspection record:', inspectionError.message);
+    logger.error('Failed to create inspection record', { 
+      error: inspectionError.message, 
+      panelId, 
+      stationId 
+    });
+    // Don't fail the workflow if inspection record creation fails
   }
 
   const nextStep = state.steps.find(s => s.status === 'IN_PROGRESS') || null;
   inMemoryWorkflows.set(stationId, state);
   return res.status(200).json({ success: true, data: { success: true, nextStep, workflowState: state } });
-}));
-
-/**
- * @route   GET /api/v1/stations/:id/queue
- * @desc    Get current panel queue for station
- * @access  Private (Inspector role, assigned to station)
- * @param   id - Station ID
- * @query   ?limit=number&status=pending|in_progress
- */
-router.get('/:id/queue', asyncHandler(async (req, res) => {
-  const stationId = String(req.params.id).trim();
-  return res.status(200).json({
-    success: true,
-    data: {
-      stationId,
-      pending: [],
-      inProgress: [],
-      stats: { pendingCount: 0, inProgressCount: 0 }
-    }
-  });
 }));
 
 /**
@@ -494,13 +674,31 @@ router.get('/:id/queue', asyncHandler(async (req, res) => {
   const stationId = String(req.params.id).trim();
   
   try {
-    const queueStatus = workflowRoutingService.getStationQueueStatus(stationId);
+    // Convert numeric station ID to physical station ID
+    let physicalStationId = stationId;
+    const numericId = parseInt(stationId);
+    if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
+      physicalStationId = `STATION_${numericId}_LINE_1`;
+    }
+    
+    console.log('[QUEUE DEBUG] Getting queue status for station:', { stationId, physicalStationId });
+    
+    const queueStatus = await workflowRoutingService.getStationQueueStatus(physicalStationId);
+    
+    console.log('[QUEUE DEBUG] Queue status retrieved:', queueStatus);
     
     return res.status(200).json({
       success: true,
       data: queueStatus
     });
   } catch (err) {
+    console.error('[QUEUE ERROR] Failed to get station queue:', {
+      error: err.message,
+      stack: err.stack,
+      stationId,
+      physicalStationId: stationId
+    });
+    logger.error('Failed to get station queue', { error: err.message, stationId });
     return res.status(500).json({
       success: false,
       error: 'Failed to get station queue',
@@ -806,13 +1004,13 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
   }
 
   try {
-    // Delete the panel from the database to allow re-scanning
-    const result = await simplePanelService.pool.query(
-      'DELETE FROM panels WHERE barcode = $1 RETURNING id, barcode',
+    // First check if panel exists
+    const checkResult = await simplePanelService.pool.query(
+      'SELECT id FROM panels WHERE barcode = $1',
       [barcode]
     );
 
-    if (result.rowCount === 0) {
+    if (checkResult.rowCount === 0) {
       return res.status(404).json({
         success: false,
         error: `Panel with barcode ${barcode} not found`,
@@ -820,13 +1018,54 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
       });
     }
 
+    const panelId = checkResult.rows[0].id;
+
+    // Delete related records explicitly (even though CASCADE should handle this)
+    await simplePanelService.pool.query('DELETE FROM rework_actions WHERE panel_id = $1', [panelId]);
+    await simplePanelService.pool.query('DELETE FROM panel_process_cycles WHERE panel_id = $1', [panelId]);
+    await simplePanelService.pool.query('DELETE FROM rework_queue WHERE panel_id = $1', [panelId]);
+    await simplePanelService.pool.query('DELETE FROM inspections WHERE panel_id = $1', [panelId]);
+    await simplePanelService.pool.query('DELETE FROM pallet_panels WHERE panel_id = $1', [panelId]);
+    
+    // Now delete the panel itself
+    const deleteResult = await simplePanelService.pool.query(
+      'DELETE FROM panels WHERE id = $1 RETURNING barcode',
+      [panelId]
+    );
+
+    if (deleteResult.rowCount === 0) {
+      logger.error('Panel deletion failed', { barcode, panelId });
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to delete panel',
+        code: 'DELETE_FAILED'
+      });
+    }
+
+    // Verify deletion
+    const verifyResult = await simplePanelService.pool.query(
+      'SELECT id FROM panels WHERE barcode = $1',
+      [barcode]
+    );
+
+    if (verifyResult.rowCount > 0) {
+      logger.error('Panel still exists after delete attempt', { barcode, panelId });
+      return res.status(500).json({
+        success: false,
+        error: 'Panel deletion verification failed - panel still exists',
+        code: 'DELETE_VERIFICATION_FAILED'
+      });
+    }
+
     // Clear in-memory workflow for this station
     inMemoryWorkflows.delete(stationId);
 
-    logger.info('Panel workflow reset', { 
+    logger.info('Panel workflow reset and verified', { 
       barcode, 
       stationId, 
-      panelId: result.rows[0].id 
+      panelId,
+      deletedSuccessfully: true,
+      verifiedDeleted: true
     });
 
     return res.status(200).json({ 
@@ -835,11 +1074,13 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
         barcode, 
         stationId, 
         reset: true,
-        message: 'Panel deleted and workflow cleared. You can now scan this barcode again.' 
+        panelId,
+        verified: true,
+        message: 'Panel deleted and verified. You can now scan this barcode again.' 
       } 
     });
   } catch (error) {
-    logger.error('Failed to reset panel workflow', { error: error.message, barcode, stationId });
+    logger.error('Failed to reset panel workflow', { error: error.message, stack: error.stack, barcode, stationId });
     return res.status(500).json({
       success: false,
       error: 'Failed to reset panel workflow',
@@ -1128,6 +1369,11 @@ router.get('/workflow/:panelId/history', asyncHandler(async (req, res) => {
  */
 router.get('/workflow/:stationType/steps', asyncHandler(async (req, res) => {
   const type = String(req.params.stationType).toUpperCase();
+  
+  logger.info('🔍 GET /workflow/:stationType/steps', { 
+    requestedType: req.params.stationType, 
+    normalizedType: type 
+  });
 
   // Workflow steps for all station types
   const defaultStepsByType = {
@@ -1153,6 +1399,13 @@ router.get('/workflow/:stationType/steps', asyncHandler(async (req, res) => {
       { id: 3006, name: 'EVA and Backsheet Alignment', description: 'Check EVA and backsheet alignment within tolerance', status: 'PENDING', isRequired: true }
     ],
     'PERFORMANCE': [
+      { id: 4001, name: 'Performance Data Entry', description: 'Enter manual performance test measurements (Voc, Isc, Pmax)', status: 'PENDING', isRequired: true },
+      { id: 4002, name: 'High-Pot Test', description: 'Perform high-potential dielectric test', status: 'PENDING', isRequired: true },
+      { id: 4003, name: 'EL Test', description: 'Perform electroluminescence test for cell defects', status: 'PENDING', isRequired: true },
+      { id: 4004, name: 'Quality Inspection', description: 'Final quality inspection and visual assessment', status: 'PENDING', isRequired: true },
+      { id: 4005, name: 'Sticker Printing', description: 'Print and apply product label/sticker', status: 'PENDING', isRequired: true }
+    ],
+    'PERFORMANCE_FINAL': [
       { id: 4001, name: 'Performance Data Entry', description: 'Enter manual performance test measurements (Voc, Isc, Pmax)', status: 'PENDING', isRequired: true },
       { id: 4002, name: 'High-Pot Test', description: 'Perform high-potential dielectric test', status: 'PENDING', isRequired: true },
       { id: 4003, name: 'EL Test', description: 'Perform electroluminescence test for cell defects', status: 'PENDING', isRequired: true },
@@ -1300,6 +1553,50 @@ router.get('/workflow/steps/:stepId/criteria', asyncHandler(async (req, res) => 
       { id: 'backsheet_alignment', name: 'Backsheet Alignment', type: 'VISUAL', description: 'Backsheet properly aligned', isRequired: true, passCondition: 'Within alignment tolerance' },
       { id: 'no_wrinkles', name: 'No Wrinkles', type: 'VISUAL', description: 'No wrinkles or bubbles', isRequired: true, passCondition: 'Smooth surface' },
       { id: 'edge_coverage', name: 'Edge Coverage', type: 'VISUAL', description: 'Proper edge coverage', isRequired: true, passCondition: 'Complete coverage' }
+    ];
+  } else if (stepId === 4001) {
+    // Station 4 - Performance Data Entry
+    criteria = [
+      { id: 'wattage_measured', name: 'Wattage (Pmax)', type: 'MEASUREMENT', description: 'Wattage measured and recorded', isRequired: true, passCondition: 'Within rated tolerance', inputType: 'number' },
+      { id: 'vmp_measured', name: 'Vmp', type: 'MEASUREMENT', description: 'Vmp measured and recorded', isRequired: true, passCondition: 'Within specifications', inputType: 'number' },
+      { id: 'imp_measured', name: 'Imp', type: 'MEASUREMENT', description: 'Imp measured and recorded', isRequired: true, passCondition: 'Within specifications', inputType: 'number' }
+    ];
+  } else if (stepId === 4002) {
+    // Station 4 - High-Pot Test
+    criteria = [
+      { id: 'high_pot_performed', name: 'High-Pot Test Performed', type: 'FUNCTIONAL', description: 'High-potential dielectric test completed', isRequired: true, passCondition: 'Test passed' },
+      { id: 'insulation_resistance', name: 'Insulation Resistance', type: 'MEASUREMENT', description: 'Insulation resistance meets requirements', isRequired: true, passCondition: 'Within specifications' },
+      { id: 'no_leakage', name: 'No Leakage', type: 'FUNCTIONAL', description: 'No electrical leakage detected', isRequired: true, passCondition: 'Leakage current within limits' }
+    ];
+  } else if (stepId === 4003) {
+    // Station 4 - EL Test
+    criteria = [
+      { id: 'el_test_performed', name: 'EL Test Performed', type: 'FUNCTIONAL', description: 'Electroluminescence test completed', isRequired: true, passCondition: 'Test completed' },
+      { id: 'no_cell_defects', name: 'No Cell Defects', type: 'FUNCTIONAL', description: 'No cell defects detected', isRequired: true, passCondition: 'No dark spots or cracks' },
+      { id: 'cell_uniformity', name: 'Cell Uniformity', type: 'FUNCTIONAL', description: 'Cell uniformity acceptable', isRequired: true, passCondition: 'Uniform illumination' }
+    ];
+    if (line === 'LINE_2') {
+      criteria.push({ id: 'second_el_test', name: 'Second EL Test', type: 'FUNCTIONAL', description: 'Second EL test for Line 2', isRequired: true, passCondition: 'Second test passed' });
+    }
+  } else if (stepId === 4004) {
+    // Station 4 - Quality Inspection
+    criteria = [
+      { id: 'cell_integrity', name: 'Cell Integrity', type: 'VISUAL', description: 'Cell integrity verified', isRequired: true, passCondition: 'No visible damage' },
+      { id: 'frame_inspection', name: 'Frame Inspection', type: 'VISUAL', description: 'Frame inspection complete', isRequired: true, passCondition: 'Frame undamaged' },
+      { id: 'glass_clean', name: 'Glass Clean', type: 'VISUAL', description: 'Glass surface clean', isRequired: true, passCondition: 'No debris or smudges' },
+      { id: 'ribbon_spacing', name: 'Line/Ribbon Spacing', type: 'VISUAL', description: 'Line and ribbon spacing correct', isRequired: true, passCondition: 'Within tolerance' },
+      { id: 'busbar_insulation', name: 'Busbar/Insulation', type: 'VISUAL', description: 'Busbar and insulation intact', isRequired: true, passCondition: 'No damage' },
+      { id: 'jbox_inspection', name: 'J-box Inspection', type: 'VISUAL', description: 'Junction box inspection complete', isRequired: true, passCondition: 'Properly installed' },
+      { id: 'lamination_backsheet', name: 'Lamination/Backsheet', type: 'VISUAL', description: 'Lamination and backsheet quality', isRequired: true, passCondition: 'No bubbles or delamination' },
+      { id: 'frame_continuity', name: 'Frame Continuity Test', type: 'FUNCTIONAL', description: 'Frame electrical continuity test', isRequired: true, passCondition: 'Continuity verified' }
+    ];
+  } else if (stepId === 4005) {
+    // Station 4 - Sticker Printing
+    criteria = [
+      { id: 'sticker_printed', name: 'Long Sticker Printed', type: 'VISUAL', description: 'Long identification sticker printed', isRequired: true, passCondition: 'Printed successfully' },
+      { id: 'sticker_applied', name: 'Long Sticker Applied', type: 'VISUAL', description: 'Sticker properly applied to panel', isRequired: true, passCondition: 'Firmly adhered' },
+      { id: 'sticker_readable', name: 'Sticker Readable', type: 'VISUAL', description: 'Sticker text clearly readable', isRequired: true, passCondition: 'All text legible' },
+      { id: 'panel_labeled', name: 'Panel ID and Labeling', type: 'VISUAL', description: 'Panel identification and labeling complete', isRequired: true, passCondition: 'All labels present' }
     ];
   } else {
     return res.status(404).json({ success: false, error: 'Criteria not found for step', code: 'CRITERIA_NOT_FOUND', stepId });

@@ -26,8 +26,14 @@ import {
  */
 export const authenticateJWT = async (req, res, next) => {
   try {
+    // Check Authorization header first
     const authHeader = req.get('Authorization');
-    const token = extractTokenFromHeader(authHeader);
+    let token = extractTokenFromHeader(authHeader);
+
+    // If no header token, check query param (for SSE connections)
+    if (!token && req.query.token) {
+      token = req.query.token;
+    }
 
     if (!token) {
       throw new AuthenticationError('Authentication token required', {

@@ -322,12 +322,14 @@ export class PalletGenerationService {
     const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const randomSuffix = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
     
-    let palletNumber = `P${timestamp}${moId}${randomSuffix}`;
+    // Format: PLT + timestamp(8) + moId(padded) + random(3)
+    // Example: PLT20251010005123
+    let palletNumber = `PLT${timestamp}${moId.toString().padStart(3, '0')}${randomSuffix}`;
     
     // Ensure uniqueness
     let counter = 1;
     while (await this.isPalletNumberExists(palletNumber)) {
-      palletNumber = `P${timestamp}${moId}${randomSuffix}${counter}`;
+      palletNumber = `PLT${timestamp}${moId.toString().padStart(3, '0')}${randomSuffix}${counter}`;
       counter++;
     }
     
@@ -352,6 +354,27 @@ export class PalletGenerationService {
       createdBy = 'MANUAL',
       customPanels = null
     } = options;
+    
+    // In dev mode without database, return mock pallet
+    if (!db || !db.getPool()) {
+      const mockPalletNumber = `PAL-DEV-${Date.now()}`;
+      this.logger.info('Manual pallet created (dev mode)', {
+        palletNumber: mockPalletNumber,
+        moId,
+        capacity
+      });
+      
+      return {
+        palletId: Math.floor(Math.random() * 10000),
+        palletNumber: mockPalletNumber,
+        moId,
+        capacity,
+        status: 'OPEN',
+        panelCount: 0,
+        totalWattage: 0,
+        createdAt: new Date().toISOString()
+      };
+    }
     
     const client = await db.getClient();
     
@@ -415,6 +438,7 @@ export class PalletGenerationService {
       
     } catch (error) {
       await client.query('ROLLBACK');
+      console.error('[PALLET SERVICE DEBUG] Error in createManualPallet:', error.message, error.stack);
       throw new PalletGenerationError(
         'Failed to create manual pallet',
         'MANUAL_GENERATION_FAILED',
@@ -484,6 +508,44 @@ export class PalletGenerationService {
     
     const result = await db.query(query);
     return result.rows[0];
+  }
+
+  /**
+   * Get current open pallet
+   */
+  async getCurrentPallet() {
+    // In dev mode without database, return null (no active pallet)
+    if (!db || !db.getPool()) {
+      return null;
+    }
+    
+    try {
+      const query = `
+        SELECT 
+          p.id,
+          p.pallet_number as "palletNumber",
+          p.mo_id as "moId",
+          mo.order_number as "orderNumber",
+          p.max_capacity as "capacity",
+          p.current_panel_count as "currentPanelCount",
+          p.total_wattage as "totalWattage",
+          p.avg_wattage as "averageWattage",
+          p.status,
+          p.completed_at as "completedAt",
+          p.created_at as "createdAt"
+        FROM pallets p
+        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+        WHERE p.status = 'OPEN'
+        ORDER BY p.created_at DESC
+        LIMIT 1
+      `;
+      
+      const result = await db.query(query);
+      return result.rows.length > 0 ? result.rows[0] : null;
+    } catch (error) {
+      this.logger.error('Failed to get current pallet', { error: error.message });
+      return null;
+    }
   }
 
   /**

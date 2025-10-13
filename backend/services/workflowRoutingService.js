@@ -5,6 +5,12 @@
 
 import { EventEmitter } from 'events';
 import { WorkflowError } from '../middleware/errorHandler.js';
+import { databaseManager } from '../config/database.js';
+import { ManufacturingLogger } from '../middleware/logger.js';
+import { failureClassificationService } from './failureClassificationService.js';
+import { reEntryEngine, MAX_REWORK_ATTEMPTS } from './reEntryEngine.js';
+
+const logger = new ManufacturingLogger('WorkflowRoutingService');
 
 // Workflow states and transitions
 export const WORKFLOW_STATES = {
@@ -263,61 +269,738 @@ export class WorkflowRoutingService extends EventEmitter {
   }
 
   /**
-   * Route panel to rework
+   * Route panel to rework (ENHANCED)
    * @param {string} panelId - Panel identifier
-   * @param {string} failureStationId - Station where failure occurred
-   * @param {Object} inspectionData - Failure details
-   * @returns {Object} Rework routing result
+   * @param {number} failureStationId - Station ID where failure occurred
+   * @param {Object} inspectionData - Failure details with criteria results
+   * @returns {Object} Rework routing result with priority and re-entry info
    */
-  routeToRework(panelId, failureStationId, inspectionData) {
-    const workflow = this.activeWorkflows.get(panelId);
-    if (!workflow) {
-      throw new WorkflowError('Panel workflow not found', panelId, 'REWORK', 'WORKFLOW_NOT_FOUND');
-    }
+  async routeToRework(panelId, failureStationId, inspectionData) {
+    try {
+      logger.info('Routing panel to rework', { panelId, failureStationId });
 
-    // Determine rework station (usually the failure station)
-    const reworkStationId = inspectionData.reworkStationId || failureStationId;
-    const reworkReason = inspectionData.failureReasons || ['Unknown failure'];
+      // Get panel details from database
+      const panelQuery = `
+        SELECT id, barcode, panel_type, status, mo_id, line_assignment
+        FROM panels
+        WHERE id = $1
+      `;
+      const panelResult = await databaseManager.query(panelQuery, [panelId]);
 
-    // Add to rework queue
-    const reworkEntry = {
+      if (panelResult.rows.length === 0) {
+        throw new WorkflowError('Panel not found', panelId, 'REWORK', 'PANEL_NOT_FOUND');
+      }
+
+      const panel = panelResult.rows[0];
+
+      // Step 1: Classify the failure
+      const failureClassification = await failureClassificationService.classifyFailure({
+        stationId: failureStationId,
+        ...inspectionData
+      });
+
+      logger.info('Failure classified', {
       panelId,
-      originalStation: failureStationId,
-      reworkStation: reworkStationId,
-      line: workflow.line,
-      reason: 'REWORK',
-      reworkReason,
-      queuedAt: new Date().toISOString(),
-      priority: 'HIGH'
-    };
+        code: failureClassification.code,
+        category: failureClassification.category,
+        severity: failureClassification.severity
+      });
 
-    const physicalReworkStationId = this.getPhysicalStationId(reworkStationId, workflow.line);
-    const reworkQueue = this.reworkQueue.get(physicalReworkStationId);
-    reworkQueue.push(reworkEntry);
+      // Step 2: Get current rework count
+      const countQuery = `
+        SELECT COUNT(*) as rework_count
+        FROM panel_process_cycles
+        WHERE panel_id = $1 AND cycle_type = 'REWORK'
+      `;
+      const countResult = await databaseManager.query(countQuery, [panelId]);
+      const reworkCount = parseInt(countResult.rows[0].rework_count);
 
-    // Update workflow state
-    this.updateWorkflowState(panelId, {
-      currentState: WORKFLOW_STATES.REWORK,
-      reworkCount: (workflow.reworkCount || 0) + 1,
-      reworkReason,
-      status: 'REWORK_PENDING'
-    });
+      // Step 3: Determine re-entry point
+      const reEntryDecision = await reEntryEngine.determineReEntryPoint({
+        failureStationId,
+        failureReasonCode: failureClassification.code,
+        panelType: panel.panel_type,
+        reworkCount,
+        line: panel.line_assignment,
+        reworkActions: []
+      });
 
+      // Step 4: Check if should quarantine
+      if (reEntryDecision.shouldQuarantine) {
+        logger.warn('Panel should be quarantined', {
+          panelId,
+          reason: reEntryDecision.quarantineReason
+        });
+
+        await reEntryEngine.escalateToQuarantine(
+          panelId,
+          reEntryDecision.quarantineReason
+        );
+
+        this.emit('panelQuarantined', {
+          panelId,
+          barcode: panel.barcode,
+          reason: reEntryDecision.quarantineReason,
+          reworkCount,
+          timestamp: new Date().toISOString()
+        });
+
+        return {
+          success: true,
+          quarantined: true,
+          reason: reEntryDecision.quarantineReason,
+          message: reEntryDecision.message
+        };
+      }
+
+      // Step 5: Calculate priority
+      const priority = this.calculateReworkPriority({
+        severity: failureClassification.severity,
+        category: failureClassification.category,
+        customerPriority: 0, // TODO: Get from MO/customer data
+        ageInDays: 0,
+        reworkCount
+      });
+
+      // Step 6: Get inspection ID if provided
+      const inspectionId = inspectionData.inspectionId || null;
+
+      // Step 7: Insert into rework_queue
+      const insertQuery = `
+        INSERT INTO rework_queue (
+          panel_id,
+          failure_station_id,
+          failure_reason_code,
+          failure_category,
+          severity,
+          failure_notes,
+          inspection_id,
+          re_entry_station_id,
+          priority,
+          priority_reason,
+          estimated_rework_time_minutes,
+          line_assignment,
+          manufacturing_order_id,
+          status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        RETURNING id, priority, re_entry_station_id
+      `;
+
+      const priorityReason = `Severity: ${failureClassification.severity}, Priority: ${priority}`;
+
+      const insertResult = await databaseManager.query(insertQuery, [
+        panelId,
+        failureStationId,
+        failureClassification.code,
+        failureClassification.category,
+        failureClassification.severity,
+        inspectionData.notes || null,
+        inspectionId,
+        reEntryDecision.targetStationId,
+        priority,
+        priorityReason,
+        failureClassification.estimatedTime,
+        panel.line_assignment,
+        panel.mo_id,
+        'QUEUED'
+      ]);
+
+      const reworkQueueEntry = insertResult.rows[0];
+
+      // Step 8: Update panel status
+      const updatePanelQuery = `
+        UPDATE panels
+        SET status = 'REWORK',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+      `;
+      await databaseManager.query(updatePanelQuery, [panelId]);
+
+      // Step 9: Emit event
     this.emit('panelReworked', {
       panelId,
+        barcode: panel.barcode,
       failureStationId,
-      reworkStationId: physicalReworkStationId,
-      reworkReason,
-      reworkCount: workflow.reworkCount + 1,
+        failureCode: failureClassification.code,
+        failureCategory: failureClassification.category,
+        severity: failureClassification.severity,
+        priority,
+        reEntryStationId: reEntryDecision.targetStationId,
+        estimatedTime: failureClassification.estimatedTime,
+        reworkCount: reworkCount + 1,
       timestamp: new Date().toISOString()
+    });
+
+      logger.info('Panel routed to rework successfully', {
+        panelId,
+        reworkQueueId: reworkQueueEntry.id,
+        priority,
+        reEntryStation: reEntryDecision.targetStationId
     });
 
     return {
       success: true,
-      reworkStationId: physicalReworkStationId,
-      reworkReason,
-      queuePosition: reworkQueue.length
-    };
+        reworkQueueId: reworkQueueEntry.id,
+        failureCode: failureClassification.code,
+        failureCategory: failureClassification.category,
+        severity: failureClassification.severity,
+        priority,
+        reEntryStationId: reEntryDecision.targetStationId,
+        reEntryReasoning: reEntryDecision.reasoning,
+        estimatedReworkTime: failureClassification.estimatedTime,
+        requiresSpecialist: failureClassification.requiresSpecialist
+      };
+
+    } catch (error) {
+      logger.error('Failed to route panel to rework', {
+        panelId,
+        error: error.message
+      });
+
+      if (error instanceof WorkflowError) {
+        throw error;
+      }
+
+      throw new WorkflowError(
+        'Failed to route panel to rework',
+        panelId,
+        'REWORK',
+        'ROUTING_ERROR',
+        { originalError: error.message }
+      );
+    }
+  }
+
+  /**
+   * Calculate rework priority based on multiple factors
+   * Priority scale: 1-10 (1=low, 10=critical)
+   * Formula: (severity * 3) + (customer_sla * 2) + (aging_days * 1)
+   * @private
+   */
+  calculateReworkPriority(factors) {
+    const {
+      severity,
+      category,
+      customerPriority = 0,
+      ageInDays = 0,
+      reworkCount = 0
+    } = factors;
+
+    let priorityScore = 0;
+
+    // Severity contribution (0-9 points)
+    if (severity === 'CRITICAL') {
+      priorityScore += 9;
+    } else if (severity === 'MAJOR') {
+      priorityScore += 6;
+    } else { // MINOR
+      priorityScore += 3;
+    }
+
+    // Customer SLA contribution (0-2 points)
+    priorityScore += Math.min(customerPriority * 2, 2);
+
+    // Aging contribution (0-3 points, maxed at 3)
+    priorityScore += Math.min(Math.floor(ageInDays), 3);
+
+    // Rework escalation (add 1 point per attempt)
+    priorityScore += reworkCount;
+
+    // Cap at 10
+    return Math.min(priorityScore, 10);
+  }
+
+  /**
+   * Get rework queue with filtering and sorting
+   * @param {Object} filters - Filter criteria
+   * @returns {Array} Rework queue entries
+   */
+  async getReworkQueue(filters = {}) {
+    try {
+      const {
+        status = ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'],
+        category = null,
+        priority = null,
+        line = null,
+        limit = 50,
+        offset = 0
+      } = filters;
+
+      logger.debug('Fetching rework queue', { filters });
+
+      // Build query with filters
+      let whereConditions = [];
+      let params = [];
+      let paramIndex = 1;
+
+      // Status filter
+      if (status && status.length > 0) {
+        whereConditions.push(`rq.status = ANY($${paramIndex})`);
+        params.push(status);
+        paramIndex++;
+      }
+
+      // Category filter
+      if (category) {
+        whereConditions.push(`rq.failure_category = $${paramIndex}`);
+        params.push(category);
+        paramIndex++;
+      }
+
+      // Priority filter
+      if (priority) {
+        whereConditions.push(`rq.priority >= $${paramIndex}`);
+        params.push(priority);
+        paramIndex++;
+      }
+
+      // Line filter
+      if (line) {
+        whereConditions.push(`rq.line_assignment = $${paramIndex}`);
+        params.push(line);
+        paramIndex++;
+      }
+
+      const whereClause = whereConditions.length > 0 
+        ? `WHERE ${whereConditions.join(' AND ')}`
+        : '';
+
+      const query = `
+        SELECT 
+          rq.*,
+          p.barcode,
+          p.panel_type,
+          fr.description as failure_description,
+          fr.typical_rework_time_minutes as estimated_time,
+          s.name as failure_station_name,
+          rs.name as rework_station_name,
+          u.username as assigned_operator_name,
+          EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - rq.queued_at)) / 3600 as hours_in_queue
+        FROM rework_queue rq
+        JOIN panels p ON rq.panel_id = p.id
+        JOIN failure_reasons fr ON rq.failure_reason_code = fr.code
+        JOIN stations s ON rq.failure_station_id = s.id
+        LEFT JOIN stations rs ON rq.rework_station_id = rs.id
+        LEFT JOIN users u ON rq.assigned_to_operator_id = u.id
+        ${whereClause}
+        ORDER BY rq.priority DESC, rq.queued_at ASC
+        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
+      `;
+
+      params.push(limit, offset);
+
+      const result = await databaseManager.query(query, params);
+
+      logger.info('Rework queue fetched', { 
+        count: result.rows.length,
+        filters 
+      });
+
+      return result.rows;
+
+    } catch (error) {
+      logger.error('Failed to get rework queue', { error: error.message });
+      throw new WorkflowError(
+        'Failed to retrieve rework queue',
+        null,
+        'REWORK_QUEUE',
+        'QUERY_ERROR',
+        { originalError: error.message }
+      );
+    }
+  }
+
+  /**
+   * Assign panel from rework queue to operator
+   * @param {string} panelId - Panel UUID
+   * @param {string} operatorId - Operator UUID
+   * @param {number} reworkStationId - Station ID for rework
+   * @returns {Object} Assignment result
+   */
+  async assignPanelToReworkStation(panelId, operatorId, reworkStationId = null) {
+    try {
+      logger.info('Assigning panel to rework station', {
+        panelId,
+        operatorId,
+        reworkStationId
+      });
+
+      // Update rework queue entry
+      const updateQuery = `
+        UPDATE rework_queue
+        SET status = 'ASSIGNED',
+            assigned_to_operator_id = $1,
+            rework_station_id = $2,
+            assigned_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE panel_id = $3 AND status = 'QUEUED'
+        RETURNING id, panel_id, failure_reason_code, priority
+      `;
+
+      const result = await databaseManager.query(updateQuery, [
+        operatorId,
+        reworkStationId,
+        panelId
+      ]);
+
+      if (result.rows.length === 0) {
+        throw new WorkflowError(
+          'No queued rework entry found for panel',
+          panelId,
+          'REWORK_ASSIGN',
+          'NOT_QUEUED'
+        );
+      }
+
+      const reworkEntry = result.rows[0];
+
+      // Emit assignment event
+      this.emit('reworkAssigned', {
+        panelId,
+        operatorId,
+        reworkStationId,
+        reworkQueueId: reworkEntry.id,
+        timestamp: new Date().toISOString()
+      });
+
+      logger.info('Panel assigned to rework successfully', {
+        panelId,
+        reworkQueueId: reworkEntry.id
+      });
+
+      return {
+        success: true,
+        reworkQueueId: reworkEntry.id,
+        assignedAt: new Date().toISOString()
+      };
+
+    } catch (error) {
+      logger.error('Failed to assign panel to rework', {
+        panelId,
+        error: error.message
+      });
+
+      if (error instanceof WorkflowError) {
+        throw error;
+      }
+
+      throw new WorkflowError(
+        'Failed to assign panel to rework station',
+        panelId,
+        'REWORK_ASSIGN',
+        'ASSIGNMENT_ERROR',
+        { originalError: error.message }
+      );
+    }
+  }
+
+  /**
+   * Complete rework for a panel
+   * @param {string} panelId - Panel UUID
+   * @param {Array} reworkActions - Array of rework actions performed
+   * @param {string} outcome - 'PASS' or 'FAIL'
+   * @param {Object} qcData - QC verification data
+   * @returns {Object} Completion result with routing information
+   */
+  async completeRework(panelId, reworkActions, outcome, qcData = {}) {
+    try {
+      logger.info('Completing rework', { panelId, outcome });
+
+      const client = await databaseManager.getClient();
+
+      try {
+        await client.query('BEGIN');
+
+        // Get rework queue entry
+        const queueQuery = `
+          SELECT rq.*, p.barcode
+          FROM rework_queue rq
+          JOIN panels p ON rq.panel_id = p.id
+          WHERE rq.panel_id = $1 
+            AND rq.status IN ('ASSIGNED', 'IN_PROGRESS')
+          ORDER BY rq.created_at DESC
+          LIMIT 1
+        `;
+
+        const queueResult = await client.query(queueQuery, [panelId]);
+
+        if (queueResult.rows.length === 0) {
+          throw new WorkflowError(
+            'No active rework entry found',
+            panelId,
+            'REWORK_COMPLETE',
+            'NO_ACTIVE_REWORK'
+          );
+        }
+
+        const reworkEntry = queueResult.rows[0];
+
+        // Calculate rework time
+        const reworkStarted = reworkEntry.rework_started_at || reworkEntry.assigned_at;
+        const reworkTime = Math.floor(
+          (Date.now() - new Date(reworkStarted).getTime()) / 60000
+        );
+
+        // Update rework queue status based on outcome
+        const newStatus = outcome === 'PASS' ? 'QC_PASSED' : 'QC_FAILED';
+
+        const updateQuery = `
+          UPDATE rework_queue
+          SET status = $1,
+              rework_completed_at = CURRENT_TIMESTAMP,
+              actual_rework_time_minutes = $2,
+              qc_verified_by = $3,
+              qc_verified_at = CURRENT_TIMESTAMP,
+              qc_notes = $4,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $5
+          RETURNING *
+        `;
+
+        const updateResult = await client.query(updateQuery, [
+          newStatus,
+          reworkTime,
+          qcData.verifiedBy || null,
+          qcData.notes || null,
+          reworkEntry.id
+        ]);
+
+        const updatedEntry = updateResult.rows[0];
+
+        await client.query('COMMIT');
+
+        // Emit completion event
+        this.emit('reworkCompleted', {
+          panelId,
+          barcode: reworkEntry.barcode,
+          outcome,
+          reworkTime,
+          reworkQueueId: reworkEntry.id,
+          reEntryStationId: outcome === 'PASS' ? reworkEntry.re_entry_station_id : null,
+          timestamp: new Date().toISOString()
+        });
+
+        logger.info('Rework completed successfully', {
+          panelId,
+          outcome,
+          reworkTime
+        });
+
+        // If QC passed, automatically route to re-entry station
+        if (outcome === 'PASS') {
+          const routingResult = await this.routeAfterRework(panelId);
+          return {
+            success: true,
+            outcome,
+            reworkTime,
+            routing: routingResult
+          };
+        }
+
+        return {
+          success: true,
+          outcome,
+          reworkTime,
+          message: 'Rework failed QC, needs additional work'
+        };
+
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+
+    } catch (error) {
+      logger.error('Failed to complete rework', {
+        panelId,
+        error: error.message
+      });
+
+      if (error instanceof WorkflowError) {
+        throw error;
+      }
+
+      throw new WorkflowError(
+        'Failed to complete rework',
+        panelId,
+        'REWORK_COMPLETE',
+        'COMPLETION_ERROR',
+        { originalError: error.message }
+      );
+    }
+  }
+
+  /**
+   * Route panel after successful rework completion
+   * @param {string} panelId - Panel UUID
+   * @returns {Object} Routing result
+   */
+  async routeAfterRework(panelId) {
+    try {
+      logger.info('Routing panel after rework', { panelId });
+
+      // Get rework queue entry with re-entry station
+      const query = `
+        SELECT rq.*, p.barcode, p.panel_type, p.line_assignment, s.name as re_entry_station_name
+        FROM rework_queue rq
+        JOIN panels p ON rq.panel_id = p.id
+        JOIN stations s ON rq.re_entry_station_id = s.id
+        WHERE rq.panel_id = $1 
+          AND rq.status = 'QC_PASSED'
+        ORDER BY rq.created_at DESC
+        LIMIT 1
+      `;
+
+      const result = await databaseManager.query(query, [panelId]);
+
+      if (result.rows.length === 0) {
+        throw new WorkflowError(
+          'No QC-passed rework entry found',
+          panelId,
+          'REWORK_ROUTE',
+          'NO_QC_PASSED_ENTRY'
+        );
+      }
+
+      const reworkEntry = result.rows[0];
+
+      // Update panel status and station
+      const updatePanelQuery = `
+        UPDATE panels
+        SET status = 'IN_PROGRESS',
+            current_station_id = $1,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $2
+      `;
+
+      await databaseManager.query(updatePanelQuery, [
+        reworkEntry.re_entry_station_id,
+        panelId
+      ]);
+
+      // Mark rework entry as completed
+      const completeQuery = `
+        UPDATE rework_queue
+        SET status = 'COMPLETED',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+      `;
+
+      await databaseManager.query(completeQuery, [reworkEntry.id]);
+
+      // Emit re-entry event
+      this.emit('panelReEntered', {
+        panelId,
+        barcode: reworkEntry.barcode,
+        reEntryStationId: reworkEntry.re_entry_station_id,
+        reEntryStationName: reworkEntry.re_entry_station_name,
+        line: reworkEntry.line_assignment,
+        timestamp: new Date().toISOString()
+      });
+
+      logger.info('Panel routed after rework', {
+        panelId,
+        reEntryStation: reworkEntry.re_entry_station_id
+      });
+
+      return {
+        success: true,
+        reEntryStationId: reworkEntry.re_entry_station_id,
+        reEntryStationName: reworkEntry.re_entry_station_name,
+        message: `Panel routed to ${reworkEntry.re_entry_station_name} for continued processing`
+      };
+
+    } catch (error) {
+      logger.error('Failed to route after rework', {
+        panelId,
+        error: error.message
+      });
+
+      if (error instanceof WorkflowError) {
+        throw error;
+      }
+
+      throw new WorkflowError(
+        'Failed to route panel after rework',
+        panelId,
+        'REWORK_ROUTE',
+        'ROUTING_ERROR',
+        { originalError: error.message }
+      );
+    }
+  }
+
+  /**
+   * Cancel rework for a panel (admin function)
+   * @param {string} panelId - Panel UUID
+   * @param {string} reason - Cancellation reason
+   * @param {string} cancelledBy - User ID who cancelled
+   * @returns {Object} Cancellation result
+   */
+  async cancelRework(panelId, reason, cancelledBy) {
+    try {
+      logger.info('Cancelling rework', { panelId, reason });
+
+      const updateQuery = `
+        UPDATE rework_queue
+        SET status = 'CANCELLED',
+            cancelled_by = $1,
+            cancellation_reason = $2,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE panel_id = $3 AND status IN ('QUEUED', 'ASSIGNED', 'IN_PROGRESS')
+        RETURNING id, panel_id
+      `;
+
+      const result = await databaseManager.query(updateQuery, [
+        cancelledBy,
+        reason,
+        panelId
+      ]);
+
+      if (result.rows.length === 0) {
+        throw new WorkflowError(
+          'No active rework entry found to cancel',
+          panelId,
+          'REWORK_CANCEL',
+          'NO_ACTIVE_REWORK'
+        );
+      }
+
+      // Emit cancellation event
+      this.emit('reworkCancelled', {
+        panelId,
+        reason,
+        cancelledBy,
+        timestamp: new Date().toISOString()
+      });
+
+      logger.info('Rework cancelled successfully', { panelId });
+
+      return {
+        success: true,
+        cancelledAt: new Date().toISOString(),
+        reason
+      };
+
+    } catch (error) {
+      logger.error('Failed to cancel rework', {
+        panelId,
+        error: error.message
+      });
+
+      if (error instanceof WorkflowError) {
+        throw error;
+      }
+
+      throw new WorkflowError(
+        'Failed to cancel rework',
+        panelId,
+        'REWORK_CANCEL',
+        'CANCELLATION_ERROR',
+        { originalError: error.message }
+      );
+    }
   }
 
   /**
@@ -389,12 +1072,106 @@ export class WorkflowRoutingService extends EventEmitter {
    * @param {string} physicalStationId - Physical station ID
    * @returns {Object} Queue status
    */
-  getStationQueueStatus(physicalStationId) {
+  async getStationQueueStatus(physicalStationId) {
     const normalQueue = this.stationQueues.get(physicalStationId) || [];
     const reworkQueue = this.reworkQueue.get(physicalStationId) || [];
     
+    // Query database for completed panels at this station
+    let completedCount = 0;
+    let failedCount = 0;
+    let numericStationId = null;
+    
+    try {
+      // First, get the numeric station ID from the stations table
+      // Extract station number from physical ID (e.g., "STATION_1_LINE_1" -> 1)
+      const match = physicalStationId.match(/STATION_(\d+)_/);
+      if (match) {
+        const stationNumber = parseInt(match[1]);
+        // Get line from physical ID
+        const line = physicalStationId.includes('LINE_2') ? 'LINE_2' : 'LINE_1';
+        
+        const stationLookupQuery = `
+          SELECT id FROM stations 
+          WHERE station_number = $1 AND line = $2::line_type
+          LIMIT 1
+        `;
+        const stationResult = await databaseManager.query(stationLookupQuery, [stationNumber, line]);
+        
+        if (stationResult.rows.length > 0) {
+          numericStationId = stationResult.rows[0].id;
+        }
+      }
+      
+      // If we couldn't find the station, return default values
+      if (!numericStationId) {
+        console.warn('[QUEUE] Station not found in database:', physicalStationId);
     return {
       stationId: physicalStationId,
+          pending: normalQueue,
+          inProgress: reworkQueue,
+          completed: 0,
+          failed: 0,
+          normalQueueLength: normalQueue.length,
+          reworkQueueLength: reworkQueue.length,
+          totalQueueLength: normalQueue.length + reworkQueue.length,
+          nextPanel: this.getNextPanelFromQueue(physicalStationId),
+          estimatedWaitTime: this.calculateWaitTime(physicalStationId)
+        };
+      }
+      
+      const completedQuery = `
+        SELECT COUNT(DISTINCT i.id) as completed_count
+        FROM inspections i
+        WHERE i.station_id = $1 
+        AND i.overall_result = true
+        AND i.inspection_completed_at >= CURRENT_DATE
+        AND i.inspection_completed_at < CURRENT_DATE + INTERVAL '1 day'
+      `;
+      const result = await databaseManager.query(completedQuery, [numericStationId]);
+      completedCount = parseInt(result.rows[0]?.completed_count || 0);
+      
+      console.log('[QUEUE DEBUG] Completed count for station:', { 
+        physicalStationId, 
+        numericStationId, 
+        completedCount 
+      });
+      
+      // Query for failed panels at this station today
+      const failedQuery = `
+        SELECT COUNT(DISTINCT i.id) as failed_count
+        FROM inspections i
+        WHERE i.station_id = $1 
+        AND i.overall_result = false
+        AND i.inspection_completed_at >= CURRENT_DATE
+        AND i.inspection_completed_at < CURRENT_DATE + INTERVAL '1 day'
+      `;
+      const failedResult = await databaseManager.query(failedQuery, [numericStationId]);
+      failedCount = parseInt(failedResult.rows[0]?.failed_count || 0);
+      
+      console.log('[QUEUE DEBUG] Failed count for station:', { 
+        physicalStationId, 
+        numericStationId, 
+        failedCount 
+      });
+    } catch (err) {
+      console.error('[QUEUE ERROR] Failed to get counts for station:', { 
+        stationId: physicalStationId, 
+        numericStationId,
+        error: err.message,
+        stack: err.stack 
+      });
+      logger.warn('Failed to get counts for station', { 
+        stationId: physicalStationId, 
+        error: err.message 
+      });
+    }
+    
+    return {
+      stationId: physicalStationId,
+      pending: normalQueue,
+      inProgress: reworkQueue,
+      completed: completedCount,
+      failed: failedCount,
       normalQueueLength: normalQueue.length,
       reworkQueueLength: reworkQueue.length,
       totalQueueLength: normalQueue.length + reworkQueue.length,
@@ -430,9 +1207,11 @@ export class WorkflowRoutingService extends EventEmitter {
    * @returns {number} Estimated wait time in minutes
    */
   calculateWaitTime(physicalStationId) {
-    const queueStatus = this.getStationQueueStatus(physicalStationId);
+    const normalQueue = this.stationQueues.get(physicalStationId) || [];
+    const reworkQueue = this.reworkQueue.get(physicalStationId) || [];
+    const totalQueueLength = normalQueue.length + reworkQueue.length;
     const averageProcessingTime = 5; // minutes per panel
-    return queueStatus.totalQueueLength * averageProcessingTime;
+    return totalQueueLength * averageProcessingTime;
   }
 
   /**
@@ -524,3 +1303,4 @@ export class WorkflowRoutingService extends EventEmitter {
 // Create and export singleton instance
 const workflowRoutingService = new WorkflowRoutingService();
 export default workflowRoutingService;
+export { workflowRoutingService };

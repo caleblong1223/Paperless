@@ -72,6 +72,7 @@ export default function AdminLogin() {
 
     try {
       const result = await login(formData.username, formData.password)
+      console.log('[AdminLogin] Login completed, result:', result);
       
       // Check if user has admin privileges
       const userRole = result?.user?.role
@@ -82,9 +83,13 @@ export default function AdminLogin() {
         return
       }
       
+      // Wait a moment for state to update
+      await new Promise(resolve => setTimeout(resolve, 100));
+      
       // Redirect to admin panel
       const from = location.state?.from?.pathname
       const targetPath = (from && from.startsWith('/admin')) ? from : '/admin'
+      console.log('[AdminLogin] Redirecting to:', targetPath);
       navigate(targetPath, { replace: true })
     } catch (error: any) {
       console.error('Login error:', error)

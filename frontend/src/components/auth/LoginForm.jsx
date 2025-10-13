@@ -29,7 +29,7 @@ const LoginForm = () => {
   // Hard redirect if already authenticated (avoids timing issues)
   if (isAuthenticated) {
     const from = location.state?.from?.pathname;
-    const targetPath = (from && from !== '/' && from !== '/login') ? from : '/dashboard';
+    const targetPath = (from && from !== '/' && from !== '/login') ? from : '/admin/dashboard';
     return <Navigate to={targetPath} replace />;
   }
 
@@ -37,11 +37,11 @@ const LoginForm = () => {
   useEffect(() => {
     console.log('LoginForm useEffect triggered:', { isAuthenticated, hasRedirected });
     if (isAuthenticated && !hasRedirected) {
-      console.log('Redirecting to dashboard...');
+      console.log('Redirecting to admin dashboard...');
       setHasRedirected(true);
-      // Always redirect to dashboard after login, unless coming from a specific protected route
+      // Always redirect to admin dashboard after login, unless coming from a specific protected route
       const from = location.state?.from?.pathname;
-      const targetPath = (from && from !== '/' && from !== '/login') ? from : '/dashboard';
+      const targetPath = (from && from !== '/' && from !== '/login') ? from : '/admin/dashboard';
       console.log('Target path:', targetPath);
       navigate(targetPath, { replace: true });
     }
@@ -114,7 +114,7 @@ const LoginForm = () => {
       }
       
       // If we get here, login was successful
-      showNotification('Login successful! Welcome to the Manufacturing System.', 'success');
+      console.log('✅ Login completed successfully');
       
       // Keep loading state true until redirect happens
       // The useEffect will handle the redirect when isAuthenticated becomes true

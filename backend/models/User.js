@@ -424,16 +424,21 @@ export class User {
       }
 
       const user = await User.findByUsername(username);
+      console.log('🔍 [DEBUG] findByUsername result:', user ? `User found: ${user.username}` : 'User not found');
+      
       if (!user) {
         // Log attempt but don't reveal user existence
         manufacturingLogger.warn('Authentication attempt for non-existent user', {
           username,
           category: 'authentication'
         });
+        console.log('❌ [DEBUG] User not found, throwing invalid credentials');
         throw new AuthenticationError('Invalid credentials', {
           reason: 'invalid_credentials'
         });
       }
+      
+      console.log('✅ [DEBUG] User found, checking lock status and password...');
 
       // Check if account is locked
       if (user.is_locked) {
@@ -450,13 +455,19 @@ export class User {
       }
 
       // Verify password
+      console.log('🔐 [DEBUG] Verifying password...');
       const isPasswordValid = await comparePassword(password, user.password_hash);
+      console.log('🔐 [DEBUG] Password valid:', isPasswordValid);
+      
       if (!isPasswordValid) {
+        console.log('❌ [DEBUG] Password invalid, throwing error');
         await user._handleFailedLogin();
         throw new AuthenticationError('Invalid credentials', {
           reason: 'invalid_credentials'
         });
       }
+      
+      console.log('✅ [DEBUG] Password valid, proceeding with login');
 
       // Reset failed attempts and update last login
       await user._handleSuccessfulLogin();

@@ -13,18 +13,79 @@ export const WORKFLOW_STATES = {
   FAILED: 'FAILED',
   REWORK_NEEDED: 'REWORK_NEEDED',
   COMPLETED: 'COMPLETED',
-  QUARANTINE: 'QUARANTINE'
+  QUARANTINE: 'QUARANTINE',
+  
+  // Enhanced rework states
+  REWORK_REQUIRED: 'REWORK_REQUIRED',       // Panel failed inspection, needs rework
+  REWORK_QUEUED: 'REWORK_QUEUED',           // Panel in rework queue awaiting assignment
+  REWORK_IN_PROGRESS: 'REWORK_IN_PROGRESS', // Panel actively being reworked
+  REWORK_COMPLETE: 'REWORK_COMPLETE',       // Rework finished, awaiting QC
+  REWORK_QC_PASS: 'REWORK_QC_PASS',         // Rework verified, ready for re-entry
+  REWORK_QC_FAIL: 'REWORK_QC_FAIL',         // Rework verification failed
+  QUARANTINED: 'QUARANTINED'                // Exceeded max attempts or unfixable
 };
 
-// Valid state transitions
+// Valid state transitions (Enhanced with rework states)
 export const VALID_TRANSITIONS = {
-  [WORKFLOW_STATES.SCANNED]: [WORKFLOW_STATES.IN_PROGRESS, WORKFLOW_STATES.FAILED],
-  [WORKFLOW_STATES.IN_PROGRESS]: [WORKFLOW_STATES.PASSED, WORKFLOW_STATES.FAILED, WORKFLOW_STATES.REWORK_NEEDED],
-  [WORKFLOW_STATES.PASSED]: [WORKFLOW_STATES.COMPLETED, WORKFLOW_STATES.IN_PROGRESS],
-  [WORKFLOW_STATES.FAILED]: [WORKFLOW_STATES.REWORK_NEEDED, WORKFLOW_STATES.QUARANTINE],
-  [WORKFLOW_STATES.REWORK_NEEDED]: [WORKFLOW_STATES.IN_PROGRESS, WORKFLOW_STATES.FAILED],
+  [WORKFLOW_STATES.SCANNED]: [
+    WORKFLOW_STATES.IN_PROGRESS, 
+    WORKFLOW_STATES.FAILED
+  ],
+  [WORKFLOW_STATES.IN_PROGRESS]: [
+    WORKFLOW_STATES.PASSED, 
+    WORKFLOW_STATES.FAILED, 
+    WORKFLOW_STATES.REWORK_NEEDED,
+    WORKFLOW_STATES.REWORK_REQUIRED
+  ],
+  [WORKFLOW_STATES.PASSED]: [
+    WORKFLOW_STATES.COMPLETED, 
+    WORKFLOW_STATES.IN_PROGRESS,
+    WORKFLOW_STATES.REWORK_REQUIRED  // Can fail later inspections
+  ],
+  [WORKFLOW_STATES.FAILED]: [
+    WORKFLOW_STATES.REWORK_NEEDED, 
+    WORKFLOW_STATES.REWORK_REQUIRED,
+    WORKFLOW_STATES.QUARANTINE,
+    WORKFLOW_STATES.QUARANTINED
+  ],
+  [WORKFLOW_STATES.REWORK_NEEDED]: [
+    WORKFLOW_STATES.IN_PROGRESS, 
+    WORKFLOW_STATES.REWORK_QUEUED,
+    WORKFLOW_STATES.FAILED
+  ],
   [WORKFLOW_STATES.COMPLETED]: [],
-  [WORKFLOW_STATES.QUARANTINE]: [WORKFLOW_STATES.REWORK_NEEDED, WORKFLOW_STATES.FAILED]
+  [WORKFLOW_STATES.QUARANTINE]: [
+    WORKFLOW_STATES.REWORK_NEEDED, 
+    WORKFLOW_STATES.FAILED
+  ],
+  
+  // Enhanced rework state transitions
+  [WORKFLOW_STATES.REWORK_REQUIRED]: [
+    WORKFLOW_STATES.REWORK_QUEUED,
+    WORKFLOW_STATES.QUARANTINED
+  ],
+  [WORKFLOW_STATES.REWORK_QUEUED]: [
+    WORKFLOW_STATES.REWORK_IN_PROGRESS,
+    WORKFLOW_STATES.QUARANTINED
+  ],
+  [WORKFLOW_STATES.REWORK_IN_PROGRESS]: [
+    WORKFLOW_STATES.REWORK_COMPLETE,
+    WORKFLOW_STATES.FAILED,
+    WORKFLOW_STATES.QUARANTINED
+  ],
+  [WORKFLOW_STATES.REWORK_COMPLETE]: [
+    WORKFLOW_STATES.REWORK_QC_PASS,
+    WORKFLOW_STATES.REWORK_QC_FAIL
+  ],
+  [WORKFLOW_STATES.REWORK_QC_PASS]: [
+    WORKFLOW_STATES.IN_PROGRESS,  // Re-enter production line
+    WORKFLOW_STATES.COMPLETED
+  ],
+  [WORKFLOW_STATES.REWORK_QC_FAIL]: [
+    WORKFLOW_STATES.REWORK_IN_PROGRESS,  // Additional work needed
+    WORKFLOW_STATES.QUARANTINED
+  ],
+  [WORKFLOW_STATES.QUARANTINED]: []  // Terminal state, requires manual intervention
 };
 
 // Station workflow progression
@@ -181,6 +242,29 @@ export class WorkflowStateMachine extends EventEmitter {
       case WORKFLOW_STATES.QUARANTINE:
         this.handleQuarantineTransition(panel, additionalData);
         break;
+      
+      // Enhanced rework state handlers
+      case WORKFLOW_STATES.REWORK_REQUIRED:
+        this.handleReworkRequiredTransition(panel, additionalData);
+        break;
+      case WORKFLOW_STATES.REWORK_QUEUED:
+        this.handleReworkQueuedTransition(panel, additionalData);
+        break;
+      case WORKFLOW_STATES.REWORK_IN_PROGRESS:
+        this.handleReworkInProgressTransition(panel, additionalData);
+        break;
+      case WORKFLOW_STATES.REWORK_COMPLETE:
+        this.handleReworkCompleteTransition(panel, additionalData);
+        break;
+      case WORKFLOW_STATES.REWORK_QC_PASS:
+        this.handleReworkQCPassTransition(panel, additionalData);
+        break;
+      case WORKFLOW_STATES.REWORK_QC_FAIL:
+        this.handleReworkQCFailTransition(panel, additionalData);
+        break;
+      case WORKFLOW_STATES.QUARANTINED:
+        this.handleQuarantinedTransition(panel, additionalData);
+        break;
     }
   }
 
@@ -313,6 +397,177 @@ export class WorkflowStateMachine extends EventEmitter {
       content: quarantineReason,
       quarantineLevel
     });
+  }
+
+  /**
+   * Handle transition to REWORK_REQUIRED state
+   * @param {Object} panel - Panel state object
+   * @param {Object} additionalData - Additional data
+   */
+  handleReworkRequiredTransition(panel, additionalData) {
+    const { failureCode, failureCategory, severity, stationId } = additionalData;
+    
+    panel.notes.push({
+      station: panel.currentStation || stationId,
+      timestamp: new Date(),
+      type: 'REWORK_REQUIRED',
+      content: `Panel requires rework: ${failureCode} (${failureCategory}, ${severity})`
+    });
+    
+    // Track rework initiation
+    if (!panel.reworkHistory) {
+      panel.reworkHistory = [];
+    }
+    
+    panel.reworkHistory.push({
+      timestamp: new Date(),
+      failureCode,
+      failureCategory,
+      severity,
+      failureStationId: stationId
+    });
+  }
+
+  /**
+   * Handle transition to REWORK_QUEUED state
+   * @param {Object} panel - Panel state object
+   * @param {Object} additionalData - Additional data
+   */
+  handleReworkQueuedTransition(panel, additionalData) {
+    const { reworkQueueId, priority, reEntryStationId } = additionalData;
+    
+    panel.notes.push({
+      station: panel.currentStation,
+      timestamp: new Date(),
+      type: 'REWORK_QUEUED',
+      content: `Panel added to rework queue (Priority: ${priority}, Re-entry: Station ${reEntryStationId})`,
+      reworkQueueId,
+      priority,
+      reEntryStationId
+    });
+  }
+
+  /**
+   * Handle transition to REWORK_IN_PROGRESS state
+   * @param {Object} panel - Panel state object
+   * @param {Object} additionalData - Additional data
+   */
+  handleReworkInProgressTransition(panel, additionalData) {
+    const { operatorId, reworkStationId } = additionalData;
+    
+    panel.notes.push({
+      station: reworkStationId,
+      timestamp: new Date(),
+      type: 'REWORK_STARTED',
+      content: `Rework started at station ${reworkStationId}`,
+      operatorId
+    });
+    
+    // Track rework start time
+    if (panel.reworkHistory && panel.reworkHistory.length > 0) {
+      panel.reworkHistory[panel.reworkHistory.length - 1].startedAt = new Date();
+    }
+  }
+
+  /**
+   * Handle transition to REWORK_COMPLETE state
+   * @param {Object} panel - Panel state object
+   * @param {Object} additionalData - Additional data
+   */
+  handleReworkCompleteTransition(panel, additionalData) {
+    const { reworkTime, actionsPerformed } = additionalData;
+    
+    panel.notes.push({
+      station: panel.currentStation,
+      timestamp: new Date(),
+      type: 'REWORK_COMPLETED',
+      content: `Rework completed (${reworkTime} minutes, ${actionsPerformed || 0} actions)`,
+      reworkTime,
+      actionsPerformed
+    });
+    
+    // Track rework completion time
+    if (panel.reworkHistory && panel.reworkHistory.length > 0) {
+      const currentRework = panel.reworkHistory[panel.reworkHistory.length - 1];
+      currentRework.completedAt = new Date();
+      currentRework.reworkTime = reworkTime;
+      currentRework.actionsPerformed = actionsPerformed;
+    }
+  }
+
+  /**
+   * Handle transition to REWORK_QC_PASS state
+   * @param {Object} panel - Panel state object
+   * @param {Object} additionalData - Additional data
+   */
+  handleReworkQCPassTransition(panel, additionalData) {
+    const { verifiedBy, reEntryStationId } = additionalData;
+    
+    panel.notes.push({
+      station: panel.currentStation,
+      timestamp: new Date(),
+      type: 'REWORK_QC_PASS',
+      content: `Rework QC passed, ready for re-entry at Station ${reEntryStationId}`,
+      verifiedBy,
+      reEntryStationId
+    });
+    
+    // Track successful rework
+    if (panel.reworkHistory && panel.reworkHistory.length > 0) {
+      const currentRework = panel.reworkHistory[panel.reworkHistory.length - 1];
+      currentRework.qcPassed = true;
+      currentRework.verifiedBy = verifiedBy;
+      currentRework.verifiedAt = new Date();
+    }
+  }
+
+  /**
+   * Handle transition to REWORK_QC_FAIL state
+   * @param {Object} panel - Panel state object
+   * @param {Object} additionalData - Additional data
+   */
+  handleReworkQCFailTransition(panel, additionalData) {
+    const { verifiedBy, failureReason } = additionalData;
+    
+    panel.notes.push({
+      station: panel.currentStation,
+      timestamp: new Date(),
+      type: 'REWORK_QC_FAIL',
+      content: `Rework QC failed: ${failureReason}. Additional work required.`,
+      verifiedBy,
+      failureReason
+    });
+    
+    // Track failed QC
+    if (panel.reworkHistory && panel.reworkHistory.length > 0) {
+      const currentRework = panel.reworkHistory[panel.reworkHistory.length - 1];
+      currentRework.qcPassed = false;
+      currentRework.qcFailReason = failureReason;
+    }
+  }
+
+  /**
+   * Handle transition to QUARANTINED state
+   * @param {Object} panel - Panel state object
+   * @param {Object} additionalData - Additional data
+   */
+  handleQuarantinedTransition(panel, additionalData) {
+    const { quarantineReason, reworkCount } = additionalData;
+    
+    panel.notes.push({
+      station: panel.currentStation,
+      timestamp: new Date(),
+      type: 'QUARANTINED',
+      content: `Panel quarantined: ${quarantineReason} (${reworkCount} rework attempts)`,
+      quarantineReason,
+      reworkCount,
+      requiresEngineering: true
+    });
+    
+    // Mark panel as quarantined
+    panel.quarantined = true;
+    panel.quarantineReason = quarantineReason;
+    panel.quarantinedAt = new Date();
   }
 
   /**
@@ -487,3 +742,4 @@ export class WorkflowStateMachine extends EventEmitter {
 // Create and export singleton instance
 const workflowStateMachine = new WorkflowStateMachine();
 export default workflowStateMachine;
+export { workflowStateMachine };

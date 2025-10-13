@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import fs from 'fs'
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -17,7 +18,8 @@ export default defineConfig({
   },
   plugins: [
     react(),
-    VitePWA({
+    // DISABLED VitePWA - causing service worker caching issues
+    /* VitePWA({
       registerType: 'autoUpdate',
       workbox: {
         navigateFallbackAllowlist: [
@@ -165,7 +167,7 @@ export default defineConfig({
       },
       // Enhanced development and deployment features
       devOptions: {
-        enabled: false, // TEMPORARILY DISABLED to fix caching issue
+        enabled: false, // DISABLED - causing caching issues
         type: 'module',
         navigateFallback: 'index.html',
         navigateFallbackAllowlist: [
@@ -184,16 +186,36 @@ export default defineConfig({
           /^\/unauthorized/
         ]
       }
-    })
+    }) */
   ],
   server: {
     port: 5173,
     host: true,
+    https: {
+      key: fs.readFileSync('./.cert/key.pem'),
+      cert: fs.readFileSync('./.cert/cert.pem'),
+    },
+    headers: {
+      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    },
     proxy: {
       '/api': {
         target: 'http://localhost:3000',
         changeOrigin: true,
-        secure: false
+        secure: false,
+        timeout: 120000, // 2 minutes timeout for slow networks
+        proxyTimeout: 120000
+      }
+    }
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        entryFileNames: `assets/[name]-[hash]-${Date.now()}.js`,
+        chunkFileNames: `assets/[name]-[hash]-${Date.now()}.js`,
+        assetFileNames: `assets/[name]-[hash]-${Date.now()}.[ext]`
       }
     }
   }

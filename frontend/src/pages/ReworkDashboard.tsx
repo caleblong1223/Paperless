@@ -180,7 +180,7 @@ export default function ReworkDashboard() {
                   {stats.currentQueue.total}
                 </p>
                 <p className="text-sm text-gray-500 mt-1">
-                  {agedItems} aged (>24h)
+                  {agedItems} aged (&gt;24h)
                 </p>
               </div>
               <div className="bg-orange-100 p-3 rounded-lg">

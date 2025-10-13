@@ -368,6 +368,31 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
   };
   inMemoryWorkflows.set(stationId, workflowState);
 
+  // CRITICAL FIX: Initialize workflow in routing service and add to queue
+  try {
+    // Initialize workflow routing
+    workflowRoutingService.initializeWorkflow(
+      panelData.id,
+      barcode,
+      panelData.panelType,
+      req.user?.id || 'system'
+    );
+
+    // Add panel to current station's queue
+    const line = panelData.lineNumber === 2 ? 'LINE_2' : 'LINE_1';
+    workflowRoutingService.routeToStation(
+      panelData.id,
+      station.id,
+      line,
+      'INITIAL_SCAN'
+    );
+
+    console.log(`[SCAN] Panel ${panelData.id} added to ${station.id} queue`);
+  } catch (workflowError) {
+    console.warn('[SCAN] Failed to initialize workflow routing:', workflowError.message);
+    // Don't fail the scan if routing fails
+  }
+
   return res.status(200).json({ success: true, data: panelData });
 }));
 
@@ -449,6 +474,35 @@ router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
     panelId: panelData.id
   };
   inMemoryWorkflows.set(stationId, workflowState);
+  
+  // CRITICAL FIX: Initialize workflow in routing service and add to queue
+  try {
+    // Check if workflow already exists
+    const existingWorkflow = workflowRoutingService.activeWorkflows?.get(panelData.id);
+    if (!existingWorkflow) {
+      // Initialize workflow routing
+      workflowRoutingService.initializeWorkflow(
+        panelData.id,
+        barcode,
+        panelData.panelType,
+        req.user?.id || 'system'
+      );
+    }
+
+    // Add panel to current station's queue
+    const line = panelData.lineNumber === 2 ? 'LINE_2' : 'LINE_1';
+    workflowRoutingService.routeToStation(
+      panelData.id,
+      station.id,
+      line,
+      'EXISTING_PANEL_SCAN'
+    );
+
+    console.log(`[EXISTING SCAN] Panel ${panelData.id} added to ${station.id} queue`);
+  } catch (workflowError) {
+    console.warn('[EXISTING SCAN] Failed to initialize workflow routing:', workflowError.message);
+    // Don't fail the scan if routing fails
+  }
   
   logger.info('Existing panel fetched and workflow initialized', { panelId: panelData.id, barcode, stationId });
   

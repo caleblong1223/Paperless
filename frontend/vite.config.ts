@@ -37,7 +37,7 @@ export default defineConfig({
           /^\/login/,
           /^\/unauthorized/
         ],
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globPatterns: ['*' + '*' + '/*.{js,css,html,svg,png,woff2}'],
         cleanupOutdatedCaches: true,
         sourcemap: true,
         maximumFileSizeToCacheInBytes: 3000000, // 3MB limit for large assets

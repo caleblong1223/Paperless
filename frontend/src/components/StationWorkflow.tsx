@@ -232,8 +232,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       // Show user-friendly error message
       // Check for duplicate barcode by error code or message
       if (errorMessage.includes('already exists') || errorMessage.includes('duplicate') || errorCode === 'DUPLICATE_BARCODE' || errorMessage.includes('409')) {
-        // First dialog: Continue or Reset?
-        const continueChoice = confirm(`⚠️ Duplicate Panel Detected\n\nBarcode: ${barcode}\n\nThis panel has already been processed.\n\n✅ OK = CONTINUE with existing panel (re-inspect)\n❌ Cancel = DELETE panel and start fresh`);
+        // Dialog: Continue with existing panel or cancel
+        const continueChoice = confirm(`⚠️ Duplicate Panel Detected\n\nBarcode: ${barcode}\n\nThis panel has already been processed.\n\n✅ OK = CONTINUE with existing panel (re-inspect)\n❌ Cancel = Cancel scan and return to waiting`);
         
         if (continueChoice) {
           // User chose to CONTINUE with existing panel
@@ -303,56 +303,11 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             setIsProcessing(false);
           }
         } else {
-          // User chose to DELETE/RESET - confirm this action
-          const confirmReset = confirm(`🗑️ Confirm Panel Reset\n\nAre you sure you want to DELETE this panel and start fresh?\n\nBarcode: ${barcode}\n\n⚠️ This will remove all inspection data.\n\n✅ OK = Delete and restart\n❌ Cancel = Keep panel and scan different barcode`);
-          
-          if (confirmReset) {
-            // Reset the panel workflow (delete from DB)
-            setIsProcessing(true);
-            setError(null);
-            try {
-              console.log('🗑️ Resetting panel:', barcode);
-              const resetResponse = await fetch(`/api/v1/stations/${currentStationId}/reset-panel`, {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${localStorage.getItem('token')}`,
-                  'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ barcode })
-              });
-
-              if (resetResponse.ok) {
-                console.log('✅ Panel reset successful - auto-restarting workflow');
-                
-                // Clear current state
-                setCurrentPanel(null);
-                setWorkflowState(null);
-                setCurrentStep(null);
-                setWorkflowStatus('idle');
-                setInspectionResult('PASS');
-                setInspectionNotes('');
-                setInspectionCriteria([]);
-                setPanelWattage('');
-                setError(null);
-                
-                // Automatically re-scan the same barcode to restart workflow
-                await handleScanSuccess(barcode);
-              } else {
-                const resetError = await resetResponse.json();
-                alert(`❌ Reset Failed\n\n${resetError.error || 'Failed to reset panel workflow'}\n\nPlease contact your supervisor.`);
-                setError('Failed to reset panel workflow');
-              }
-            } catch (resetErr) {
-              alert('❌ Reset Failed\n\nFailed to connect to the server.\n\nPlease contact your supervisor.');
-              console.error('Failed to reset panel:', resetErr);
-              setError('Failed to reset panel workflow');
-            } finally {
-              setIsProcessing(false);
-            }
-          } else {
-            // User cancelled both options - clear error so they can scan a different panel
-            setError(null);
-          }
+          // User chose to CANCEL - just clear error and return to scanning state
+          console.log('❌ User cancelled duplicate panel scan');
+          setError(null);
+          setIsProcessing(false);
+          // Return to idle/scanning state - ready for next scan
         }
       } else if (errorMessage.includes('Invalid barcode') || errorMessage.includes('invalid format')) {
         alert(`❌ Invalid Barcode Format\n\nBarcode ${barcode} does not match the expected format.\n\nExpected format: CRSYYFBPP##### (e.g., CRS25WT3600001)`);

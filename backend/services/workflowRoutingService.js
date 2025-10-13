@@ -174,6 +174,25 @@ export class WorkflowRoutingService extends EventEmitter {
       throw new WorkflowError('Invalid station ID', panelId, 'ROUTE', 'INVALID_STATION', { currentStationId });
     }
 
+    // CRITICAL FIX: Remove panel from current station's queue before routing to next
+    const currentPhysicalStationId = this.getPhysicalStationId(currentStationId, workflow.line);
+    const currentQueue = this.stationQueues.get(currentPhysicalStationId);
+    if (currentQueue) {
+      const index = currentQueue.findIndex(entry => entry.panelId === panelId);
+      if (index !== -1) {
+        currentQueue.splice(index, 1);
+        console.log(`[QUEUE FIX] Removed panel ${panelId} from ${currentPhysicalStationId} queue. Remaining: ${currentQueue.length}`);
+        
+        // Emit event to notify frontend
+        this.emit('panelReleased', {
+          panelId,
+          stationId: currentPhysicalStationId,
+          queueLength: currentQueue.length,
+          timestamp: new Date().toISOString()
+        });
+      }
+    }
+
     let nextState;
     let nextStation;
     let routingResult;

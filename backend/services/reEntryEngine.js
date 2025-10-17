@@ -38,6 +38,36 @@ export class ReEntryEngine {
   }
 
   /**
+   * Safe database query wrapper with null check
+   * @private
+   */
+  async _safeQuery(query, params = []) {
+    if (!this.db || !this.db.isConnected) {
+      logger.warn('Database not connected - query skipped', { query: query.substring(0, 50) });
+      throw new ReEntryEngineError(
+        'Database connection not available',
+        'DB_NOT_CONNECTED'
+      );
+    }
+    return await this.db.query(query, params);
+  }
+
+  /**
+   * Safe database client getter with null check
+   * @private
+   */
+  async _safeGetClient() {
+    if (!this.db || !this.db.isConnected) {
+      logger.warn('Database not connected - cannot get client');
+      throw new ReEntryEngineError(
+        'Database connection not available',
+        'DB_NOT_CONNECTED'
+      );
+    }
+    return await this.db.getClient();
+  }
+
+  /**
    * Determine the correct re-entry station for a panel after rework
    * @param {Object} params - Re-entry parameters
    * @returns {Object} {targetStationId, line, reasoning, validationRequired}
@@ -308,7 +338,7 @@ export class ReEntryEngine {
         WHERE p.id = $1
       `;
 
-      const panelResult = await this.db.query(panelQuery, [panelId]);
+      const panelResult = await this._safeQuery(panelQuery, [panelId]);
 
       if (panelResult.rows.length === 0) {
         return {
@@ -337,7 +367,7 @@ export class ReEntryEngine {
         LIMIT 1
       `;
 
-      const reworkResult = await this.db.query(reworkQuery, [panelId]);
+      const reworkResult = await this._safeQuery(reworkQuery, [panelId]);
 
       if (reworkResult.rows.length === 0) {
         return {
@@ -389,7 +419,7 @@ export class ReEntryEngine {
         WHERE panel_id = $1 AND cycle_type = 'REWORK'
       `;
 
-      const countResult = await this.db.query(countQuery, [panelId]);
+      const countResult = await this._safeQuery(countQuery, [panelId]);
       const reworkCount = parseInt(countResult.rows[0].rework_count);
 
       if (reworkCount >= MAX_REWORK_ATTEMPTS) {
@@ -482,7 +512,7 @@ export class ReEntryEngine {
         WHERE id = $1
       `;
 
-      const result = await this.db.query(stationQuery, [stationId]);
+      const result = await this._safeQuery(stationQuery, [stationId]);
 
       if (result.rows.length === 0) {
         return {
@@ -549,7 +579,7 @@ export class ReEntryEngine {
         WHERE s.id = $1
       `;
 
-      const result = await this.db.query(stationQuery, [stationId]);
+      const result = await this._safeQuery(stationQuery, [stationId]);
 
       if (result.rows.length === 0) {
         throw new ReEntryEngineError(
@@ -673,7 +703,7 @@ export class ReEntryEngine {
     try {
       logger.warn('Escalating panel to quarantine', { panelId, reason });
 
-      const client = await this.db.getClient();
+      const client = await this._safeGetClient();
 
       try {
         await client.query('BEGIN');
@@ -801,7 +831,7 @@ export class ReEntryEngine {
         ORDER BY fr.category, count DESC
       `;
 
-      const result = await this.db.query(query);
+      const result = await this._safeQuery(query);
 
       return {
         reEntryPatterns: result.rows,

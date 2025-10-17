@@ -82,7 +82,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     } catch (_) {}
   }, []);
 
-  const { track } = useAnalytics(currentStationId);
+  const { track } = useAnalytics(currentStationId || 1);
 
   // Load station information and workflow state
   const loadStationInfo = useCallback(async () => {
@@ -392,7 +392,6 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             type: 'MEASUREMENT' as const,
             description: 'Measured panel wattage',
             isRequired: true,
-            passed: true,
             value: parseFloat(panelWattage),
             passCondition: 'Within rated tolerance'
           }
@@ -435,26 +434,28 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         const newState = { ...prevState } as WorkflowState;
 
         // Mark current IN_PROGRESS as completed and advance
-        const currentIndex = newState.steps.findIndex(s => s.id === currentStep.id);
-        if (currentIndex >= 0) {
-          newState.steps = newState.steps.map((s, idx) => ({
-            ...s,
-            status: idx === currentIndex ? 'COMPLETED' : s.status
-          }));
-          if (result?.nextStep) {
-            const nextIdx = newState.steps.findIndex(s => s.id === result.nextStep!.id);
-            if (nextIdx >= 0) {
-              newState.steps = newState.steps.map((s, idx) => ({
-                ...s,
-                status: idx === nextIdx ? 'IN_PROGRESS' : s.status
-              }));
-              newState.currentStep = nextIdx;
-              newState.isCompleted = false;
+        if (currentStep) {
+          const currentIndex = newState.steps.findIndex(s => s.id === currentStep.id);
+          if (currentIndex >= 0) {
+            newState.steps = newState.steps.map((s, idx) => ({
+              ...s,
+              status: idx === currentIndex ? 'COMPLETED' : s.status
+            }));
+            if (result?.nextStep) {
+              const nextIdx = newState.steps.findIndex(s => s.id === result.nextStep!.id);
+              if (nextIdx >= 0) {
+                newState.steps = newState.steps.map((s, idx) => ({
+                  ...s,
+                  status: idx === nextIdx ? 'IN_PROGRESS' : s.status
+                }));
+                newState.currentStep = nextIdx;
+                newState.isCompleted = false;
+              }
+            } else {
+              // No next step → completed
+              newState.currentStep = newState.steps.length - 1;
+              newState.isCompleted = true;
             }
-          } else {
-            // No next step → completed
-            newState.currentStep = newState.steps.length - 1;
-            newState.isCompleted = true;
           }
         }
 
@@ -483,7 +484,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       console.error('Failed to complete workflow step:', err);
       setError(err instanceof StationWorkflowError ? err.message : 'Failed to complete workflow step');
       setLastActionMessage('There was an error completing the step.');
-      track('step_complete_error', { stepId: currentStep.id, error: err instanceof StationWorkflowError ? err.message : String(err) });
+      track('step_complete_error', { stepId: currentStep?.id, error: err instanceof StationWorkflowError ? err.message : String(err) });
       playTone('error');
       vibrate([40, 60]);
     } finally {
@@ -614,7 +615,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               {currentStationId === 3 ? 'Station 3 - Junction Box' : `Station ${stationInfo.id} - ${stationInfo.name}`}
             </h2>
             <p className="text-gray-600">
-              Line {stationInfo.lineNumber} • {stationInfo.type === 'JUNCTION_BOX' ? 'Junction Box' : stationInfo.type.replace(/_/g, ' ')}
+              Line {stationInfo.lineNumber} • {stationInfo.type.replace(/_/g, ' ')}
             </p>
           </div>
           <div className="flex items-center space-x-2">
@@ -648,7 +649,17 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             </div>
             <div>
               <p className="text-sm text-gray-600">Status</p>
-              <p className="text-lg">{currentPanel.status}</p>
+              <p className="text-lg">
+                <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
+                  currentPanel.status === 'SCANNED' ? 'bg-blue-100 text-blue-800' :
+                  currentPanel.status === 'IN_PROGRESS' ? 'bg-yellow-100 text-yellow-800' :
+                  currentPanel.status === 'COMPLETED' ? 'bg-green-100 text-green-800' :
+                  currentPanel.status === 'FAILED' ? 'bg-red-100 text-red-800' :
+                  'bg-gray-100 text-gray-800'
+                }`}>
+                  {currentPanel.status}
+                </span>
+              </p>
             </div>
           </div>
         </div>
@@ -659,10 +670,22 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         <div className="card">
           <h3 className="text-lg font-medium text-gray-900 mb-2">Queue Status</h3>
           <div className="grid grid-cols-4 gap-4 text-sm text-gray-700">
-            <div>Pending: <span className="font-semibold">{queueStatus.pending?.length || 0}</span></div>
-            <div>In Progress: <span className="font-semibold text-blue-600">{queueStatus.inProgress?.length || 0}</span></div>
-            <div>Completed: <span className="font-semibold text-green-600">{queueStatus.completed || 0}</span></div>
-            <div>Failed Today: <span className="font-semibold text-red-600">{queueStatus.failed || 0}</span></div>
+            <div className="text-center">
+              <div className="text-2xl font-bold text-gray-600">{queueStatus.pending?.length || 0}</div>
+              <div className="text-xs text-gray-500">Pending</div>
+            </div>
+            <div className="text-center">
+              <div className="text-2xl font-bold text-blue-600">{queueStatus.inProgress?.length || 0}</div>
+              <div className="text-xs text-gray-500">In Progress</div>
+            </div>
+            <div className="text-center">
+              <div className="text-2xl font-bold text-green-600">{queueStatus.completed || 0}</div>
+              <div className="text-xs text-gray-500">Completed</div>
+            </div>
+            <div className="text-center">
+              <div className="text-2xl font-bold text-red-600">{queueStatus.failed || 0}</div>
+              <div className="text-xs text-gray-500">Failed Today</div>
+            </div>
           </div>
         </div>
       )}

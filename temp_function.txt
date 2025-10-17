@@ -1,0 +1,37 @@
+                               pg_get_functiondef                               
+--------------------------------------------------------------------------------
+ CREATE OR REPLACE FUNCTION public.validate_panel_data()                       +
+  RETURNS trigger                                                              +
+  LANGUAGE plpgsql                                                             +
+  SECURITY DEFINER                                                             +
+ AS $function$\r                                                               +
+ BEGIN\r                                                                       +
+     -- Validate electrical measurements if provided\r                         +
+     IF NEW.wattage_pmax IS NOT NULL AND NEW.wattage_pmax <= 0 THEN\r          +
+         RAISE EXCEPTION 'Panel power output must be positive';\r              +
+     END IF;\r                                                                 +
+     \r                                                                        +
+     IF NEW.vmp IS NOT NULL AND NEW.vmp <= 0 THEN\r                            +
+         RAISE EXCEPTION 'Panel Vmp must be positive';\r                       +
+     END IF;\r                                                                 +
+     \r                                                                        +
+     IF NEW.imp IS NOT NULL AND NEW.imp <= 0 THEN\r                            +
+         RAISE EXCEPTION 'Panel Imp must be positive';\r                       +
+     END IF;\r                                                                 +
+     \r                                                                        +
+     -- Validate barcode format\r                                              +
+     IF NEW.barcode !~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4}$' THEN\r+
+         RAISE EXCEPTION 'Invalid barcode format';\r                           +
+     END IF;\r                                                                 +
+     \r                                                                        +
+     -- Validate rework count\r                                                +
+     IF NEW.rework_count < 0 THEN\r                                            +
+         RAISE EXCEPTION 'Rework count cannot be negative';\r                  +
+     END IF;\r                                                                 +
+     \r                                                                        +
+     RETURN NEW;\r                                                             +
+ END;\r                                                                        +
+ $function$                                                                    +
+ 
+(1 row)
+

@@ -42,6 +42,9 @@ class ManufacturingOrderService {
         panel_type,
         target_quantity,
         created_by,
+        frame_type = null,
+        backsheet_type = null,
+        year_code = null,
         notes = null
       } = moData;
 
@@ -59,6 +62,9 @@ class ManufacturingOrderService {
           target_quantity: parseInt(target_quantity),
           completed_quantity: 0,
           created_by,
+          frame_type,
+          backsheet_type,
+          year_code,
           notes,
           status: 'DRAFT',
           created_at: new Date().toISOString(),
@@ -71,15 +77,31 @@ class ManufacturingOrderService {
 
       const query = `
         INSERT INTO manufacturing_orders (
-          order_number, panel_type, target_quantity, created_by, notes, status
-        ) VALUES ($1, $2, $3, $4, $5, 'DRAFT')
+          order_number, panel_type, target_quantity, created_by, 
+          frame_type, backsheet_type, year_code, notes, status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'DRAFT')
         RETURNING *
       `;
 
-      const values = [order_number, panel_type, target_quantity, created_by, notes];
+      const values = [
+        order_number, 
+        panel_type, 
+        target_quantity, 
+        created_by, 
+        frame_type,
+        backsheet_type,
+        year_code,
+        notes
+      ];
       const result = await databaseManager.query(query, values);
 
-      logger.info('Manufacturing order created', { moId: result.rows[0].id, orderNumber: order_number });
+      logger.info('Manufacturing order created', { 
+        moId: result.rows[0].id, 
+        orderNumber: order_number,
+        frameType: frame_type,
+        backsheetType: backsheet_type,
+        yearCode: year_code
+      });
       return result.rows[0];
 
     } catch (error) {

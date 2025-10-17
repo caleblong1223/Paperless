@@ -39,11 +39,52 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
   const [isConnected, setIsConnected] = useState(false);
   const [lastEvent, setLastEvent] = useState<ReworkEvent | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttempts = useRef(0);
+  const isConnectingRef = useRef(false);
+  const maxReconnectAttempts = 10;
+
+  // Store callbacks in refs to avoid recreating connect function
+  const callbacksRef = useRef({
+    onReworkQueued,
+    onReworkAssigned,
+    onReworkCompleted,
+    onReworkReEntered,
+    onReworkQuarantined,
+    onReworkCancelled,
+    onSnapshot,
+    onError
+  });
+
+  // Update callback refs when they change
+  useEffect(() => {
+    callbacksRef.current = {
+      onReworkQueued,
+      onReworkAssigned,
+      onReworkCompleted,
+      onReworkReEntered,
+      onReworkQuarantined,
+      onReworkCancelled,
+      onSnapshot,
+      onError
+    };
+  }, [onReworkQueued, onReworkAssigned, onReworkCompleted, onReworkReEntered, onReworkQuarantined, onReworkCancelled, onSnapshot, onError]);
 
   const connect = useCallback(() => {
-    if (!enabled) return;
+    if (!enabled || isConnectingRef.current || eventSourceRef.current) {
+      return;
+    }
+
+    // Check max reconnect attempts
+    if (reconnectAttempts.current >= maxReconnectAttempts) {
+      console.error('Max SSE reconnection attempts reached. Stopping reconnections.');
+      if (callbacksRef.current.onError) {
+        callbacksRef.current.onError(new Error('Max reconnection attempts reached'));
+      }
+      return;
+    }
+
+    isConnectingRef.current = true;
 
     try {
       const token = localStorage.getItem('auth_tokens');
@@ -52,6 +93,7 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
 
       if (!accessToken) {
         console.warn('No access token available for SSE connection');
+        isConnectingRef.current = false;
         return;
       }
 
@@ -63,24 +105,43 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
         console.log('Rework SSE connection established');
         setIsConnected(true);
         reconnectAttempts.current = 0;
+        isConnectingRef.current = false;
       };
 
       eventSource.onerror = (error) => {
         console.error('Rework SSE connection error:', error);
         setIsConnected(false);
-        eventSource.close();
+        isConnectingRef.current = false;
+        
+        // Close the current connection
+        if (eventSourceRef.current) {
+          eventSourceRef.current.close();
+          eventSourceRef.current = null;
+        }
 
-        // Exponential backoff for reconnection
-        const delay = Math.min(1000 * Math.pow(2, reconnectAttempts.current), 30000);
-        reconnectAttempts.current += 1;
+        // Clear any pending reconnection
+        if (reconnectTimeoutRef.current) {
+          clearTimeout(reconnectTimeoutRef.current);
+        }
 
-        reconnectTimeoutRef.current = setTimeout(() => {
-          console.log(`Reconnecting to rework SSE (attempt ${reconnectAttempts.current})...`);
-          connect();
-        }, delay);
+        // Check if we should retry
+        if (reconnectAttempts.current < maxReconnectAttempts) {
+          // Exponential backoff: 1s, 2s, 4s, 8s, 16s, max 30s
+          const delay = Math.min(1000 * Math.pow(2, reconnectAttempts.current), 30000);
+          reconnectAttempts.current += 1;
 
-        if (onError) {
-          onError(new Error('SSE connection error'));
+          console.log(`Will reconnect to rework SSE in ${delay}ms (attempt ${reconnectAttempts.current}/${maxReconnectAttempts})`);
+          
+          reconnectTimeoutRef.current = setTimeout(() => {
+            reconnectTimeoutRef.current = null;
+            connect();
+          }, delay);
+        } else {
+          console.error('Max SSE reconnection attempts reached');
+        }
+
+        if (callbacksRef.current.onError) {
+          callbacksRef.current.onError(new Error('SSE connection error'));
         }
       };
 
@@ -93,67 +154,76 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
       eventSource.addEventListener('snapshot', (e) => {
         const data = JSON.parse(e.data);
         setLastEvent({ event: 'snapshot', data, timestamp: new Date().toISOString() });
-        if (onSnapshot) onSnapshot(data);
+        if (callbacksRef.current.onSnapshot) callbacksRef.current.onSnapshot(data);
       });
 
       // Rework events
       eventSource.addEventListener('reworkQueued', (e) => {
         const data = JSON.parse(e.data);
         setLastEvent({ event: 'reworkQueued', data, timestamp: new Date().toISOString() });
-        if (onReworkQueued) onReworkQueued(data);
+        if (callbacksRef.current.onReworkQueued) callbacksRef.current.onReworkQueued(data);
       });
 
       eventSource.addEventListener('reworkAssigned', (e) => {
         const data = JSON.parse(e.data);
         setLastEvent({ event: 'reworkAssigned', data, timestamp: new Date().toISOString() });
-        if (onReworkAssigned) onReworkAssigned(data);
+        if (callbacksRef.current.onReworkAssigned) callbacksRef.current.onReworkAssigned(data);
       });
 
       eventSource.addEventListener('reworkCompleted', (e) => {
         const data = JSON.parse(e.data);
         setLastEvent({ event: 'reworkCompleted', data, timestamp: new Date().toISOString() });
-        if (onReworkCompleted) onReworkCompleted(data);
+        if (callbacksRef.current.onReworkCompleted) callbacksRef.current.onReworkCompleted(data);
       });
 
       eventSource.addEventListener('reworkReEntered', (e) => {
         const data = JSON.parse(e.data);
         setLastEvent({ event: 'reworkReEntered', data, timestamp: new Date().toISOString() });
-        if (onReworkReEntered) onReworkReEntered(data);
+        if (callbacksRef.current.onReworkReEntered) callbacksRef.current.onReworkReEntered(data);
       });
 
       eventSource.addEventListener('reworkQuarantined', (e) => {
         const data = JSON.parse(e.data);
         setLastEvent({ event: 'reworkQuarantined', data, timestamp: new Date().toISOString() });
-        if (onReworkQuarantined) onReworkQuarantined(data);
+        if (callbacksRef.current.onReworkQuarantined) callbacksRef.current.onReworkQuarantined(data);
       });
 
       eventSource.addEventListener('reworkCancelled', (e) => {
         const data = JSON.parse(e.data);
         setLastEvent({ event: 'reworkCancelled', data, timestamp: new Date().toISOString() });
-        if (onReworkCancelled) onReworkCancelled(data);
+        if (callbacksRef.current.onReworkCancelled) callbacksRef.current.onReworkCancelled(data);
       });
 
       eventSourceRef.current = eventSource;
     } catch (error) {
       console.error('Error setting up rework SSE connection:', error);
-      if (onError) {
-        onError(error as Error);
+      isConnectingRef.current = false;
+      if (callbacksRef.current.onError) {
+        callbacksRef.current.onError(error as Error);
       }
     }
-  }, [enabled, onReworkQueued, onReworkAssigned, onReworkCompleted, onReworkReEntered, onReworkQuarantined, onReworkCancelled, onSnapshot, onError]);
+  }, [enabled]);
 
   const disconnect = useCallback(() => {
+    console.log('Disconnecting from rework SSE...');
+    
+    // Clear any pending reconnection
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;
     }
 
+    // Close the EventSource connection
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
       eventSourceRef.current = null;
       setIsConnected(false);
       console.log('Rework SSE connection closed');
     }
+
+    // Reset flags
+    isConnectingRef.current = false;
+    reconnectAttempts.current = 0;
   }, []);
 
   useEffect(() => {
@@ -166,7 +236,8 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
     return () => {
       disconnect();
     };
-  }, [enabled, connect, disconnect]);
+    // Only reconnect when enabled changes, not when connect/disconnect change
+  }, [enabled]);
 
   return {
     isConnected,

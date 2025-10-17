@@ -21,48 +21,62 @@ const logger = new ManufacturingLogger('ReworkRoutes');
  * Get rework queue with filtering and pagination
  */
 router.get('/queue', authenticateToken, asyncHandler(async (req, res) => {
-  logger.info('GET /rework/queue', { userId: req.user?.id });
+  try {
+    logger.info('GET /rework/queue', { userId: req.user?.id });
 
-  const {
-    status,
-    category,
-    priority,
-    line,
-    limit = 50,
-    offset = 0
-  } = req.query;
+    const {
+      status,
+      category,
+      priority,
+      line,
+      limit = 50,
+      offset = 0
+    } = req.query;
 
-  // Parse status array if provided as comma-separated string
-  const statusArray = status ? 
-    (Array.isArray(status) ? status : status.split(',')) : 
-    ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'];
+    // Parse status array if provided as comma-separated string
+    const statusArray = status ? 
+      (Array.isArray(status) ? status : status.split(',')) : 
+      ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'];
 
-  const filters = {
-    status: statusArray,
-    category: category || null,
-    priority: priority ? parseInt(priority) : null,
-    line: line || null,
-    limit: parseInt(limit),
-    offset: parseInt(offset)
-  };
+    const filters = {
+      status: statusArray,
+      category: category || null,
+      priority: priority ? parseInt(priority) : null,
+      line: line || null,
+      limit: parseInt(limit),
+      offset: parseInt(offset)
+    };
 
-  const queue = await workflowRoutingService.getReworkQueue(filters);
+    const queue = await workflowRoutingService.getReworkQueue(filters);
 
-  res.json({
-    success: true,
-    data: queue,
-    metadata: {
-      count: queue.length,
-      limit: filters.limit,
-      offset: filters.offset,
-      filters: {
-        status: statusArray,
-        category,
-        priority,
-        line
+    res.json({
+      success: true,
+      data: queue,
+      metadata: {
+        count: queue.length,
+        limit: filters.limit,
+        offset: filters.offset,
+        filters: {
+          status: statusArray,
+          category,
+          priority,
+          line
+        }
       }
-    }
-  });
+    });
+  } catch (error) {
+    logger.error('Error fetching rework queue', { error: error.message, stack: error.stack });
+    
+    // Return empty queue on error
+    res.json({
+      success: true,
+      data: [],
+      metadata: {
+        count: 0,
+        error: 'Failed to load rework queue'
+      }
+    });
+  }
 }));
 
 /**
@@ -316,71 +330,101 @@ router.get('/stats', authenticateToken, authorizeRole(['QC_MANAGER', 'SYSTEM_ADM
       category
     } = req.query;
 
-    // Get failure statistics
-    const failureStats = await failureClassificationService.getFailureStatistics();
+    try {
+      // Get failure statistics
+      const failureStats = await failureClassificationService.getFailureStatistics();
 
-    // Get cycle statistics
-    const cycleStats = await processCycleTracker.getCycleStatistics({
-      startDate: startDate || null,
-      endDate: endDate || null,
-      cycleType: 'REWORK'
-    });
+      // Get cycle statistics
+      const cycleStats = await processCycleTracker.getCycleStatistics({
+        startDate: startDate || null,
+        endDate: endDate || null,
+        cycleType: 'REWORK'
+      });
 
-    // Get action statistics
-    const actionStats = await reworkActionLogger.getActionStatistics({
-      startDate: startDate || null,
-      endDate: endDate || null
-    });
+      // Get action statistics
+      const actionStats = await reworkActionLogger.getActionStatistics({
+        startDate: startDate || null,
+        endDate: endDate || null
+      });
 
-    // Get re-entry statistics
-    const reEntryStats = await reEntryEngine.getReEntryStatistics();
+      // Get re-entry statistics
+      const reEntryStats = await reEntryEngine.getReEntryStatistics();
 
-    // Get current queue metrics
-    const queueMetrics = await workflowRoutingService.getReworkQueue({
-      status: ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'],
-      line: line || null,
-      limit: 1000
-    });
+      // Get current queue metrics
+      const queueMetrics = await workflowRoutingService.getReworkQueue({
+        status: ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'],
+        line: line || null,
+        limit: 1000
+      });
 
-    const stats = {
-      failure: {
-        byCategory: failureStats,
-        total: failureStats.reduce((sum, s) => sum + parseInt(s.count), 0)
-      },
-      cycles: {
-        statistics: cycleStats.statistics,
-        filters: cycleStats.filters
-      },
-      actions: {
-        statistics: actionStats.statistics,
-        total: actionStats.statistics.reduce((sum, s) => sum + parseInt(s.count), 0)
-      },
-      reEntry: reEntryStats,
-      currentQueue: {
-        total: queueMetrics.length,
-        byPriority: {
-          high: queueMetrics.filter(q => q.priority >= 8).length,
-          medium: queueMetrics.filter(q => q.priority >= 4 && q.priority < 8).length,
-          low: queueMetrics.filter(q => q.priority < 4).length
+      const stats = {
+        failure: {
+          byCategory: failureStats,
+          total: failureStats.reduce((sum, s) => sum + parseInt(s.count), 0)
         },
-        byCategory: category ? queueMetrics.length : {
-          COSMETIC: queueMetrics.filter(q => q.failure_category === 'COSMETIC').length,
-          FUNCTIONAL: queueMetrics.filter(q => q.failure_category === 'FUNCTIONAL').length,
-          ELECTRICAL: queueMetrics.filter(q => q.failure_category === 'ELECTRICAL').length,
-          STRUCTURAL: queueMetrics.filter(q => q.failure_category === 'STRUCTURAL').length
+        cycles: {
+          statistics: cycleStats.statistics,
+          filters: cycleStats.filters
+        },
+        actions: {
+          statistics: actionStats.statistics,
+          total: actionStats.statistics.reduce((sum, s) => sum + parseInt(s.count), 0)
+        },
+        reEntry: reEntryStats,
+        currentQueue: {
+          total: queueMetrics.length,
+          byPriority: {
+            high: queueMetrics.filter(q => q.priority >= 8).length,
+            medium: queueMetrics.filter(q => q.priority >= 4 && q.priority < 8).length,
+            low: queueMetrics.filter(q => q.priority < 4).length
+          },
+          byCategory: category ? queueMetrics.length : {
+            COSMETIC: queueMetrics.filter(q => q.failure_category === 'COSMETIC').length,
+            FUNCTIONAL: queueMetrics.filter(q => q.failure_category === 'FUNCTIONAL').length,
+            ELECTRICAL: queueMetrics.filter(q => q.failure_category === 'ELECTRICAL').length,
+            STRUCTURAL: queueMetrics.filter(q => q.failure_category === 'STRUCTURAL').length
+          }
         }
-      }
-    };
+      };
 
-    res.json({
-      success: true,
-      data: stats,
-      metadata: {
-        generated: new Date().toISOString(),
-        dateRange: { startDate, endDate },
-        filters: { line, category }
-      }
-    });
+      res.json({
+        success: true,
+        data: stats,
+        metadata: {
+          generated: new Date().toISOString(),
+          dateRange: { startDate, endDate },
+          filters: { line, category }
+        }
+      });
+    } catch (error) {
+      logger.error('Error fetching rework stats', { 
+        error: error.message, 
+        stack: error.stack,
+        userId: req.user?.id 
+      });
+      
+      // Return empty stats on error instead of crashing
+      res.json({
+        success: true,
+        data: {
+          failure: { byCategory: [], total: 0 },
+          cycles: { statistics: [], filters: {} },
+          actions: { statistics: [], total: 0 },
+          reEntry: {},
+          currentQueue: {
+            total: 0,
+            byPriority: { high: 0, medium: 0, low: 0 },
+            byCategory: { COSMETIC: 0, FUNCTIONAL: 0, ELECTRICAL: 0, STRUCTURAL: 0 }
+          }
+        },
+        metadata: {
+          generated: new Date().toISOString(),
+          dateRange: { startDate, endDate },
+          filters: { line, category },
+          error: 'Failed to load statistics'
+        }
+      });
+    }
   })
 );
 
@@ -683,96 +727,174 @@ router.get('/station/:stationId/checklist', authenticateToken, asyncHandler(asyn
  * Server-Sent Events stream for real-time rework queue updates
  * @access Private (All authenticated users)
  */
-router.get('/events', authenticateToken, asyncHandler(async (req, res) => {
-  logger.info('SSE connection established', { userId: req.user?.id });
+router.get('/events', authenticateToken, async (req, res) => {
+  const userId = req.user?.id;
+  let heartbeat = null;
+  let cleanupPerformed = false;
 
-  // Set SSE headers
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders?.();
-
-  const sendEvent = (event, data) => {
-    res.write(`event: ${event}\n`);
-    res.write(`data: ${JSON.stringify(data)}\n\n`);
-  };
-
-  // Heartbeat to keep connection alive (every 25 seconds)
-  const heartbeat = setInterval(() => {
-    sendEvent('heartbeat', { timestamp: new Date().toISOString() });
-  }, 25000);
-
-  // Event handlers for rework events
-  const onPanelReworked = (payload) => {
-    logger.debug('SSE: panelReworked', payload);
-    sendEvent('reworkQueued', payload);
-  };
-
-  const onReworkAssigned = (payload) => {
-    logger.debug('SSE: reworkAssigned', payload);
-    sendEvent('reworkAssigned', payload);
-  };
-
-  const onReworkCompleted = (payload) => {
-    logger.debug('SSE: reworkCompleted', payload);
-    sendEvent('reworkCompleted', payload);
-  };
-
-  const onPanelReEntered = (payload) => {
-    logger.debug('SSE: panelReEntered', payload);
-    sendEvent('reworkReEntered', payload);
-  };
-
-  const onPanelQuarantined = (payload) => {
-    logger.debug('SSE: panelQuarantined', payload);
-    sendEvent('reworkQuarantined', payload);
-  };
-
-  const onReworkCancelled = (payload) => {
-    logger.debug('SSE: reworkCancelled', payload);
-    sendEvent('reworkCancelled', payload);
-  };
-
-  // Subscribe to workflowRoutingService events
-  workflowRoutingService.on('panelReworked', onPanelReworked);
-  workflowRoutingService.on('reworkAssigned', onReworkAssigned);
-  workflowRoutingService.on('reworkCompleted', onReworkCompleted);
-  workflowRoutingService.on('panelReEntered', onPanelReEntered);
-  workflowRoutingService.on('panelQuarantined', onPanelQuarantined);
-  workflowRoutingService.on('reworkCancelled', onReworkCancelled);
-
-  // Send initial snapshot of current queue
   try {
-    const queueSnapshot = await workflowRoutingService.getReworkQueue({
-      status: ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'],
-      limit: 100,
-      offset: 0
-    });
+    logger.info('SSE connection established', { userId });
 
-    sendEvent('snapshot', {
-      queue: queueSnapshot,
-      timestamp: new Date().toISOString()
-    });
-  } catch (err) {
-    logger.error('Error sending SSE snapshot', err);
+    // Mark this as SSE to prevent performance middleware from interfering
+    res.isSSE = true;
+    res.sseEnded = false;
+
+    // Set SSE headers
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering
+    
+    // Important: Flush headers to establish connection
+    if (res.flushHeaders) {
+      res.flushHeaders();
+    }
+
+    const sendEvent = (event, data) => {
+      if (cleanupPerformed || res.writableEnded) {
+        return false;
+      }
+      try {
+        res.write(`event: ${event}\n`);
+        res.write(`data: ${JSON.stringify(data)}\n\n`);
+        return true;
+      } catch (writeError) {
+        logger.debug('Error writing SSE event', { event, error: writeError.message });
+        return false;
+      }
+    };
+
+    // Heartbeat to keep connection alive (every 25 seconds)
+    heartbeat = setInterval(() => {
+      const sent = sendEvent('heartbeat', { timestamp: new Date().toISOString() });
+      if (!sent) {
+        clearInterval(heartbeat);
+      }
+    }, 25000);
+
+    // Event handlers for rework events
+    const onPanelReworked = (payload) => {
+      logger.debug('SSE: panelReworked', payload);
+      sendEvent('reworkQueued', payload);
+    };
+
+    const onReworkAssigned = (payload) => {
+      logger.debug('SSE: reworkAssigned', payload);
+      sendEvent('reworkAssigned', payload);
+    };
+
+    const onReworkCompleted = (payload) => {
+      logger.debug('SSE: reworkCompleted', payload);
+      sendEvent('reworkCompleted', payload);
+    };
+
+    const onPanelReEntered = (payload) => {
+      logger.debug('SSE: panelReEntered', payload);
+      sendEvent('reworkReEntered', payload);
+    };
+
+    const onPanelQuarantined = (payload) => {
+      logger.debug('SSE: panelQuarantined', payload);
+      sendEvent('reworkQuarantined', payload);
+    };
+
+    const onReworkCancelled = (payload) => {
+      logger.debug('SSE: reworkCancelled', payload);
+      sendEvent('reworkCancelled', payload);
+    };
+
+    // Cleanup function
+    const cleanup = () => {
+      if (cleanupPerformed) {
+        return;
+      }
+      
+      cleanupPerformed = true;
+      logger.info('SSE connection cleanup', { userId });
+      
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
+      
+      // Remove all event listeners
+      try {
+        workflowRoutingService.off('panelReworked', onPanelReworked);
+        workflowRoutingService.off('reworkAssigned', onReworkAssigned);
+        workflowRoutingService.off('reworkCompleted', onReworkCompleted);
+        workflowRoutingService.off('panelReEntered', onPanelReEntered);
+        workflowRoutingService.off('panelQuarantined', onPanelQuarantined);
+        workflowRoutingService.off('reworkCancelled', onReworkCancelled);
+      } catch (err) {
+        logger.debug('Error removing event listeners', { error: err.message });
+      }
+      
+      res.sseEnded = true;
+      
+      // End the response if not already ended
+      try {
+        if (!res.writableEnded) {
+          res.end();
+        }
+      } catch (err) {
+        logger.debug('SSE end: response already closed', { error: err.message });
+      }
+    };
+
+    // Subscribe to workflowRoutingService events
+    workflowRoutingService.on('panelReworked', onPanelReworked);
+    workflowRoutingService.on('reworkAssigned', onReworkAssigned);
+    workflowRoutingService.on('reworkCompleted', onReworkCompleted);
+    workflowRoutingService.on('panelReEntered', onPanelReEntered);
+    workflowRoutingService.on('panelQuarantined', onPanelQuarantined);
+    workflowRoutingService.on('reworkCancelled', onReworkCancelled);
+
+    // Send initial snapshot of current queue
+    try {
+      const queueSnapshot = await workflowRoutingService.getReworkQueue({
+        status: ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'],
+        limit: 100,
+        offset: 0
+      });
+
+      sendEvent('snapshot', {
+        queue: queueSnapshot,
+        timestamp: new Date().toISOString()
+      });
+    } catch (err) {
+      logger.error('Error sending SSE snapshot', { error: err.message, stack: err.stack });
+      // Send empty snapshot on error
+      sendEvent('snapshot', {
+        queue: [],
+        timestamp: new Date().toISOString(),
+        error: 'Failed to load initial data'
+      });
+    }
+
+    // Handle client disconnect - register ONCE
+    req.on('close', cleanup);
+    req.on('error', cleanup);
+    res.on('close', cleanup);
+
+  } catch (error) {
+    logger.error('Fatal error in SSE endpoint', { error: error.message, stack: error.stack });
+    
+    // Cleanup if error occurred
+    if (heartbeat) {
+      clearInterval(heartbeat);
+    }
+    
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'SSE connection failed' });
+    } else if (!res.writableEnded) {
+      try {
+        res.end();
+      } catch (e) {
+        // Ignore
+      }
+    }
   }
-
-  // Cleanup on client disconnect
-  req.on('close', () => {
-    logger.info('SSE connection closed', { userId: req.user?.id });
-    
-    clearInterval(heartbeat);
-    
-    workflowRoutingService.off('panelReworked', onPanelReworked);
-    workflowRoutingService.off('reworkAssigned', onReworkAssigned);
-    workflowRoutingService.off('reworkCompleted', onReworkCompleted);
-    workflowRoutingService.off('panelReEntered', onPanelReEntered);
-    workflowRoutingService.off('panelQuarantined', onPanelQuarantined);
-    workflowRoutingService.off('reworkCancelled', onReworkCancelled);
-    
-    res.end();
-  });
-}));
+});
 
 export default router;
 

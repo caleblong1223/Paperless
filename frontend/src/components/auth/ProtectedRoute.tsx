@@ -64,7 +64,12 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   // Check role requirement
   if (requiredRole && !hasRole(requiredRole)) {
-    // Redirect to unauthorized page or dashboard
+    console.log('ProtectedRoute: Role check failed', {
+      userRole: user.role,
+      requiredRole,
+      path: location.pathname
+    });
+    // Redirect to unauthorized page
     return <Navigate to="/unauthorized" replace />;
   }
 

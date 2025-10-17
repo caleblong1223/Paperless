@@ -161,6 +161,18 @@ export const authorizeRole = (...allowedRoles) => {
         });
       }
 
+      // SYSTEM_ADMIN has access to everything
+      if (req.user.role === 'SYSTEM_ADMIN') {
+        manufacturingLogger.debug('System admin access granted', {
+          userId: req.user.id,
+          username: req.user.username,
+          role: req.user.role,
+          path: req.path,
+          category: 'authorization'
+        });
+        return next();
+      }
+
       if (!allowedRoles.includes(req.user.role)) {
         manufacturingLogger.warn('Unauthorized role access attempt', {
           userId: req.user.id,

@@ -50,17 +50,17 @@ export const barcodeFormatValidation = (req, res, next) => {
       });
     }
 
-    // Validate barcode format using regex
-    const barcodeRegex = /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/;
+    // Validate barcode format using regex - Updated to support 4-6 character sequences
+    const barcodeRegex = /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/;
     if (!barcodeRegex.test(barcode)) {
       return res.status(400).json({
         success: false,
         error: 'Invalid barcode format',
         code: 'BARCODE_INVALID_FORMAT',
         details: {
-          expected: 'CRSYYFBPP#####',
+          expected: 'CRSYYFBPP##### (4-6 character sequence, alphanumeric)',
           actual: barcode,
-          explanation: 'CRS=Crossroads Solar, YY=Year, F=Frame type, B=Backsheet type, PP=Panel type, #####=Sequence'
+          explanation: 'CRS=Crossroads Solar, YY=Year, F=Frame type, B=Backsheet type, PP=Panel type, #####=Sequence (4-6 chars)'
         },
         timestamp: new Date().toISOString()
       });
@@ -88,14 +88,16 @@ export const barcodeFormatValidation = (req, res, next) => {
       }
     }
     
-    if (!panelType || sequenceNumber.length !== 5) {
+    if (!panelType || sequenceNumber.length < 4 || sequenceNumber.length > 6) {
       return res.status(400).json({
         success: false,
         error: 'Invalid panel type or sequence format',
         code: 'BARCODE_INVALID_PANEL_SEQUENCE',
         details: {
-          expected: 'Valid panel type (36/40/60/72/144) followed by 5-digit sequence',
-          actual: remainingPart
+          expected: 'Valid panel type (36/40/60/72/144) followed by 4-6 character alphanumeric sequence',
+          actual: remainingPart,
+          panelType: panelType || 'not found',
+          sequenceLength: sequenceNumber.length
         },
         timestamp: new Date().toISOString()
       });
@@ -185,16 +187,18 @@ export const barcodeFormatValidation = (req, res, next) => {
       });
     }
 
-    // Validate sequence number (must be 1-99999)
-    const sequence = parseInt(components.sequence);
-    if (isNaN(sequence) || sequence < 1 || sequence > 99999) {
+    // Validate sequence number - extract numeric portion from alphanumeric sequence
+    // For alphanumeric sequences like "A00224", extract "00224" → 224
+    const sequenceNumeric = parseInt(components.sequence.replace(/^[A-Z]+/, ''));
+    if (isNaN(sequenceNumeric) || sequenceNumeric < 1 || sequenceNumeric > 999999) {
       return res.status(400).json({
         success: false,
         error: 'Invalid sequence number',
         code: 'BARCODE_INVALID_SEQUENCE',
         details: {
-          expected: '1-99999',
-          actual: sequence
+          expected: '1-999999 (alphanumeric format supported)',
+          actual: components.sequence,
+          numericValue: sequenceNumeric
         },
         timestamp: new Date().toISOString()
       });

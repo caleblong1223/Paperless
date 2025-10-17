@@ -197,6 +197,14 @@ class DatabaseManager {
 
   // Execute query with error handling and logging
   async query(text, params = []) {
+    // Check if pool is initialized
+    if (!this.pool || !this.isConnected) {
+      const error = new Error('Database connection not available');
+      error.code = 'DB_NOT_CONNECTED';
+      console.error('❌ Query failed: Database not connected');
+      throw error;
+    }
+
     const start = Date.now();
     try {
       const result = await this.pool.query(text, params);
@@ -251,6 +259,11 @@ class DatabaseManager {
 
   // Get a client for transactions
   async getClient() {
+    if (!this.pool || !this.isConnected) {
+      const error = new Error('Database connection not available for transaction');
+      error.code = 'DB_NOT_CONNECTED';
+      throw error;
+    }
     return await this.pool.connect();
   }
 

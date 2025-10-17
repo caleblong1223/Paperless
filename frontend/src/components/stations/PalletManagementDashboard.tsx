@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
-import apiClient from '../../services/apiClient.js';
+import apiClient from '../../services/apiClient';
 import { 
   CubeIcon,
   DocumentTextIcon,
@@ -213,7 +213,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
           <h2 className="text-lg font-semibold text-gray-900">Pallet Management</h2>
           <div className="flex space-x-3">
             <Button
-              variant="outline"
+              variant="secondary"
               title="Refresh the pallet list to get the latest data"
               onClick={loadPallets}
               disabled={isLoading}
@@ -222,7 +222,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
               {isLoading ? 'Loading...' : 'Refresh'}
             </Button>
             <Button
-              variant="outline"
+              variant="secondary"
               title="Automatically generate new pallets based on manufacturing orders"
               onClick={triggerAutomaticGeneration}
             >
@@ -230,7 +230,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
               Auto Generate
             </Button>
             <Button
-              variant="outline"
+              variant="secondary"
               title="Create a new pallet for an existing manufacturing order"
               onClick={() => setShowCreateModal(true)}
             >
@@ -296,7 +296,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                   <td className="py-3 px-4">
                     <div className="flex space-x-2">
                       <Button
-                        variant="outline"
+                        variant="secondary"
                         size="sm"
                         title="View pallet details and information"
                         onClick={() => {
@@ -307,7 +307,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                         <EyeIcon className="h-4 w-4" />
                       </Button>
                       <Button
-                        variant="outline"
+                        variant="secondary"
                         size="sm"
                         title="Generate and download pallet sheet"
                         onClick={() => generatePalletSheet(pallet.id)}
@@ -526,7 +526,7 @@ function ManualPalletCreationModal({
         <div className="flex space-x-3 pt-4">
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             onClick={onClose}
             className="flex-1"
             disabled={isCreating}
@@ -629,7 +629,7 @@ function CreateManufacturingOrderModal({
               />
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 onClick={() => {
                   const now = new Date();
@@ -684,7 +684,7 @@ function CreateManufacturingOrderModal({
           <div className="flex space-x-3 pt-4">
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               onClick={onClose}
               className="flex-1"
               disabled={isCreating}

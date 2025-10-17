@@ -422,6 +422,11 @@ export function performanceMonitoringMiddleware() {
     const originalEnd = res.end;
     
     res.end = function(...args) {
+      // Skip performance tracking for SSE connections
+      if (res.isSSE || res.sseEnded) {
+        return originalEnd.apply(this, args);
+      }
+      
       const responseTime = Date.now() - startTime;
       
       // Record metrics
@@ -433,9 +438,15 @@ export function performanceMonitoringMiddleware() {
         ip: req.ip
       });
 
-      // Add performance headers
-      res.setHeader('X-Response-Time', `${responseTime}ms`);
-      res.setHeader('X-Cache-Status', req.cacheHit ? 'HIT' : 'MISS');
+      // Add performance headers (only if headers not sent)
+      try {
+        if (!res.headersSent) {
+          res.setHeader('X-Response-Time', `${responseTime}ms`);
+          res.setHeader('X-Cache-Status', req.cacheHit ? 'HIT' : 'MISS');
+        }
+      } catch (err) {
+        // Headers already sent, skip
+      }
       
       // Log slow requests
       if (responseTime > 1000) {

@@ -28,14 +28,14 @@ const modalVariants = cva(
 );
 
 const modalContentVariants = cva(
-  'bg-white rounded-lg shadow-xl border border-gray-200 w-full max-h-full overflow-hidden',
+  'bg-white rounded-lg shadow-xl border border-gray-200 w-full overflow-hidden flex flex-col',
   {
     variants: {
       size: {
-        sm: 'max-w-sm',
-        md: 'max-w-md',
-        lg: 'max-w-lg',
-        xl: 'max-w-2xl',
+        sm: 'max-w-sm max-h-[90vh]',
+        md: 'max-w-md max-h-[90vh]',
+        lg: 'max-w-2xl max-h-[90vh]',
+        xl: 'max-w-7xl max-h-[90vh]',
         full: 'max-w-full h-full rounded-none',
       },
     },
@@ -164,7 +164,7 @@ export const Modal = React.forwardRef<HTMLDivElement, ModalProps>(
           )}
           
           {/* Body */}
-          <div className="p-4">
+          <div className="p-4 overflow-y-auto flex-1">
             {children}
           </div>
         </div>

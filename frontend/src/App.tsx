@@ -31,6 +31,8 @@ const Settings = lazy(() => import('./pages/Settings'))
 const ManualSyncConsole = lazy(() => import('./pages/ManualSyncConsole'))
 const PerformanceMonitoringDashboard = lazy(() => import('./components/PerformanceMonitoringDashboard'))
 const Security = lazy(() => import('./pages/Security'))
+const UserManagement = lazy(() => import('./pages/UserManagement'))
+const BarcodeAuditLog = lazy(() => import('./pages/BarcodeAuditLog'))
 
 // Auth Pages
 const AuthStatus = lazy(() => import('./components/auth/AuthStatus'))
@@ -78,7 +80,6 @@ function App() {
           <Layout>
             <Suspense fallback={<PageLoading />}>
               <Routes>
-                {/* Default route redirects to station panel */}
                 <Route 
                   path="/" 
                   element={
@@ -92,7 +93,7 @@ function App() {
                 <Route 
                   path="/station-1" 
                   element={
-                    <ProtectedRoute requiredPermission="scan_panels">
+                    <ProtectedRoute requiredStationAccess={1}>
                       <StationOne />
                     </ProtectedRoute>
                   } 
@@ -100,7 +101,7 @@ function App() {
                 <Route 
                   path="/station-2" 
                   element={
-                    <ProtectedRoute requiredPermission="scan_panels">
+                    <ProtectedRoute requiredStationAccess={2}>
                       <Station2 />
                     </ProtectedRoute>
                   } 
@@ -108,7 +109,7 @@ function App() {
                 <Route 
                   path="/station-3" 
                   element={
-                    <ProtectedRoute requiredPermission="scan_panels">
+                    <ProtectedRoute requiredStationAccess={3}>
                       <Station3 />
                     </ProtectedRoute>
                   } 
@@ -116,7 +117,7 @@ function App() {
                 <Route 
                   path="/station-4" 
                   element={
-                    <ProtectedRoute requiredPermission="scan_panels">
+                    <ProtectedRoute requiredStationAccess={4}>
                       <Station4 />
                     </ProtectedRoute>
                   } 
@@ -132,17 +133,13 @@ function App() {
                 <Route 
                   path="/scan" 
                   element={
-                    <ProtectedRoute requiredPermission="scan_panels">
-                      <PanelScan />
-                    </ProtectedRoute>
+                    <PanelScan />
                   } 
                 />
                 <Route 
                   path="/rework-station" 
                   element={
-                    <ProtectedRoute requiredPermission="scan_panels">
-                      <ReworkStation />
-                    </ProtectedRoute>
+                    <ReworkStation />
                   } 
                 />
                 <Route 
@@ -158,7 +155,7 @@ function App() {
                 <Route 
                   path="/admin" 
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <Dashboard />
                     </ProtectedRoute>
                   } 
@@ -166,7 +163,7 @@ function App() {
                 <Route 
                   path="/admin/dashboard" 
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <Dashboard />
                     </ProtectedRoute>
                   } 
@@ -174,7 +171,7 @@ function App() {
                 <Route 
                   path="/admin/manufacturing-orders" 
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <ManufacturingOrders />
                     </ProtectedRoute>
                   } 
@@ -182,7 +179,7 @@ function App() {
                 <Route 
                   path="/admin/pallet-management" 
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <PalletManagement />
                     </ProtectedRoute>
                   } 
@@ -190,7 +187,7 @@ function App() {
                 <Route 
                   path="/admin/inspections" 
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <Inspections />
                     </ProtectedRoute>
                   } 
@@ -198,7 +195,7 @@ function App() {
                 <Route 
                   path="/admin/settings" 
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <Settings />
                     </ProtectedRoute>
                   } 
@@ -206,7 +203,7 @@ function App() {
                 <Route 
                   path="/admin/manual-sync" 
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <ManualSyncConsole />
                     </ProtectedRoute>
                   } 
@@ -214,7 +211,7 @@ function App() {
                 <Route 
                   path="/admin/performance" 
                   element={
-                    <ProtectedRoute requiredRole="SYSTEM_ADMIN">
+                    <ProtectedRoute requiredRole="SYSTEM_ADMIN" fallbackPath="/admin/login">
                       <PerformanceMonitoringDashboard />
                     </ProtectedRoute>
                   } 
@@ -222,7 +219,7 @@ function App() {
                 <Route
                   path="/admin/security"
                   element={
-                    <ProtectedRoute requiredRole="SYSTEM_ADMIN">
+                    <ProtectedRoute requiredRole="SYSTEM_ADMIN" fallbackPath="/admin/login">
                       <Security />
                     </ProtectedRoute>
                   }
@@ -230,8 +227,24 @@ function App() {
                 <Route
                   path="/admin/rework"
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <ReworkDashboard />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/users"
+                  element={
+                    <ProtectedRoute requiredRole="QC_MANAGER" fallbackPath="/admin/login">
+                      <UserManagement />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/barcode-audit"
+                  element={
+                    <ProtectedRoute requiredRole="QC_MANAGER" fallbackPath="/admin/login">
+                      <BarcodeAuditLog />
                     </ProtectedRoute>
                   }
                 />

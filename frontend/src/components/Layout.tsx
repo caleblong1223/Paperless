@@ -18,15 +18,37 @@ import {
   ArrowRightOnRectangleIcon,
   ChevronDownIcon,
   BuildingOfficeIcon,
-  WrenchScrewdriverIcon
+  WrenchScrewdriverIcon,
+  UserGroupIcon
 } from '@heroicons/react/24/outline'
 
 interface LayoutProps {
   children: ReactNode
 }
 
+interface BaseNavigationItem {
+  name: string
+  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>
+}
+
+interface NavigationItemWithHref extends BaseNavigationItem {
+  href: string
+  submenu?: never
+}
+
+interface NavigationItemWithSubmenu extends BaseNavigationItem {
+  href?: never
+  submenu: Array<{
+    name: string
+    href: string
+    icon: React.ComponentType<React.SVGProps<SVGSVGElement>>
+  }>
+}
+
+type NavigationItem = NavigationItemWithHref | NavigationItemWithSubmenu
+
 // Station Panel Navigation
-const stationNavigation = [
+const stationNavigation: NavigationItem[] = [
   { name: 'Station 1', href: '/station-1', icon: QrCodeIcon },
   { name: 'Station 2', href: '/station-2', icon: CubeIcon },
   { name: 'Station 3', href: '/station-3', icon: QrCodeIcon },
@@ -37,12 +59,14 @@ const stationNavigation = [
 ]
 
 // Admin Panel Navigation
-const adminNavigation = [
+const adminNavigation: NavigationItem[] = [
   { name: 'Dashboard', href: '/admin/dashboard', icon: HomeIcon },
   { name: 'Rework Dashboard', href: '/admin/rework', icon: WrenchScrewdriverIcon },
   { name: 'Manufacturing Orders', href: '/admin/manufacturing-orders', icon: ClipboardDocumentCheckIcon },
   { name: 'Pallet Management', href: '/admin/pallet-management', icon: Squares2X2Icon },
   { name: 'Inspections', href: '/admin/inspections', icon: ClipboardDocumentCheckIcon },
+  { name: 'Barcode Audit Log', href: '/admin/barcode-audit', icon: QrCodeIcon },
+  { name: 'User Management', href: '/admin/users', icon: UserGroupIcon },
   { 
     name: 'Settings', 
     icon: Cog6ToothIcon,
@@ -63,9 +87,52 @@ export default function Layout({ children }: LayoutProps) {
   const [stationsSubmenuOpen, setStationsSubmenuOpen] = useState(false)
   const [settingsSubmenuOpen, setSettingsSubmenuOpen] = useState(false)
 
-  // Determine which navigation to show based on the current path
+  // Determine which navigation to show based on the current path AND user role
   const isAdminPanel = location.pathname.startsWith('/admin')
-  const navigation = isAdminPanel ? adminNavigation : stationNavigation
+  const hasAdminRole = user?.role === 'PRODUCTION_SUPERVISOR' || user?.role === 'QC_MANAGER' || user?.role === 'SYSTEM_ADMIN'
+  
+  // Filter station navigation based on user's station assignments
+  const filteredStationNavigation = React.useMemo(() => {
+    if (!user) return [];
+    
+    // Admin roles see all navigation
+    if (hasAdminRole) return stationNavigation;
+    
+    // Filter for station inspectors based on assignments
+    if (user.role === 'STATION_INSPECTOR') {
+      const assignments = Array.isArray(user.station_assignments) 
+        ? user.station_assignments 
+        : [];
+      
+      return stationNavigation.filter(item => {
+        // Only filter items with href (regular navigation items)
+        if (!('href' in item) || !item.href) return false;
+        
+        // Always show Rework Station and Scan Panel
+        if (item.href === '/rework-station' || item.href === '/scan') {
+          return true;
+        }
+        
+        // Show Pallet Manager only for supervisors and above
+        if (item.href === '/pallet-manager') {
+          return false;
+        }
+        
+        // Filter stations based on assignments
+        if (item.href.startsWith('/station-')) {
+          const stationNumber = parseInt(item.href.replace('/station-', ''));
+          return assignments.includes(stationNumber);
+        }
+        
+        return true;
+      });
+    }
+    
+    return stationNavigation;
+  }, [user, hasAdminRole]);
+  
+  // If on admin panel but user doesn't have admin role, they shouldn't see admin nav
+  const navigation = (isAdminPanel && hasAdminRole) ? adminNavigation : filteredStationNavigation
 
   const handleLogout = async () => {
     try {
@@ -96,6 +163,15 @@ export default function Layout({ children }: LayoutProps) {
     }
     // Redirect to station login for station panel
     return <Navigate to="/login" state={{ from: location }} replace />
+  }
+
+  // Redirect non-admin users away from admin panel
+  if (isAuthenticated && isAdminPanel && !hasAdminRole && location.pathname !== '/unauthorized') {
+    console.log('Layout: Non-admin user attempting to access admin panel, redirecting to unauthorized', {
+      userRole: user?.role,
+      path: location.pathname
+    })
+    return <Navigate to="/unauthorized" replace />
   }
 
   // When not authenticated (e.g., on the login page), hide navigation and header
@@ -162,9 +238,9 @@ export default function Layout({ children }: LayoutProps) {
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 lg:hidden bottom-nav-height shadow-lg z-40">
         <div className="flex h-full overflow-x-auto scrollbar-hide">
           {navigation.map((item) => {
-            if (item.submenu) {
+            if ('submenu' in item && item.submenu) {
               // Handle submenus (stations or settings)
-              const isActive = item.submenu.some(subItem => location.pathname === subItem.href)
+              const isActive = item.submenu.some((subItem) => location.pathname === subItem.href)
               const isStations = item.name === 'Stations'
               const submenuOpen = isStations ? stationsSubmenuOpen : settingsSubmenuOpen
               const setSubmenuOpen = isStations ? setStationsSubmenuOpen : setSettingsSubmenuOpen
@@ -291,9 +367,9 @@ export default function Layout({ children }: LayoutProps) {
                     <li>
                       <ul role="list" className="-mx-2 space-y-1">
                         {navigation.map((item) => {
-                          if (item.submenu) {
+                          if ('submenu' in item && item.submenu) {
                             // Handle submenus (stations or settings)
-                            const isActive = item.submenu.some(subItem => location.pathname === subItem.href)
+                            const isActive = item.submenu.some((subItem) => location.pathname === subItem.href)
                             const isStations = item.name === 'Stations'
                             const submenuOpen = isStations ? stationsSubmenuOpen : settingsSubmenuOpen
                             const setSubmenuOpen = isStations ? setStationsSubmenuOpen : setSettingsSubmenuOpen
@@ -417,9 +493,9 @@ export default function Layout({ children }: LayoutProps) {
           <div className="flex-1 px-4 py-4 overflow-y-auto scrollbar-hide">
             <div className="space-y-2">
               {navigation.map((item) => {
-                if (item.submenu) {
+                if ('submenu' in item && item.submenu) {
                   // Handle submenus (stations or settings)
-                            const isActive = item.submenu.some(subItem => location.pathname === subItem.href)
+                            const isActive = item.submenu.some((subItem) => location.pathname === subItem.href)
                             const isStations = item.name === 'Stations'
                             const submenuOpen = isStations ? stationsSubmenuOpen : settingsSubmenuOpen
                             const setSubmenuOpen = isStations ? setStationsSubmenuOpen : setSettingsSubmenuOpen

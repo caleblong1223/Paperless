@@ -17,7 +17,7 @@ const router = express.Router();
  */
 router.get('/users',
   authenticateJWT,
-  authorizeRole(['SYSTEM_ADMIN', 'QC_MANAGER']),
+  authorizeRole('SYSTEM_ADMIN', 'QC_MANAGER'),
   asyncHandler(userManagementController.getAllUsers)
 );
 
@@ -29,7 +29,7 @@ router.get('/users',
  */
 router.get('/users/stats',
   authenticateJWT,
-  authorizeRole(['SYSTEM_ADMIN', 'QC_MANAGER']),
+  authorizeRole('SYSTEM_ADMIN', 'QC_MANAGER'),
   asyncHandler(userManagementController.getUserStats)
 );
 
@@ -42,7 +42,7 @@ router.get('/users/stats',
  */
 router.get('/users/:id',
   authenticateJWT,
-  authorizeRole(['SYSTEM_ADMIN', 'QC_MANAGER']),
+  authorizeRole('SYSTEM_ADMIN', 'QC_MANAGER'),
   asyncHandler(userManagementController.getUserById)
 );
 
@@ -55,7 +55,7 @@ router.get('/users/:id',
  */
 router.post('/users',
   authenticateJWT,
-  authorizeRole(['SYSTEM_ADMIN']),
+  authorizeRole('SYSTEM_ADMIN'),
   asyncHandler(userManagementController.createUser)
 );
 
@@ -69,7 +69,7 @@ router.post('/users',
  */
 router.put('/users/:id',
   authenticateJWT,
-  authorizeRole(['SYSTEM_ADMIN']),
+  authorizeRole('SYSTEM_ADMIN'),
   asyncHandler(userManagementController.updateUser)
 );
 
@@ -83,7 +83,7 @@ router.put('/users/:id',
  */
 router.delete('/users/:id',
   authenticateJWT,
-  authorizeRole(['SYSTEM_ADMIN']),
+  authorizeRole('SYSTEM_ADMIN'),
   asyncHandler(userManagementController.deleteUser)
 );
 
@@ -97,7 +97,7 @@ router.delete('/users/:id',
  */
 router.post('/users/:id/reset-password',
   authenticateJWT,
-  authorizeRole(['SYSTEM_ADMIN']),
+  authorizeRole('SYSTEM_ADMIN'),
   asyncHandler(userManagementController.resetUserPassword)
 );
 

@@ -31,7 +31,7 @@ interface BarcodeProcessResult {
     year: number;
     facility: string;
     panelType: string;
-    powerRating: string;
+    powerRating: string | null;
     sequence: number;
   };
   validation: {
@@ -45,6 +45,12 @@ interface BarcodeProcessResult {
     stationRange: number[];
     isValid: boolean;
   } | null;
+  moData?: {
+    moId: number | null;
+    orderNumber: string | null;
+    targetQuantity: number | null;
+    barcodeStatus: string | null;
+  } | null;
   processedAt: string;
   manufacturing: {
     panelTypeEnum: string | null;
@@ -56,19 +62,32 @@ interface BarcodeProcessResult {
 interface PanelData {
   barcode: string;
   panelType: string;
-  powerRating: string;
+  powerRating: string | null;
   status: string;
-  manufacturingOrder?: string;
+  manufacturingOrder?: string | null;
   lineNumber?: number;
   stationNumber?: number;
   lineName?: string;
   stationRange?: number[];
 }
 
-interface BarcodeScanningError {
-  message: string;
+export class BarcodeScanningError extends Error {
   code: string;
   details?: any;
+
+  constructor(message: string, code: string, details?: any) {
+    super(message);
+    this.name = 'BarcodeScanningError';
+    this.code = code;
+    this.details = details;
+    
+    // Maintains proper stack trace for where error was thrown (only available on V8)
+    // @ts-ignore - captureStackTrace exists on V8 engines
+    if (Error.captureStackTrace) {
+      // @ts-ignore
+      Error.captureStackTrace(this, BarcodeScanningError);
+    }
+  }
 }
 
 export class BarcodeScanningService {
@@ -131,9 +150,9 @@ export class BarcodeScanningService {
       const panelData: PanelData = {
         barcode: result.barcode,
         panelType: result.components.panelType,
-        powerRating: result.components.powerRating,
+        powerRating: result.components.powerRating || null,
         status: 'Ready for Inspection',
-        manufacturingOrder: `MO-${result.components.year}-${result.components.sequence}`,
+        manufacturingOrder: result.moData?.orderNumber || null,
         lineNumber: result.lineAssignment?.lineNumber,
         stationNumber: result.lineAssignment?.stationRange?.[0],
         lineName: result.lineAssignment?.lineName,
@@ -200,8 +219,8 @@ export class BarcodeScanningService {
    * Parse barcode components offline
    */
   private parseBarcodeOffline(barcode: string): any {
-    // CRSYYFBPP##### format parsing (YY, Frame=W|B, Backsheet=T|W|B, PanelType one of 36/40/60/72/144, 5-digit sequence)
-    const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/);
+    // CRSYYFBPP##### format parsing - Updated to support 4-6 alphanumeric sequences
+    const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/);
     if (!match) {
       throw new BarcodeScanningError(
         'Invalid barcode format',
@@ -212,7 +231,8 @@ export class BarcodeScanningService {
 
     const [, yearStr, frame, backsheet, panelType, sequenceStr] = match;
     const year = 2000 + parseInt(yearStr);
-    const sequence = parseInt(sequenceStr);
+    // Extract numeric part from sequence (remove leading letters if any)
+    const sequence = parseInt(sequenceStr.replace(/^[A-Z]+/, '')) || 0;
 
     // Simple power rating heuristic by panel type (placeholder values)
     const powerByType: Record<string, string> = {
@@ -386,13 +406,13 @@ export class BarcodeScanningService {
    * Validate barcode format (client-side validation)
    */
   validateBarcodeFormat(barcode: string): { isValid: boolean; error?: string } {
-    // CRSYYFBPP##### format validation (YY, [WB], [TWB], panel type, 5-digit sequence)
-    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/;
+    // CRSYYFBPP##### format validation - Updated to support 4-6 character sequences
+    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/;
     
     if (!barcodePattern.test(barcode)) {
       return {
         isValid: false,
-        error: 'Invalid barcode format. Expected: CRSYYFBPP#####'
+        error: 'Invalid barcode format. Expected: CRSYYFBPP##### (4-6 digit sequence)'
       };
     }
 
@@ -513,4 +533,4 @@ const barcodeScanningService = new BarcodeScanningService();
 export default barcodeScanningService;
 
 // Export types for use in components
-export type { PanelData, BarcodeScanningError, BarcodeProcessResult };
+export type { PanelData, BarcodeProcessResult };

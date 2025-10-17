@@ -297,11 +297,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
   let panelData;
   try {
     const result = await simplePanelService.createPanelFromBarcode(barcode, {
-      overrides: {
-        wattage_pmax: 300,
-        voc_theoretical: 45.0,
-        isc_theoretical: 9.0
-      },
+      overrides: {},  // Let simplePanelService determine correct values
       metadata: {
         userId: req.user?.id || 'system',
         stationId: stationId
@@ -310,13 +306,82 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
 
     // Extract panel data from the result
     if (result.success && result.panel) {
+      // Query for full MO data - FIRST check mo_barcodes table for correct association
+      let moOrderNumber = 'UNASSIGNED';
+      
+      try {
+        // First, check if this barcode is already associated with a specific MO in mo_barcodes table
+        const barcodeMoQuery = `
+          SELECT mo.order_number, mo.id as mo_id
+          FROM mo_barcodes mb
+          JOIN manufacturing_orders mo ON mb.mo_id = mo.id
+          WHERE mb.barcode = $1 AND mb.deleted_at IS NULL
+          LIMIT 1
+        `;
+        const barcodeMoResult = await db.query(barcodeMoQuery, [barcode]);
+        
+        if (barcodeMoResult.rows.length > 0) {
+          // Barcode is already associated with a specific MO
+          const barcodeMo = barcodeMoResult.rows[0];
+          moOrderNumber = barcodeMo.order_number;
+          
+          // Update the panel with the correct MO
+          await db.query('UPDATE panels SET mo_id = $1 WHERE id = $2', [barcodeMo.mo_id, result.panel.id]);
+          
+          // Update the barcode status to SCANNED
+          await db.query('UPDATE mo_barcodes SET status = $1, panel_id = $2, first_scanned_at = CURRENT_TIMESTAMP WHERE barcode = $3', 
+            ['SCANNED', result.panel.id, barcode]);
+          
+          logger.info('Found correct MO for barcode', { 
+            barcode, 
+            panelId: result.panel.id, 
+            moId: barcodeMo.mo_id, 
+            moOrderNumber 
+          });
+        } else if (result.panel.mo_id) {
+          // Fallback: use the MO from the panel if it exists
+          const moQuery = 'SELECT order_number FROM manufacturing_orders WHERE id = $1';
+          const moResult = await db.query(moQuery, [result.panel.mo_id]);
+          if (moResult.rows.length > 0) {
+            moOrderNumber = moResult.rows[0].order_number;
+          }
+        } else {
+          // Last resort: find a DRAFT or ACTIVE MO for this panel type
+          const activeMoQuery = `
+            SELECT id, order_number 
+            FROM manufacturing_orders 
+            WHERE panel_type = $1 
+            AND status IN ('DRAFT', 'ACTIVE') 
+            AND target_quantity > completed_quantity
+            ORDER BY 
+              CASE status 
+                WHEN 'ACTIVE' THEN 1 
+                WHEN 'DRAFT' THEN 2 
+                ELSE 3 
+              END,
+              created_at DESC 
+            LIMIT 1
+          `;
+          const activeMoResult = await db.query(activeMoQuery, [result.panel.panel_type]);
+          if (activeMoResult.rows.length > 0) {
+            const activeMo = activeMoResult.rows[0];
+            // Update the panel with the active MO
+            await db.query('UPDATE panels SET mo_id = $1 WHERE id = $2', [activeMo.id, result.panel.id]);
+            moOrderNumber = activeMo.order_number;
+            logger.info('Assigned panel to fallback MO', { panelId: result.panel.id, moId: activeMo.id, moOrderNumber });
+          }
+        }
+      } catch (moError) {
+        logger.warn('Failed to process MO assignment', { barcode, panelType: result.panel.panel_type, error: moError.message });
+      }
+      
       panelData = {
         id: result.panel.id,
         barcode: result.panel.barcode,
         panelType: result.panel.panel_type,
         powerRating: result.panel.wattage_pmax + 'W',
-        status: 'SCANNED',
-        manufacturingOrder: result.panel.mo_id ? `MO-${result.panel.mo_id}` : 'UNASSIGNED',
+        status: 'IN_PROGRESS', // Updated to reflect it's now in the workflow
+        manufacturingOrder: moOrderNumber,
         lineNumber: result.panel.line_assignment === 'LINE_1' ? 1 : 2,
         stationNumber: Number(stationId) || 1,
         scannedAt: result.panel.created_at,
@@ -387,6 +452,10 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
       'INITIAL_SCAN'
     );
 
+    // Update panel status to IN_PROGRESS to reflect it's in the queue
+    await db.query('UPDATE panels SET status = $1, current_station_id = $2 WHERE id = $3', 
+      ['IN_PROGRESS', station.id, panelData.id]);
+
     console.log(`[SCAN] Panel ${panelData.id} added to ${station.id} queue`);
   } catch (workflowError) {
     console.warn('[SCAN] Failed to initialize workflow routing:', workflowError.message);
@@ -425,6 +494,20 @@ router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
   
   const existingPanel = existingPanelResult.rows[0];
   
+  // Query for full MO data if mo_id exists
+  let moOrderNumber = 'UNASSIGNED';
+  if (existingPanel.mo_id) {
+    try {
+      const moQuery = 'SELECT order_number FROM manufacturing_orders WHERE id = $1';
+      const moResult = await db.query(moQuery, [existingPanel.mo_id]);
+      if (moResult.rows.length > 0) {
+        moOrderNumber = moResult.rows[0].order_number;
+      }
+    } catch (moError) {
+      logger.warn('Failed to fetch MO order number', { moId: existingPanel.mo_id, error: moError.message });
+    }
+  }
+  
   // Convert to standard panel data format
   const panelData = {
     id: existingPanel.id,
@@ -432,7 +515,7 @@ router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
     panelType: existingPanel.panel_type,
     powerRating: existingPanel.wattage_pmax + 'W',
     status: existingPanel.status || 'SCANNED',
-    manufacturingOrder: existingPanel.mo_id ? `MO-${existingPanel.mo_id}` : 'UNASSIGNED',
+    manufacturingOrder: moOrderNumber,
     lineNumber: existingPanel.line_assignment === 'LINE_1' ? 1 : 2,
     stationNumber: Number(stationId) || 1,
     scannedAt: existingPanel.created_at,

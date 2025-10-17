@@ -14,14 +14,52 @@ export default function StationLogin() {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [showPassword, setShowPassword] = useState(false)
 
-  const { login, isAuthenticated } = useAuth()
+  const { login, isAuthenticated, user, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
-  // Redirect if already authenticated
-  if (isAuthenticated) {
+  // Redirect if already authenticated with appropriate role
+  if (isAuthenticated && user) {
+    // If user is admin trying to access station login, warn them
+    if (user.role === 'PRODUCTION_SUPERVISOR' || user.role === 'QC_MANAGER' || user.role === 'SYSTEM_ADMIN') {
+      // Admin users should use admin panel, not station panel
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 py-12 px-4 sm:px-6 lg:px-8">
+          <div className="max-w-md w-full space-y-4">
+            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-6">
+              <h3 className="text-lg font-semibold text-yellow-800 mb-2">Already Logged In</h3>
+              <p className="text-sm text-yellow-700 mb-4">
+                You are currently logged in as <strong>{user.username}</strong> with <strong>{user.role}</strong> role.
+              </p>
+              <p className="text-sm text-yellow-700 mb-4">
+                Admin users should access the Admin Panel instead of the Station Panel.
+              </p>
+              <div className="space-y-2">
+                <button
+                  onClick={() => navigate('/admin/dashboard')}
+                  className="w-full px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700"
+                >
+                  Go to Admin Panel
+                </button>
+                <button
+                  onClick={async () => {
+                    await logout();
+                    window.location.reload();
+                  }}
+                  className="w-full px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300"
+                >
+                  Logout and Login as Station User
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    
+    // Station users can proceed to station panel
     const from = location.state?.from?.pathname
-    const targetPath = (from && from !== '/' && from !== '/login') ? from : '/station-1'
+    const targetPath = (from && from.startsWith('/station')) ? from : '/station-1'
     return <Navigate to={targetPath} replace />
   }
 

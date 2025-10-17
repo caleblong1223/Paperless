@@ -54,6 +54,21 @@ export class FailureClassificationService {
   }
 
   /**
+   * Safe database query wrapper with null check
+   * @private
+   */
+  async _safeQuery(query, params = []) {
+    if (!this.db || !this.db.isConnected) {
+      logger.warn('Database not connected - query skipped', { query: query.substring(0, 50) });
+      throw new FailureClassificationError(
+        'Database connection not available',
+        'DB_NOT_CONNECTED'
+      );
+    }
+    return await this.db.query(query, params);
+  }
+
+  /**
    * Initialize the service by loading failure reasons into cache
    * @returns {Promise<void>}
    */
@@ -451,7 +466,7 @@ export class FailureClassificationService {
         ORDER BY category, severity DESC, code
       `;
 
-      const result = await this.db.query(query);
+      const result = await this._safeQuery(query);
 
       // Update cache
       this.failureReasonsCache = result.rows;
@@ -503,7 +518,7 @@ export class FailureClassificationService {
         ORDER BY severity DESC, code
       `;
 
-      const result = await this.db.query(query, [category]);
+      const result = await this._safeQuery(query, [category]);
 
       logger.info('Fetched failures by category', { 
         category, 
@@ -560,7 +575,7 @@ export class FailureClassificationService {
         WHERE code = $1 AND is_active = TRUE
       `;
 
-      const result = await this.db.query(query, [code]);
+      const result = await this._safeQuery(query, [code]);
 
       if (result.rows.length === 0) {
         logger.warn('Failure reason not found', { code });
@@ -634,7 +649,7 @@ export class FailureClassificationService {
         RETURNING *
       `;
 
-      const result = await this.db.query(query, values);
+      const result = await this._safeQuery(query, values);
 
       if (result.rows.length === 0) {
         throw new FailureClassificationError(
@@ -695,7 +710,7 @@ export class FailureClassificationService {
         ORDER BY category
       `;
 
-      const result = await this.db.query(query);
+      const result = await this._safeQuery(query);
 
       return result.rows;
 

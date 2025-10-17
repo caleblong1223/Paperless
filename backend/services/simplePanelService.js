@@ -26,10 +26,11 @@ const pool = new pg.Pool({
 
 /**
  * Parse barcode and map to database enum values
+ * Supports 4-6 alphanumeric character sequences
  */
 function parseBarcodeForDatabase(barcode) {
-  // Match pattern: CRS{YY}{F}{B}{PP}{#####}
-  const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/);
+  // Match pattern: CRS{YY}{F}{B}{PP}{#####} where ##### is 4-6 alphanumeric chars
+  const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/);
   
   if (!match) {
     throw new Error(`Invalid barcode format: ${barcode}`);
@@ -65,7 +66,8 @@ function parseBarcodeForDatabase(barcode) {
     backsheet_type: backsheetTypeMap[backsheetCode],
     panel_type,
     line_assignment,
-    sequence_number: parseInt(sequence),
+    // Extract numeric value from alphanumeric sequence (e.g., "A00224" → 224)
+    sequence_number: parseInt(sequence.replace(/^[A-Z]+/, '')),
     raw: { year, frameCode, backsheetCode, panelType, sequence }
   };
 }
@@ -89,6 +91,32 @@ export async function createPanelFromBarcode(barcode, options = {}) {
     const client = await pool.connect();
     
     try {
+      // Query for MO association from mo_barcodes table
+      let moId = overrides.mo_id || null;
+      
+      if (!moId) {
+        const moQuery = `
+          SELECT mo_id FROM mo_barcodes 
+          WHERE barcode = $1 AND deleted_at IS NULL
+          LIMIT 1
+        `;
+        const moResult = await client.query(moQuery, [barcode]);
+        if (moResult.rows.length > 0) {
+          moId = moResult.rows[0].mo_id;
+          logger.info('Found MO for barcode', { barcode, moId });
+        }
+      }
+      
+      // Determine wattage based on panel type
+      const wattageMap = {
+        'TYPE_36': 150,
+        'TYPE_40': 180,
+        'TYPE_60': 300,
+        'TYPE_72': 360,
+        'TYPE_144': 550
+      };
+      const wattage = overrides.wattage_pmax || wattageMap[parsed.panel_type] || 300;
+      
       // Insert panel
       const insertQuery = `
         INSERT INTO panels (
@@ -107,10 +135,10 @@ export async function createPanelFromBarcode(barcode, options = {}) {
         parsed.panel_type,
         parsed.line_assignment,
         'PENDING',
-        overrides.mo_id || null, // NULL if no MO provided
+        moId,
         parsed.frame_type,
         parsed.backsheet_type,
-        overrides.wattage_pmax || 300, // Default wattage
+        wattage,
         overrides.voc_theoretical || 45.0, // Default Voc
         overrides.isc_theoretical || 9.0, // Default Isc
         new Date().toISOString()

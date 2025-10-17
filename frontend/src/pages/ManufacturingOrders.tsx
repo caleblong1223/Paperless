@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
-import { PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon, ClockIcon } from '@heroicons/react/24/outline'
+import { PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon, ClockIcon, QrCodeIcon } from '@heroicons/react/24/outline'
 // @ts-ignore - apiClient is a JavaScript file without type declarations
 import apiClient from '../services/apiClient'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
+import MOBarcodeManagement from '../components/barcode/MOBarcodeManagement'
 
 interface ManufacturingOrder {
   id: number
@@ -37,6 +38,7 @@ export default function ManufacturingOrders() {
   const [isLoading, setIsLoading] = useState(false)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
+  const [showBarcodeManagement, setShowBarcodeManagement] = useState(false)
   const [selectedOrder, setSelectedOrder] = useState<ManufacturingOrder | null>(null)
   const [filterStatus, setFilterStatus] = useState<string>('all')
 
@@ -44,7 +46,7 @@ export default function ManufacturingOrders() {
   const loadOrders = useCallback(async () => {
     try {
       setIsLoading(true)
-      const filters = filterStatus !== 'all' ? { status: filterStatus } : {}
+      const filters = filterStatus !== 'all' ? { status: filterStatus } : undefined
       const response = await apiClient.getManufacturingOrders(filters)
       
       if (response.success && response.data) {
@@ -96,6 +98,11 @@ export default function ManufacturingOrders() {
   const handleEditOrder = (order: ManufacturingOrder) => {
     setSelectedOrder(order)
     setShowEditModal(true)
+  }
+
+  const handleManageBarcodes = (order: ManufacturingOrder) => {
+    setSelectedOrder(order)
+    setShowBarcodeManagement(true)
   }
 
   const handleDeleteOrder = async (orderId: number) => {
@@ -326,20 +333,29 @@ export default function ManufacturingOrders() {
                       {order.createdAt ? new Date(order.createdAt).toLocaleDateString() : 'N/A'}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                      <button
-                        onClick={() => handleEditOrder(order)}
-                        className="text-primary-600 hover:text-primary-900 mr-4"
-                        title="Edit order"
-                      >
-                        <PencilIcon className="h-5 w-5" />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteOrder(order.id)}
-                        className="text-red-600 hover:text-red-900"
-                        title="Delete order"
-                      >
-                        <TrashIcon className="h-5 w-5" />
-                      </button>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          onClick={() => handleManageBarcodes(order)}
+                          className="text-blue-600 hover:text-blue-900"
+                          title="Manage barcodes"
+                        >
+                          <QrCodeIcon className="h-5 w-5" />
+                        </button>
+                        <button
+                          onClick={() => handleEditOrder(order)}
+                          className="text-primary-600 hover:text-primary-900"
+                          title="Edit order"
+                        >
+                          <PencilIcon className="h-5 w-5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteOrder(order.id)}
+                          className="text-red-600 hover:text-red-900"
+                          title="Delete order"
+                        >
+                          <TrashIcon className="h-5 w-5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 )
@@ -377,6 +393,25 @@ export default function ManufacturingOrders() {
           }}
         />
       )}
+
+      {/* Barcode Management Modal */}
+      {showBarcodeManagement && selectedOrder && (
+        <Modal
+          isOpen={showBarcodeManagement}
+          onClose={() => {
+            setShowBarcodeManagement(false)
+            setSelectedOrder(null)
+          }}
+          title={`Barcode Management - ${selectedOrder.orderNumber}`}
+          size="xl"
+        >
+          <MOBarcodeManagement
+            moId={selectedOrder.id}
+            moOrderNumber={selectedOrder.orderNumber}
+            targetQuantity={selectedOrder.targetQuantity}
+          />
+        </Modal>
+      )}
     </div>
   )
 }
@@ -392,6 +427,8 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
   const [orderNumber, setOrderNumber] = useState('')
   const [panelType, setPanelType] = useState('')
   const [targetQuantity, setTargetQuantity] = useState('')
+  const [frameType, setFrameType] = useState('SILVER')
+  const [backsheetType, setBacksheetType] = useState('TRANSPARENT')
   const [isCreating, setIsCreating] = useState(false)
 
   // Auto-generate order number when modal opens
@@ -417,10 +454,16 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
 
     try {
       setIsCreating(true)
+      // Get current year for year_code
+      const currentYear = new Date().getFullYear().toString().slice(-2)
+      
       const response = await apiClient.createManufacturingOrder({
         order_number: orderNumber,
         panel_type: panelType,
         target_quantity: quantity,
+        frame_type: frameType,
+        backsheet_type: backsheetType,
+        year_code: currentYear,
         status: 'DRAFT'
       })
       
@@ -501,6 +544,37 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
             min="1"
             required
           />
+        </div>
+        
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Frame Type
+          </label>
+          <select
+            value={frameType}
+            onChange={(e) => setFrameType(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            required
+          >
+            <option value="SILVER">Silver Frame (White)</option>
+            <option value="BLACK">Black Frame</option>
+          </select>
+        </div>
+        
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Backsheet Type
+          </label>
+          <select
+            value={backsheetType}
+            onChange={(e) => setBacksheetType(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            required
+          >
+            <option value="TRANSPARENT">Transparent (Tedlar)</option>
+            <option value="WHITE">White</option>
+            <option value="BLACK">Black</option>
+          </select>
         </div>
         
         <div className="flex justify-end space-x-3 pt-4">

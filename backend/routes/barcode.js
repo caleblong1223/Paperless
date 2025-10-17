@@ -115,7 +115,7 @@ router.post('/process',
     const { barcode } = req.body;
     
     try {
-      const result = processBarcodeComplete(barcode);
+      const result = await processBarcodeComplete(barcode);
       
       if (result.success) {
         res.json(successResponse(result, 'Barcode processed successfully'));
@@ -272,7 +272,7 @@ router.post('/generate',
     
     try {
       const barcode = generateTestBarcode(options);
-      const processed = processBarcodeComplete(barcode);
+      const processed = await processBarcodeComplete(barcode);
       
       const result = {
         generated: {

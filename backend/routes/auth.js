@@ -4,6 +4,7 @@
 import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { authController } from '../controllers/index.js';
+import userManagementRoutes from './userManagement.js';
 
 const router = express.Router();
 
@@ -56,5 +57,8 @@ router.post('/change-password', authController.changePassword);
  * @param   stationId - Station ID (1-8)
  */
 router.get('/station-access/:stationId', authController.checkStationAccess);
+
+// Mount user management routes
+router.use('/', userManagementRoutes);
 
 export default router;

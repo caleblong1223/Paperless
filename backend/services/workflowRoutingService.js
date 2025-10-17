@@ -57,6 +57,40 @@ export class WorkflowRoutingService extends EventEmitter {
   }
 
   /**
+   * Safe database query wrapper with null check
+   * @private
+   */
+  async _safeQuery(query, params = []) {
+    if (!databaseManager || !databaseManager.isConnected) {
+      logger.warn('Database not connected - query skipped', { query: query.substring(0, 50) });
+      throw new WorkflowError(
+        'Database connection not available',
+        null,
+        'DATABASE',
+        'DB_NOT_CONNECTED'
+      );
+    }
+    return await databaseManager.query(query, params);
+  }
+
+  /**
+   * Safe database client getter with null check
+   * @private
+   */
+  async _safeGetClient() {
+    if (!databaseManager || !databaseManager.isConnected) {
+      logger.warn('Database not connected - cannot get client');
+      throw new WorkflowError(
+        'Database connection not available',
+        null,
+        'DATABASE',
+        'DB_NOT_CONNECTED'
+      );
+    }
+    return await databaseManager.getClient();
+  }
+
+  /**
    * Initialize the routing service
    */
   async initialize() {
@@ -304,7 +338,7 @@ export class WorkflowRoutingService extends EventEmitter {
         FROM panels
         WHERE id = $1
       `;
-      const panelResult = await databaseManager.query(panelQuery, [panelId]);
+      const panelResult = await this._safeQuery(panelQuery, [panelId]);
 
       if (panelResult.rows.length === 0) {
         throw new WorkflowError('Panel not found', panelId, 'REWORK', 'PANEL_NOT_FOUND');
@@ -331,7 +365,7 @@ export class WorkflowRoutingService extends EventEmitter {
         FROM panel_process_cycles
         WHERE panel_id = $1 AND cycle_type = 'REWORK'
       `;
-      const countResult = await databaseManager.query(countQuery, [panelId]);
+      const countResult = await this._safeQuery(countQuery, [panelId]);
       const reworkCount = parseInt(countResult.rows[0].rework_count);
 
       // Step 3: Determine re-entry point
@@ -407,7 +441,7 @@ export class WorkflowRoutingService extends EventEmitter {
 
       const priorityReason = `Severity: ${failureClassification.severity}, Priority: ${priority}`;
 
-      const insertResult = await databaseManager.query(insertQuery, [
+      const insertResult = await this._safeQuery(insertQuery, [
         panelId,
         failureStationId,
         failureClassification.code,
@@ -433,7 +467,7 @@ export class WorkflowRoutingService extends EventEmitter {
             updated_at = CURRENT_TIMESTAMP
         WHERE id = $1
       `;
-      await databaseManager.query(updatePanelQuery, [panelId]);
+      await this._safeQuery(updatePanelQuery, [panelId]);
 
       // Step 9: Emit event
     this.emit('panelReworked', {
@@ -608,7 +642,7 @@ export class WorkflowRoutingService extends EventEmitter {
 
       params.push(limit, offset);
 
-      const result = await databaseManager.query(query, params);
+      const result = await this._safeQuery(query, params);
 
       logger.info('Rework queue fetched', { 
         count: result.rows.length,
@@ -656,7 +690,7 @@ export class WorkflowRoutingService extends EventEmitter {
         RETURNING id, panel_id, failure_reason_code, priority
       `;
 
-      const result = await databaseManager.query(updateQuery, [
+      const result = await this._safeQuery(updateQuery, [
         operatorId,
         reworkStationId,
         panelId
@@ -725,7 +759,7 @@ export class WorkflowRoutingService extends EventEmitter {
     try {
       logger.info('Completing rework', { panelId, outcome });
 
-      const client = await databaseManager.getClient();
+      const client = await this._safeGetClient();
 
       try {
         await client.query('BEGIN');
@@ -871,7 +905,7 @@ export class WorkflowRoutingService extends EventEmitter {
         LIMIT 1
       `;
 
-      const result = await databaseManager.query(query, [panelId]);
+      const result = await this._safeQuery(query, [panelId]);
 
       if (result.rows.length === 0) {
         throw new WorkflowError(
@@ -893,7 +927,7 @@ export class WorkflowRoutingService extends EventEmitter {
         WHERE id = $2
       `;
 
-      await databaseManager.query(updatePanelQuery, [
+      await this._safeQuery(updatePanelQuery, [
         reworkEntry.re_entry_station_id,
         panelId
       ]);
@@ -906,7 +940,7 @@ export class WorkflowRoutingService extends EventEmitter {
         WHERE id = $1
       `;
 
-      await databaseManager.query(completeQuery, [reworkEntry.id]);
+      await this._safeQuery(completeQuery, [reworkEntry.id]);
 
       // Emit re-entry event
       this.emit('panelReEntered', {
@@ -971,7 +1005,7 @@ export class WorkflowRoutingService extends EventEmitter {
         RETURNING id, panel_id
       `;
 
-      const result = await databaseManager.query(updateQuery, [
+      const result = await this._safeQuery(updateQuery, [
         cancelledBy,
         reason,
         panelId
@@ -1111,10 +1145,10 @@ export class WorkflowRoutingService extends EventEmitter {
         
         const stationLookupQuery = `
           SELECT id FROM stations 
-          WHERE station_number = $1 AND line = $2::line_type
+          WHERE station_number = $1 AND line = $2
           LIMIT 1
         `;
-        const stationResult = await databaseManager.query(stationLookupQuery, [stationNumber, line]);
+        const stationResult = await this._safeQuery(stationLookupQuery, [stationNumber, line]);
         
         if (stationResult.rows.length > 0) {
           numericStationId = stationResult.rows[0].id;
@@ -1124,8 +1158,8 @@ export class WorkflowRoutingService extends EventEmitter {
       // If we couldn't find the station, return default values
       if (!numericStationId) {
         console.warn('[QUEUE] Station not found in database:', physicalStationId);
-    return {
-      stationId: physicalStationId,
+        return {
+          stationId: physicalStationId,
           pending: normalQueue,
           inProgress: reworkQueue,
           completed: 0,
@@ -1146,7 +1180,7 @@ export class WorkflowRoutingService extends EventEmitter {
         AND i.inspection_completed_at >= CURRENT_DATE
         AND i.inspection_completed_at < CURRENT_DATE + INTERVAL '1 day'
       `;
-      const result = await databaseManager.query(completedQuery, [numericStationId]);
+      const result = await this._safeQuery(completedQuery, [numericStationId]);
       completedCount = parseInt(result.rows[0]?.completed_count || 0);
       
       console.log('[QUEUE DEBUG] Completed count for station:', { 
@@ -1164,7 +1198,7 @@ export class WorkflowRoutingService extends EventEmitter {
         AND i.inspection_completed_at >= CURRENT_DATE
         AND i.inspection_completed_at < CURRENT_DATE + INTERVAL '1 day'
       `;
-      const failedResult = await databaseManager.query(failedQuery, [numericStationId]);
+      const failedResult = await this._safeQuery(failedQuery, [numericStationId]);
       failedCount = parseInt(failedResult.rows[0]?.failed_count || 0);
       
       console.log('[QUEUE DEBUG] Failed count for station:', { 

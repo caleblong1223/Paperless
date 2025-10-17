@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useReducer, useEffect, useCallback, useRef } from 'react';
-import apiClient from '../services/apiClient.js';
+import apiClient from '../services/apiClient';
 
 // Types for authentication
 export interface User {
@@ -53,14 +53,28 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
     const rawUser = localStorage.getItem('auth_user');
     const rawTokens = localStorage.getItem('auth_tokens');
     if (rawUser && rawTokens) {
-      const user: User = JSON.parse(rawUser);
+      const parsedUser = JSON.parse(rawUser);
       const parsed = JSON.parse(rawTokens);
+      
+      // Normalize user data to ensure station_assignments is always an array
+      // Handle both snake_case (stored) and camelCase (from API)
+      const stationAssignments = Array.isArray(parsedUser.station_assignments) 
+        ? parsedUser.station_assignments 
+        : Array.isArray(parsedUser.stationAssignments)
+        ? parsedUser.stationAssignments
+        : (parsedUser.station_assignments ? [parsedUser.station_assignments] : []);
+      
+      const user: User = {
+        ...parsedUser,
+        station_assignments: stationAssignments
+      };
+      
       const tokens: AuthTokens = {
         accessToken: parsed.accessToken,
         refreshToken: parsed.refreshToken,
         expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + 15 * 60 * 1000),
       };
-      console.log('[AuthContext] Loaded auth from localStorage:', user.username);
+      console.log('[AuthContext] Loaded auth from localStorage:', user.username, 'with station_assignments:', user.station_assignments);
       return { user, tokens, isAuthenticated: true };
     }
   } catch (error) {
@@ -146,7 +160,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [state, dispatch] = useReducer(authReducer, initialState);
   
   // Refs for stable references and cleanup
-  const refreshTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
 
   // Cleanup on unmount
@@ -199,8 +213,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return true;
     }
     
+    // Ensure station_assignments is an array before using .includes()
+    const stationAssignments = Array.isArray(state.user.station_assignments) 
+      ? state.user.station_assignments 
+      : [];
+    
     // Station inspectors only have access to assigned stations
-    return state.user.station_assignments.includes(stationId);
+    return stationAssignments.includes(stationId);
   }, [state.user]);
 
   // Check if user has specific permission
@@ -543,5 +562,3 @@ export const useAuth = (): AuthContextType => {
   return context;
 };
 
-// Export types for use in other components
-export type { AuthState, AuthTokens, User };

@@ -16,6 +16,7 @@ import palletsRoutes from './pallets.js';
 import analyticsRoutes from './analytics.js';
 import apiRoutes from './api.js';
 import reworkRoutes from './rework.js';
+import barcodeManagementRoutes from './barcodeManagement.js';
 
 const router = express.Router();
 
@@ -246,5 +247,8 @@ router.use('/api/v1/analytics', analyticsRoutes);
 
 // Rework management routes
 router.use('/api/v1/rework', reworkRoutes);
+
+// Barcode management routes
+router.use('/api/v1', barcodeManagementRoutes);
 
 export default router;

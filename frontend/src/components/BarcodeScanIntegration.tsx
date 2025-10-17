@@ -224,7 +224,13 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
             </div>
             <div className="space-y-2 text-sm">
               <div className="flex justify-between"><span className="text-gray-600">Barcode</span><span className="font-mono">{confirmPanel.barcode}</span></div>
-              <div className="flex justify-between"><span className="text-gray-600">Panel</span><span>{confirmPanel.panelType} - {confirmPanel.powerRating}W</span></div>
+              <div className="flex justify-between">
+                <span className="text-gray-600">Panel</span>
+                <span>
+                  {confirmPanel.panelType}
+                  {confirmPanel.powerRating && ` - ${confirmPanel.powerRating}W`}
+                </span>
+              </div>
               {confirmPanel.manufacturingOrder && (
                 <div className="flex justify-between"><span className="text-gray-600">MO</span><span>{confirmPanel.manufacturingOrder}</span></div>
               )}

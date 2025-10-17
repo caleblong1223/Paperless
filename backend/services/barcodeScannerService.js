@@ -367,7 +367,8 @@ export class BarcodeScannerService extends EventEmitter {
     }
 
     // Check for CRSYYFBPP##### format (solar panel barcode)
-    const solarPanelPattern = /^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{5}$/;
+    // Updated to support 4-6 character sequences (alphanumeric)
+    const solarPanelPattern = /^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/;
     if (solarPanelPattern.test(barcode)) {
       return { 
         isValid: true, 

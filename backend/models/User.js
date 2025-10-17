@@ -752,6 +752,61 @@ export class User {
   }
 
   /**
+   * Update password (admin reset - no current password verification required)
+   * This method is used by admins to reset user passwords
+   */
+  async updatePassword(newPassword) {
+    try {
+      if (!newPassword) {
+        throw new ValidationError('New password is required', {
+          reason: 'missing_password'
+        });
+      }
+
+      // Hash new password (this will also validate password policy)
+      const newPasswordHash = await hashPassword(newPassword);
+
+      // Update password and increment token version (invalidates all existing tokens)
+      const now = new Date().toISOString();
+      const query = `
+        UPDATE users 
+        SET password_hash = $1, token_version = $2, updated_at = $3
+        WHERE id = $4
+      `;
+      
+      await databaseManager.query(query, [newPasswordHash, this.token_version + 1, now, this.id]);
+      
+      // Update local instance
+      this.password_hash = newPasswordHash;
+      this.token_version += 1;
+      this.updated_at = now;
+
+      manufacturingLogger.info('Password updated successfully (admin reset)', {
+        userId: this.id,
+        username: this.username,
+        category: 'user_management'
+      });
+
+      return true;
+    } catch (error) {
+      if (error instanceof ValidationError) {
+        throw error;
+      }
+
+      manufacturingLogger.error('Failed to update password', {
+        userId: this.id,
+        error: error.message,
+        category: 'user_management'
+      });
+
+      throw new DatabaseError('Failed to update password', 'password_update', {
+        userId: this.id,
+        originalError: error.message
+      });
+    }
+  }
+
+  /**
    * Update token version to invalidate all existing sessions
    */
   async updateTokenVersion() {

@@ -4,6 +4,7 @@
 import { config } from '../config/index.js';
 import { performanceCache } from './performanceCache.js';
 import { metricsService } from '../services/metricsService.js';
+import { databaseManager } from '../config/database.js';
 
 /**
  * Barcode format: CRSYYFBPP#####
@@ -12,14 +13,14 @@ import { metricsService } from '../services/metricsService.js';
  * - F: Frame type (W=silver, B=black)
  * - B: Backsheet type (T=transparent, W=white, B=black)
  * - PP: Panel type (36, 40, 60, 72, 144)
- * - #####: Sequential number (5 digits)
+ * - #####: Sequential number (4-6 alphanumeric characters, A-Z and 0-9)
  */
 
 // Barcode format constants
 export const BARCODE_CONFIG = {
-  // Total length including all components (variable: 13-15 depending on panel type)
+  // Total length including all components (variable: 13-16 depending on panel type and sequence)
   MIN_LENGTH: 13,
-  MAX_LENGTH: 15,
+  MAX_LENGTH: 16,
   
   // Component positions and lengths
   COMPANY_PREFIX: { start: 0, length: 3, value: 'CRS' },
@@ -27,7 +28,7 @@ export const BARCODE_CONFIG = {
   FRAME_TYPE: { start: 5, length: 1 },
   BACKSHEET_TYPE: { start: 6, length: 1 },
   PANEL_TYPE: { start: 7, length: 3 }, // Changed to 3 to accommodate 144
-  SEQUENCE: { start: 10, length: 5 }, // Adjusted start position
+  SEQUENCE: { start: 10, length: 6 }, // Variable length: 4-6 alphanumeric characters
   
   // Valid values
   VALID_PANEL_TYPES: ['36', '40', '60', '72', '144'],
@@ -109,9 +110,9 @@ export function parseBarcode(barcodeString) {
     }
   }
   
-  if (!panelType || sequence.length !== 5) {
+  if (!panelType || sequence.length < 4 || sequence.length > 6) {
     throw new BarcodeError(
-      `Invalid panel type or sequence in barcode: ${remainingPart}`,
+      `Invalid panel type or sequence in barcode: ${remainingPart} (sequence length: ${sequence.length})`,
       'INVALID_PANEL_SEQUENCE'
     );
   }
@@ -186,12 +187,16 @@ export function validateBarcodeComponents(components) {
   // Update component with normalized value for consistency
   components.panelType = normalizedPanelType;
 
-  // Validate sequence number
-  const sequenceNum = parseInt(components.sequence);
-  if (isNaN(sequenceNum) || components.sequence.length !== 5 || !/^\d{5}$/.test(components.sequence)) {
+  // Validate sequence number - support 4-6 alphanumeric characters
+  // Extract numeric portion for validation (e.g., "A00224" → 224)
+  const sequenceNumeric = parseInt(components.sequence.replace(/^[A-Z]+/, ''));
+  const isValidLength = components.sequence.length >= 4 && components.sequence.length <= 6;
+  const isValidFormat = /^[A-Z0-9]{4,6}$/.test(components.sequence);
+  
+  if (!isValidLength || !isValidFormat || isNaN(sequenceNumeric) || sequenceNumeric < 1 || sequenceNumeric > 999999) {
     errors.push({
       component: 'sequence',
-      message: `Invalid sequence number '${components.sequence}'. Must be exactly 5 digits`,
+      message: `Invalid sequence number '${components.sequence}'. Must be 4-6 alphanumeric characters (A-Z, 0-9)`,
       code: 'INVALID_SEQUENCE'
     });
   }
@@ -244,8 +249,9 @@ export function determineLineAssignment(panelType) {
 /**
  * Complete barcode processing pipeline
  * Parses, validates, and determines line assignment in one operation
+ * Also queries database for MO association and power rating
  */
-export function processBarcodeComplete(barcodeString, metadata = {}) {
+export async function processBarcodeComplete(barcodeString, metadata = {}) {
   const startTime = performance.now();
   
   try {
@@ -261,13 +267,65 @@ export function processBarcodeComplete(barcodeString, metadata = {}) {
       lineAssignment = determineLineAssignment(components.panelType);
     }
 
-    // Step 4: Create comprehensive result
+    // Step 4: Query database for MO association and power rating
+    let moData = null;
+    let powerRating = null;
+    
+    if (validation.isValid && metadata.includeDBData !== false) {
+      try {        
+        // Query mo_barcodes table for MO association
+        const barcodeQuery = `
+          SELECT 
+            mb.mo_id,
+            mb.status as barcode_status,
+            mo.order_number,
+            mo.target_quantity,
+            mo.panel_type
+          FROM mo_barcodes mb
+          LEFT JOIN manufacturing_orders mo ON mb.mo_id = mo.id
+          WHERE mb.barcode = $1 AND mb.deleted_at IS NULL
+          LIMIT 1
+        `;
+        
+        const result = await databaseManager.query(barcodeQuery, [barcodeString]);
+        
+        if (result.rows.length > 0) {
+          const row = result.rows[0];
+          moData = {
+            moId: row.mo_id,
+            orderNumber: row.order_number,
+            targetQuantity: row.target_quantity,
+            barcodeStatus: row.barcode_status
+          };
+          
+          // Derive power rating from panel type (approximate values)
+          const powerRatings = {
+            'TYPE_36': 150,
+            'TYPE_40': 180,
+            'TYPE_60': 300,
+            'TYPE_72': 360,
+            'TYPE_144': 550
+          };
+          powerRating = powerRatings[row.panel_type] || null;
+        }
+      } catch (dbError) {
+        // Don't fail barcode processing if DB query fails
+        console.warn('Failed to query MO data for barcode:', dbError.message);
+        console.warn('Database error stack:', dbError.stack);
+      }
+    }
+
+    // Step 5: Create comprehensive result
     const result = {
       success: validation.isValid,
       barcode: components.raw,
-      components,
+      components: {
+        ...components,
+        powerRating: powerRating || null
+      },
       validation,
       lineAssignment,
+      moData,
       processedAt: new Date().toISOString(),
       
       // Manufacturing metadata
@@ -278,7 +336,7 @@ export function processBarcodeComplete(barcodeString, metadata = {}) {
       }
     };
 
-    // Step 5: Record metrics
+    // Step 6: Record metrics
     const processingTime = performance.now() - startTime;
     try {
       metricsService.recordBarcodeEvent({
@@ -374,7 +432,7 @@ export function getBarcodeFormatInfo() {
       F: 'Frame type (W=silver, B=black)',
       B: 'Backsheet type (T=transparent, W=white, B=black)',
       PP: 'Panel type (36/40/60/72/144)',
-      '#####': 'Sequential number (5 digits)'
+      '#####': 'Sequential number (4-6 alphanumeric characters, A-Z and 0-9)'
     },
     minLength: BARCODE_CONFIG.MIN_LENGTH,
     maxLength: BARCODE_CONFIG.MAX_LENGTH,
@@ -383,8 +441,9 @@ export function getBarcodeFormatInfo() {
     validBacksheetTypes: BARCODE_CONFIG.VALID_BACKSHEET_TYPES,
     lineAssignments: BARCODE_CONFIG.LINE_ASSIGNMENTS,
     examples: [
-      'CRS25WT3600001', // 2025, Silver frame, Transparent backsheet, 36-cell
-      'CRS25BB7200001'  // 2025, Black frame, Black backsheet, 72-cell
+      'CRS25WT3600001',    // 2025, Silver frame, Transparent backsheet, 36-cell, 5-digit numeric
+      'CRS25BB7200001',    // 2025, Black frame, Black backsheet, 72-cell, 5-digit numeric
+      'CRS25BT144A00224'   // 2025, Black frame, Transparent backsheet, 144-cell, 6-digit alphanumeric
     ]
   };
 }

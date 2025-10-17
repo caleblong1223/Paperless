@@ -1,7 +1,56 @@
 // API client for manufacturing system
 // Handles HTTP requests with authentication and error handling
 
+interface RequestOptions extends RequestInit {
+  headers?: Record<string, string>;
+}
+
+interface ApiError {
+  status: number;
+  statusText: string;
+  data: any;
+  response: Response;
+}
+
+interface AuthCredentials {
+  username: string;
+  password: string;
+  stationId?: string;
+}
+
+interface TokenData {
+  refreshToken: string;
+}
+
+interface SessionData {
+  sessionId: string;
+}
+
+interface UserFilters {
+  [key: string]: string;
+}
+
+interface UserData {
+  [key: string]: any;
+}
+
+interface DeleteUserData {
+  hardDelete: boolean;
+}
+
+interface SessionInvalidateData {
+  reason: string;
+}
+
+interface TokenCheckData {
+  token: string;
+}
+
 class ApiClient {
+  private baseURL: string;
+  private authToken: string | null;
+  private defaultHeaders: Record<string, string>;
+
   constructor() {
     // Use empty string to leverage Vite proxy (better for mobile/network reliability)
     this.baseURL = '';
@@ -11,7 +60,7 @@ class ApiClient {
     };
   }
 
-  setAuthToken(token) {
+  setAuthToken(token: string): void {
     this.authToken = token;
     if (token) {
       this.defaultHeaders['Authorization'] = `Bearer ${token}`;
@@ -20,14 +69,14 @@ class ApiClient {
     }
   }
 
-  clearAuthToken() {
+  clearAuthToken(): void {
     this.authToken = null;
     delete this.defaultHeaders['Authorization'];
   }
 
-  async request(endpoint, options = {}) {
+  async request(endpoint: string, options: RequestOptions = {}): Promise<any> {
     const url = `${this.baseURL}${endpoint}`;
-    const config = {
+    const config: RequestOptions = {
       headers: { ...this.defaultHeaders, ...options.headers },
       ...options,
     };
@@ -36,8 +85,9 @@ class ApiClient {
     const sessionData = localStorage.getItem('auth_session');
     if (sessionData) {
       try {
-        const session = JSON.parse(sessionData);
+        const session: SessionData = JSON.parse(sessionData);
         if (session.sessionId) {
+          config.headers = config.headers || {};
           config.headers['X-Session-ID'] = session.sessionId;
         }
       } catch (error) {
@@ -55,12 +105,13 @@ class ApiClient {
           statusText: response.statusText,
           data: data,
           response: response
-        };
+        } as ApiError;
       }
 
       return data;
     } catch (error) {
-      if (error.status === 401) {
+      const apiError = error as ApiError;
+      if (apiError.status === 401) {
         // Handle unauthorized access
         this.handleUnauthorized();
       }
@@ -68,14 +119,14 @@ class ApiClient {
     }
   }
 
-  async get(endpoint, options = {}) {
+  async get(endpoint: string, options: RequestOptions = {}): Promise<any> {
     return this.request(endpoint, {
       method: 'GET',
       ...options,
     });
   }
 
-  async post(endpoint, data, options = {}) {
+  async post(endpoint: string, data?: any, options: RequestOptions = {}): Promise<any> {
     return this.request(endpoint, {
       method: 'POST',
       body: JSON.stringify(data),
@@ -83,7 +134,7 @@ class ApiClient {
     });
   }
 
-  async put(endpoint, data, options = {}) {
+  async put(endpoint: string, data: any, options: RequestOptions = {}): Promise<any> {
     return this.request(endpoint, {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -91,7 +142,7 @@ class ApiClient {
     });
   }
 
-  async patch(endpoint, data, options = {}) {
+  async patch(endpoint: string, data: any, options: RequestOptions = {}): Promise<any> {
     return this.request(endpoint, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -99,7 +150,7 @@ class ApiClient {
     });
   }
 
-  async delete(endpoint, data, options = {}) {
+  async delete(endpoint: string, data?: any, options: RequestOptions = {}): Promise<any> {
     return this.request(endpoint, {
       method: 'DELETE',
       body: data ? JSON.stringify(data) : undefined,
@@ -107,7 +158,7 @@ class ApiClient {
     });
   }
 
-  handleUnauthorized() {
+  handleUnauthorized(): void {
     // Clear authentication data
     localStorage.removeItem('auth_tokens');
     localStorage.removeItem('auth_user');
@@ -121,170 +172,170 @@ class ApiClient {
   }
 
   // Authentication endpoints
-  async login(credentials) {
+  async login(credentials: AuthCredentials): Promise<any> {
     return this.post('/api/v1/auth/login', credentials);
   }
 
-  async logout(sessionId) {
+  async logout(sessionId: string): Promise<any> {
     return this.post('/api/v1/auth/logout', { sessionId });
   }
 
-  async refreshToken(refreshToken) {
+  async refreshToken(refreshToken: string): Promise<any> {
     return this.post('/api/v1/auth/refresh', { refreshToken });
   }
 
   // Password reset endpoints
-  async forgotPassword(email) {
+  async forgotPassword(email: string): Promise<any> {
     return this.post('/api/v1/auth/forgot-password', { email });
   }
 
-  async resetPassword(token, newPassword) {
+  async resetPassword(token: string, newPassword: string): Promise<any> {
     return this.post('/api/v1/auth/reset-password', { token, newPassword });
   }
 
-  async validateResetToken(token) {
+  async validateResetToken(token: string): Promise<any> {
     return this.get(`/api/v1/auth/validate-reset-token/${token}`);
   }
 
   // User management endpoints
-  async getUsers(filters = {}) {
+  async getUsers(filters: UserFilters = {}): Promise<any> {
     const params = new URLSearchParams(filters);
     return this.get(`/api/v1/auth/users?${params}`);
   }
 
-  async getUser(userId) {
+  async getUser(userId: string): Promise<any> {
     return this.get(`/api/v1/auth/users/${userId}`);
   }
 
-  async createUser(userData) {
+  async createUser(userData: UserData): Promise<any> {
     return this.post('/api/v1/auth/users', userData);
   }
 
-  async updateUser(userId, userData) {
+  async updateUser(userId: string, userData: UserData): Promise<any> {
     return this.put(`/api/v1/auth/users/${userId}`, userData);
   }
 
-  async deleteUser(userId, hardDelete = false) {
+  async deleteUser(userId: string, hardDelete: boolean = false): Promise<any> {
     return this.delete(`/api/v1/auth/users/${userId}`, { hardDelete });
   }
 
-  async getUserStatistics() {
+  async getUserStatistics(): Promise<any> {
     return this.get('/api/v1/auth/users/statistics');
   }
 
   // Session management endpoints
-  async getSessionInfo(sessionId) {
+  async getSessionInfo(sessionId: string): Promise<any> {
     return this.get(`/api/v1/auth/sessions/${sessionId}`);
   }
 
-  async getUserSessions(userId) {
+  async getUserSessions(userId: string): Promise<any> {
     return this.get(`/api/v1/auth/sessions/user/${userId}`);
   }
 
-  async invalidateSession(sessionId, reason) {
+  async invalidateSession(sessionId: string, reason: string): Promise<any> {
     return this.delete(`/api/v1/auth/sessions/${sessionId}`, { reason });
   }
 
-  async invalidateAllUserSessions(userId, reason) {
+  async invalidateAllUserSessions(userId: string, reason: string): Promise<any> {
     return this.delete(`/api/v1/auth/sessions/user/${userId}/all`, { reason });
   }
 
-  async getSessionStatistics() {
+  async getSessionStatistics(): Promise<any> {
     return this.get('/api/v1/auth/sessions/statistics');
   }
 
-  async checkTokenBlacklist(token) {
+  async checkTokenBlacklist(token: string): Promise<any> {
     return this.post('/api/v1/auth/sessions/check-token', { token });
   }
 
-  async forceSessionCleanup() {
+  async forceSessionCleanup(): Promise<any> {
     return this.post('/api/v1/auth/sessions/cleanup');
   }
 
-  async getSessionConfig() {
+  async getSessionConfig(): Promise<any> {
     return this.get('/api/v1/auth/sessions/config');
   }
 
   // Account lockout endpoints
-  async getAccountLockoutStatus(userId) {
+  async getAccountLockoutStatus(userId: string): Promise<any> {
     return this.get(`/api/v1/auth/account-lockout/status/${userId}`);
   }
 
-  async unlockAccount(userId, reason) {
+  async unlockAccount(userId: string, reason: string): Promise<any> {
     return this.post(`/api/v1/auth/account-lockout/unlock/${userId}`, { reason });
   }
 
-  async getLockoutStatistics() {
+  async getLockoutStatistics(): Promise<any> {
     return this.get('/api/v1/auth/account-lockout/statistics');
   }
 
-  async getUserLockoutHistory(userId) {
+  async getUserLockoutHistory(userId: string): Promise<any> {
     return this.get(`/api/v1/auth/account-lockout/history/${userId}`);
   }
 
-  async getLockoutConfig() {
+  async getLockoutConfig(): Promise<any> {
     return this.get('/api/v1/auth/account-lockout/config');
   }
 
   // Manufacturing endpoints
-  async getManufacturingOrders(filters = {}) {
+  async getManufacturingOrders(filters: Record<string, string> = {}): Promise<any> {
     const params = new URLSearchParams(filters);
     return this.get(`/api/v1/manufacturing-orders?${params}`);
   }
 
-  async getManufacturingOrder(orderId) {
+  async getManufacturingOrder(orderId: string): Promise<any> {
     return this.get(`/api/v1/manufacturing-orders/${orderId}`);
   }
 
-  async createManufacturingOrder(orderData) {
+  async createManufacturingOrder(orderData: any): Promise<any> {
     return this.post('/api/v1/manufacturing-orders', orderData);
   }
 
-  async updateManufacturingOrder(orderId, orderData) {
+  async updateManufacturingOrder(orderId: string, orderData: any): Promise<any> {
     return this.put(`/api/v1/manufacturing-orders/${orderId}`, orderData);
   }
 
-  async getPanels(filters = {}) {
+  async getPanels(filters: Record<string, string> = {}): Promise<any> {
     const params = new URLSearchParams(filters);
     return this.get(`/api/v1/panels?${params}`);
   }
 
-  async getPanel(panelId) {
+  async getPanel(panelId: string): Promise<any> {
     return this.get(`/api/v1/panels/${panelId}`);
   }
 
-  async getStations() {
+  async getStations(): Promise<any> {
     return this.get('/api/v1/stations');
   }
 
-  async getStation(stationId) {
+  async getStation(stationId: string): Promise<any> {
     return this.get(`/api/v1/stations/${stationId}`);
   }
 
-  async getInspections(filters = {}) {
+  async getInspections(filters: Record<string, string> = {}): Promise<any> {
     const params = new URLSearchParams(filters);
     return this.get(`/api/v1/inspections?${params}`);
   }
 
-  async getInspection(inspectionId) {
+  async getInspection(inspectionId: string): Promise<any> {
     return this.get(`/api/v1/inspections/${inspectionId}`);
   }
 
-  async createInspection(inspectionData) {
+  async createInspection(inspectionData: any): Promise<any> {
     return this.post('/api/v1/inspections', inspectionData);
   }
 
-  async getPallets(filters = {}) {
+  async getPallets(filters: Record<string, string> = {}): Promise<any> {
     const params = new URLSearchParams(filters);
     return this.get(`/api/v1/pallets?${params}`);
   }
 
-  async getPallet(palletId) {
+  async getPallet(palletId: string): Promise<any> {
     return this.get(`/api/v1/pallets/${palletId}`);
   }
 
   // Utility methods
-  async uploadFile(endpoint, file, additionalData = {}) {
+  async uploadFile(endpoint: string, file: File, additionalData: Record<string, any> = {}): Promise<any> {
     const formData = new FormData();
     formData.append('file', file);
     
@@ -292,18 +343,17 @@ class ApiClient {
       formData.append(key, additionalData[key]);
     });
 
+    const headers = { ...this.defaultHeaders };
+    delete headers['Content-Type']; // Let browser set it for FormData
+
     return this.request(endpoint, {
       method: 'POST',
       body: formData,
-      headers: {
-        ...this.defaultHeaders,
-        // Don't set Content-Type for FormData, let browser set it
-        'Content-Type': undefined,
-      },
+      headers,
     });
   }
 
-  async downloadFile(endpoint, filename) {
+  async downloadFile(endpoint: string, filename: string): Promise<void> {
     const response = await fetch(`${this.baseURL}${endpoint}`, {
       headers: this.defaultHeaders,
     });

@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clear Authentication Data - Crossroads Solar</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            max-width: 500px;
+            width: 100%;
+            padding: 40px;
+        }
+        
+        .logo {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        
+        .logo svg {
+            width: 64px;
+            height: 64px;
+            fill: #667eea;
+        }
+        
+        h1 {
+            font-size: 24px;
+            color: #1a202c;
+            text-align: center;
+            margin-bottom: 10px;
+        }
+        
+        .subtitle {
+            text-align: center;
+            color: #718096;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        
+        .info-box {
+            background: #ebf4ff;
+            border-left: 4px solid #4299e1;
+            padding: 15px;
+            margin-bottom: 25px;
+            border-radius: 4px;
+        }
+        
+        .info-box p {
+            color: #2c5282;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        
+        .button-group {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        
+        button {
+            padding: 14px 24px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+        
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+        }
+        
+        .btn-secondary {
+            background: #e2e8f0;
+            color: #2d3748;
+        }
+        
+        .btn-secondary:hover {
+            background: #cbd5e0;
+        }
+        
+        .btn-danger {
+            background: #fc8181;
+            color: white;
+        }
+        
+        .btn-danger:hover {
+            background: #f56565;
+        }
+        
+        .status {
+            margin-top: 20px;
+            padding: 12px;
+            border-radius: 6px;
+            text-align: center;
+            font-size: 14px;
+            display: none;
+        }
+        
+        .status.success {
+            background: #c6f6d5;
+            color: #22543d;
+            border: 1px solid #9ae6b4;
+        }
+        
+        .status.error {
+            background: #fed7d7;
+            color: #742a2a;
+            border: 1px solid #fc8181;
+        }
+        
+        .storage-info {
+            margin-top: 25px;
+            padding-top: 25px;
+            border-top: 1px solid #e2e8f0;
+        }
+        
+        .storage-info h3 {
+            font-size: 16px;
+            color: #2d3748;
+            margin-bottom: 12px;
+        }
+        
+        .storage-item {
+            background: #f7fafc;
+            padding: 10px;
+            margin-bottom: 8px;
+            border-radius: 4px;
+            font-size: 13px;
+            font-family: 'Courier New', monospace;
+            color: #4a5568;
+            word-break: break-all;
+        }
+        
+        .empty-state {
+            color: #a0aec0;
+            font-style: italic;
+            text-align: center;
+            padding: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="logo">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+        </div>
+        
+        <h1>Clear Authentication Data</h1>
+        <p class="subtitle">Crossroads Solar Production Tracker</p>
+        
+        <div class="info-box">
+            <p>
+                <strong>Having login issues?</strong><br>
+                This tool will clear your stored authentication data and fix common login problems.
+                You'll need to log in again after clearing.
+            </p>
+        </div>
+        
+        <div class="button-group">
+            <button class="btn-primary" onclick="clearAuthData()">
+                <svg width="20" height="20" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd"/>
+                </svg>
+                Clear Auth Data & Reload
+            </button>
+            
+            <button class="btn-secondary" onclick="viewStorageData()">
+                <svg width="20" height="20" fill="currentColor" viewBox="0 0 20 20">
+                    <path d="M10 12a2 2 0 100-4 2 2 0 000 4z"/>
+                    <path fill-rule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clip-rule="evenodd"/>
+                </svg>
+                View Stored Data
+            </button>
+            
+            <button class="btn-danger" onclick="clearAllStorage()">
+                <svg width="20" height="20" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
+                </svg>
+                Clear All Storage (Advanced)
+            </button>
+        </div>
+        
+        <div id="status" class="status"></div>
+        
+        <div class="storage-info" id="storageInfo" style="display: none;">
+            <h3>Current Storage:</h3>
+            <div id="storageItems"></div>
+        </div>
+    </div>
+    
+    <script>
+        function showStatus(message, type) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.className = `status ${type}`;
+            status.style.display = 'block';
+            
+            if (type === 'success') {
+                setTimeout(() => {
+                    status.style.display = 'none';
+                }, 5000);
+            }
+        }
+        
+        function clearAuthData() {
+            try {
+                // Clear authentication-related keys
+                const authKeys = ['auth_user', 'auth_tokens', 'auth_session'];
+                let clearedCount = 0;
+                
+                authKeys.forEach(key => {
+                    if (localStorage.getItem(key)) {
+                        localStorage.removeItem(key);
+                        clearedCount++;
+                    }
+                });
+                
+                if (clearedCount > 0) {
+                    showStatus(`✓ Cleared ${clearedCount} auth item(s). Reloading...`, 'success');
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 1500);
+                } else {
+                    showStatus('No auth data found to clear.', 'error');
+                }
+            } catch (error) {
+                showStatus(`Error: ${error.message}`, 'error');
+            }
+        }
+        
+        function clearAllStorage() {
+            if (confirm('This will clear ALL stored data including preferences. Continue?')) {
+                try {
+                    const itemCount = localStorage.length;
+                    localStorage.clear();
+                    showStatus(`✓ Cleared ${itemCount} item(s). Reloading...`, 'success');
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 1500);
+                } catch (error) {
+                    showStatus(`Error: ${error.message}`, 'error');
+                }
+            }
+        }
+        
+        function viewStorageData() {
+            const storageInfo = document.getElementById('storageInfo');
+            const storageItems = document.getElementById('storageItems');
+            
+            if (storageInfo.style.display === 'block') {
+                storageInfo.style.display = 'none';
+                return;
+            }
+            
+            storageItems.innerHTML = '';
+            
+            if (localStorage.length === 0) {
+                storageItems.innerHTML = '<div class="empty-state">No data stored</div>';
+            } else {
+                const authKeys = ['auth_user', 'auth_tokens', 'auth_session'];
+                let foundAny = false;
+                
+                authKeys.forEach(key => {
+                    const value = localStorage.getItem(key);
+                    if (value) {
+                        foundAny = true;
+                        const truncated = value.length > 100 
+                            ? value.substring(0, 100) + '...' 
+                            : value;
+                        
+                        const div = document.createElement('div');
+                        div.className = 'storage-item';
+                        div.innerHTML = `<strong>${key}:</strong><br>${truncated}`;
+                        storageItems.appendChild(div);
+                    }
+                });
+                
+                if (!foundAny) {
+                    storageItems.innerHTML = '<div class="empty-state">No authentication data found</div>';
+                }
+            }
+            
+            storageInfo.style.display = 'block';
+        }
+        
+        // Show initial message on load
+        window.addEventListener('load', () => {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('auto') === 'true') {
+                clearAuthData();
+            }
+        });
+    </script>
+</body>
+</html>

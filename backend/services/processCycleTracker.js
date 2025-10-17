@@ -50,6 +50,36 @@ export class ProcessCycleTracker {
   }
 
   /**
+   * Safe database query wrapper with null check
+   * @private
+   */
+  async _safeQuery(query, params = []) {
+    if (!this.db || !this.db.isConnected) {
+      logger.warn('Database not connected - query skipped', { query: query.substring(0, 50) });
+      throw new ProcessCycleError(
+        'Database connection not available',
+        'DB_NOT_CONNECTED'
+      );
+    }
+    return await this.db.query(query, params);
+  }
+
+  /**
+   * Safe database client getter with null check
+   * @private
+   */
+  async _safeGetClient() {
+    if (!this.db || !this.db.isConnected) {
+      logger.warn('Database not connected - cannot get client');
+      throw new ProcessCycleError(
+        'Database connection not available',
+        'DB_NOT_CONNECTED'
+      );
+    }
+    return await this.db.getClient();
+  }
+
+  /**
    * Start a new process cycle for a panel
    * @param {string} panelId - Panel UUID
    * @param {string} cycleType - 'INITIAL' or 'REWORK'
@@ -76,7 +106,7 @@ export class ProcessCycleTracker {
         WHERE panel_id = $1
       `;
 
-      const cycleNumberResult = await this.db.query(cycleNumberQuery, [panelId]);
+      const cycleNumberResult = await this._safeQuery(cycleNumberQuery, [panelId]);
       const cycleNumber = cycleNumberResult.rows[0].next_cycle_number;
 
       // Get rework queue ID if this is a rework cycle
@@ -93,7 +123,7 @@ export class ProcessCycleTracker {
           LIMIT 1
         `;
 
-        const reworkResult = await this.db.query(reworkQuery, [panelId]);
+        const reworkResult = await this._safeQuery(reworkQuery, [panelId]);
         
         if (reworkResult.rows.length > 0) {
           reworkQueueId = reworkResult.rows[0].id;
@@ -121,7 +151,7 @@ export class ProcessCycleTracker {
         RETURNING *
       `;
 
-      const result = await this.db.query(insertQuery, [
+      const result = await this._safeQuery(insertQuery, [
         panelId,
         cycleNumber,
         cycleType,
@@ -176,7 +206,7 @@ export class ProcessCycleTracker {
 
       // Get station name
       const stationQuery = 'SELECT name FROM stations WHERE id = $1';
-      const stationResult = await this.db.query(stationQuery, [stationId]);
+      const stationResult = await this._safeQuery(stationQuery, [stationId]);
       const stationName = stationResult.rows[0]?.name || `Station ${stationId}`;
 
       // Create visit entry
@@ -198,7 +228,7 @@ export class ProcessCycleTracker {
         RETURNING id, cycle_number
       `;
 
-      const result = await this.db.query(updateQuery, [
+      const result = await this._safeQuery(updateQuery, [
         JSON.stringify(visitEntry),
         panelId
       ]);
@@ -271,7 +301,7 @@ export class ProcessCycleTracker {
         RETURNING id, cycle_number, failed_inspection_count
       `;
 
-      const result = await this.db.query(updateQuery, [
+      const result = await this._safeQuery(updateQuery, [
         JSON.stringify(failureEntry),
         panelId
       ]);
@@ -339,7 +369,7 @@ export class ProcessCycleTracker {
         RETURNING id, panel_id
       `;
 
-      const result = await this.db.query(updateQuery, [
+      const result = await this._safeQuery(updateQuery, [
         JSON.stringify(actionSummary),
         cycleId
       ]);
@@ -432,7 +462,7 @@ export class ProcessCycleTracker {
         RETURNING *
       `;
 
-      const result = await this.db.query(updateQuery, [
+      const result = await this._safeQuery(updateQuery, [
         status,
         cycleTimeMinutes,
         firstPassYield,
@@ -492,7 +522,7 @@ export class ProcessCycleTracker {
         LIMIT 1
       `;
 
-      const result = await this.db.query(query, [panelId]);
+      const result = await this._safeQuery(query, [panelId]);
 
       if (result.rows.length === 0) {
         logger.debug('No active cycle found', { panelId });
@@ -535,7 +565,7 @@ export class ProcessCycleTracker {
         ORDER BY pc.cycle_number ASC
       `;
 
-      const cyclesResult = await this.db.query(cyclesQuery, [panelId]);
+      const cyclesResult = await this._safeQuery(cyclesQuery, [panelId]);
 
       if (cyclesResult.rows.length === 0) {
         return {
@@ -560,7 +590,7 @@ export class ProcessCycleTracker {
         WHERE id = $1
       `;
 
-      const panelResult = await this.db.query(panelQuery, [panelId]);
+      const panelResult = await this._safeQuery(panelQuery, [panelId]);
       const panel = panelResult.rows[0];
 
       // Calculate summary statistics
@@ -619,7 +649,7 @@ export class ProcessCycleTracker {
   async getCycleById(cycleId) {
     try {
       const query = 'SELECT * FROM panel_process_cycles WHERE id = $1';
-      const result = await this.db.query(query, [cycleId]);
+      const result = await this._safeQuery(query, [cycleId]);
 
       if (result.rows.length === 0) {
         throw new ProcessCycleError(
@@ -671,7 +701,7 @@ export class ProcessCycleTracker {
         RETURNING id
       `;
 
-      const result = await this.db.query(query, [
+      const result = await this._safeQuery(query, [
         '\n' + notes + '\n',
         panelId
       ]);
@@ -764,7 +794,7 @@ export class ProcessCycleTracker {
         ORDER BY pc.cycle_type, pc.cycle_status
       `;
 
-      const result = await this.db.query(query, params);
+      const result = await this._safeQuery(query, params);
 
       logger.info('Cycle statistics retrieved', {
         rowCount: result.rows.length
@@ -806,7 +836,7 @@ export class ProcessCycleTracker {
         ORDER BY pc.started_at DESC
       `;
 
-      const result = await this.db.query(query);
+      const result = await this._safeQuery(query);
 
       logger.debug('Active cycles retrieved', { count: result.rows.length });
 

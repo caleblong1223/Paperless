@@ -25,8 +25,10 @@ export default function AdminLogin() {
       const targetPath = (from && from.startsWith('/admin')) ? from : '/admin'
       return <Navigate to={targetPath} replace />
     } else {
-      // Non-admin users should use station login
-      return <Navigate to="/login" replace />
+      // Non-admin users cannot access admin login - show error and redirect to station panel
+      return (
+        <Navigate to="/unauthorized" replace />
+      )
     }
   }
 

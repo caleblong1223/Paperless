@@ -57,6 +57,21 @@ export class ReworkActionLogger {
   }
 
   /**
+   * Safe database query wrapper with null check
+   * @private
+   */
+  async _safeQuery(query, params = []) {
+    if (!this.db || !this.db.isConnected) {
+      logger.warn('Database not connected - query skipped', { query: query.substring(0, 50) });
+      throw new ReworkActionError(
+        'Database connection not available',
+        'DB_NOT_CONNECTED'
+      );
+    }
+    return await this.db.query(query, params);
+  }
+
+  /**
    * Log a rework action
    * @param {number} cycleId - Process cycle ID
    * @param {number} reworkQueueId - Rework queue ID
@@ -78,7 +93,7 @@ export class ReworkActionLogger {
 
       // Get panel ID from cycle
       const cycleQuery = 'SELECT panel_id FROM panel_process_cycles WHERE id = $1';
-      const cycleResult = await this.db.query(cycleQuery, [cycleId]);
+      const cycleResult = await this._safeQuery(cycleQuery, [cycleId]);
 
       if (cycleResult.rows.length === 0) {
         throw new ReworkActionError(
@@ -94,7 +109,7 @@ export class ReworkActionLogger {
       let operatorName = actionData.operatorName;
       if (!operatorName && actionData.performedBy) {
         const userQuery = 'SELECT username FROM users WHERE id = $1';
-        const userResult = await this.db.query(userQuery, [actionData.performedBy]);
+        const userResult = await this._safeQuery(userQuery, [actionData.performedBy]);
         operatorName = userResult.rows[0]?.username || 'Unknown';
       }
 
@@ -137,7 +152,7 @@ export class ReworkActionLogger {
         RETURNING *
       `;
 
-      const result = await this.db.query(insertQuery, [
+      const result = await this._safeQuery(insertQuery, [
         cycleId,
         reworkQueueId,
         panelId,
@@ -235,7 +250,7 @@ export class ReworkActionLogger {
                   jsonb_array_length(after_photos) as after_count
       `;
 
-      const result = await this.db.query(updateQuery, [
+      const result = await this._safeQuery(updateQuery, [
         JSON.stringify(formattedBefore),
         JSON.stringify(formattedAfter),
         actionId
@@ -309,7 +324,7 @@ export class ReworkActionLogger {
         RETURNING id, total_parts_cost, jsonb_array_length(parts_used) as parts_count
       `;
 
-      const result = await this.db.query(updateQuery, [
+      const result = await this._safeQuery(updateQuery, [
         JSON.stringify(formattedParts),
         totalCost,
         actionId
@@ -336,7 +351,7 @@ export class ReworkActionLogger {
         )
       `;
 
-      await this.db.query(updateQueueQuery, [actionId]);
+      await this._safeQuery(updateQueueQuery, [actionId]);
 
       logger.info('Parts recorded for action', {
         actionId,
@@ -401,7 +416,7 @@ export class ReworkActionLogger {
         RETURNING *
       `;
 
-      const updateResult = await this.db.query(updateQuery, [
+      const updateResult = await this._safeQuery(updateQuery, [
         result,
         verificationData.verifiedBy || null,
         verificationData.notes || null,
@@ -471,7 +486,7 @@ export class ReworkActionLogger {
         ORDER BY ra.action_started_at ASC
       `;
 
-      const result = await this.db.query(query, [cycleId]);
+      const result = await this._safeQuery(query, [cycleId]);
 
       logger.info('Rework actions retrieved by cycle', {
         cycleId,
@@ -520,7 +535,7 @@ export class ReworkActionLogger {
         ORDER BY pc.cycle_number ASC, ra.action_started_at ASC
       `;
 
-      const result = await this.db.query(query, [panelId]);
+      const result = await this._safeQuery(query, [panelId]);
 
       logger.info('Rework actions retrieved by panel', {
         panelId,
@@ -569,11 +584,11 @@ export class ReworkActionLogger {
         ORDER BY pc.cycle_number
       `;
 
-      const costResult = await this.db.query(costQuery, [panelId]);
+      const costResult = await this._safeQuery(costQuery, [panelId]);
 
       // Get panel info
       const panelQuery = 'SELECT barcode, panel_type FROM panels WHERE id = $1';
-      const panelResult = await this.db.query(panelQuery, [panelId]);
+      const panelResult = await this._safeQuery(panelQuery, [panelId]);
       const panel = panelResult.rows[0];
 
       // Calculate totals
@@ -702,7 +717,7 @@ export class ReworkActionLogger {
         ORDER BY ra.action_type, ra.verification_result
       `;
 
-      const result = await this.db.query(query, params);
+      const result = await this._safeQuery(query, params);
 
       logger.info('Action statistics retrieved', {
         rowCount: result.rows.length
@@ -751,7 +766,7 @@ export class ReworkActionLogger {
         WHERE ra.id = $1
       `;
 
-      const result = await this.db.query(query, [actionId]);
+      const result = await this._safeQuery(query, [actionId]);
 
       if (result.rows.length === 0) {
         throw new ReworkActionError(
@@ -802,7 +817,7 @@ export class ReworkActionLogger {
         RETURNING id, effectiveness_rating
       `;
 
-      const result = await this.db.query(query, [
+      const result = await this._safeQuery(query, [
         rating,
         notes ? '\nEffectiveness: ' + notes : '',
         actionId

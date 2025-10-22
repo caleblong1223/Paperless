@@ -24,8 +24,25 @@ out/
 .DS_Store
 Thumbs.db
 
+# Test coverage
+coverage/
+.nyc_output/
+
+# Test reports
+playwright-report/
+test-results/
+
+# Temporary files
+*.tmp
+*.temp
+/tmp/
+
 # Database files (too large for GitHub)
 postgresql-portable.zip
 postgresql/
 *.exe
 *.zip
+
+# SQLite WAL files (auto-managed)
+*.db-shm
+*.db-wal

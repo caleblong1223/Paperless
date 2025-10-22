@@ -14,13 +14,15 @@ import {
   ClockIcon,
   CheckCircleIcon,
   ExclamationTriangleIcon,
-  InformationCircleIcon
+  InformationCircleIcon,
+  FolderOpenIcon
 } from '@heroicons/react/24/outline';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
 import { Checkbox } from '../ui/Checkbox';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
+import { fileSystemAccessService } from '../../services/fileSystemAccessService';
 
 interface USBDevice {
   path: string;
@@ -73,6 +75,10 @@ export default function USBExportModal({
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [useModernFileSaving, setUseModernFileSaving] = useState(false);
+  const [browserCompatibility, setBrowserCompatibility] = useState(
+    fileSystemAccessService.getBrowserCompatibility()
+  );
 
   // Load initial data
   useEffect(() => {
@@ -135,7 +141,7 @@ export default function USBExportModal({
     }
   };
 
-  // Handle export
+  // Handle export (traditional USB export via server)
   const handleExport = async () => {
     if (!selectedDevice || !selectedFormat || !selectedType) {
       setError('Please select device, format, and export type');
@@ -164,6 +170,125 @@ export default function USBExportModal({
       }, 2000);
     } catch (error) {
       console.error('Export failed:', error);
+      setError(error instanceof Error ? error.message : 'Export failed');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  // Handle modern file export (File System Access API)
+  const handleModernExport = async () => {
+    if (!selectedFormat || !selectedType) {
+      setError('Please select format and export type');
+      return;
+    }
+
+    try {
+      setIsExporting(true);
+      setError(null);
+      setSuccess(null);
+
+      // Fetch export data from server
+      const response = await fetch('/api/v1/exports/generate', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          exportType: selectedType,
+          format: selectedFormat,
+          dateRange,
+          includeMetadata,
+          returnBlob: true
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to generate export data');
+      }
+
+      const blob = await response.blob();
+      const filename = `export_${selectedType}_${new Date().toISOString().split('T')[0]}.${selectedFormat}`;
+
+      // Save using File System Access API or fallback
+      const result = await fileSystemAccessService.saveFile({
+        suggestedName: filename,
+        data: blob,
+        startIn: 'downloads'
+      });
+
+      if (result.success) {
+        if (result.cancelled) {
+          setSuccess('Export cancelled');
+        } else {
+          setSuccess(`File saved successfully using ${result.method === 'file-system-access' ? 'File System Access API' : 'download method'}`);
+          setTimeout(() => {
+            onClose();
+          }, 2000);
+        }
+      } else {
+        throw new Error(result.error || 'Failed to save file');
+      }
+
+    } catch (error) {
+      console.error('Modern export failed:', error);
+      setError(error instanceof Error ? error.message : 'Export failed');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  // Handle USB directory export (File System Access API - pick folder)
+  const handleUSBDirectoryExport = async () => {
+    if (!selectedFormat || !selectedType) {
+      setError('Please select format and export type');
+      return;
+    }
+
+    try {
+      setIsExporting(true);
+      setError(null);
+      setSuccess(null);
+
+      // Fetch export data
+      const response = await fetch('/api/v1/exports/generate', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          exportType: selectedType,
+          format: selectedFormat,
+          dateRange,
+          includeMetadata
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to generate export data');
+      }
+
+      const blob = await response.blob();
+      const filename = `export_${selectedType}_${new Date().toISOString().split('T')[0]}.${selectedFormat}`;
+
+      // Save to USB directory selected by user
+      const result = await fileSystemAccessService.saveToUSBDirectory(filename, blob);
+
+      if (result.success) {
+        setSuccess(`File saved to ${result.location || 'selected directory'}`);
+        setTimeout(() => {
+          onClose();
+        }, 2000);
+      } else if (result.cancelled) {
+        setSuccess('Export cancelled by user');
+      } else {
+        throw new Error(result.error || 'Failed to save to directory');
+      }
+
+    } catch (error) {
+      console.error('USB directory export failed:', error);
       setError(error instanceof Error ? error.message : 'Export failed');
     } finally {
       setIsExporting(false);
@@ -401,6 +526,45 @@ export default function USBExportModal({
           </div>
         )}
 
+        {/* Browser Compatibility Badge */}
+        <div className={`p-3 rounded-lg border ${
+          browserCompatibility.fileSystemAccess 
+            ? 'bg-green-50 border-green-200' 
+            : 'bg-blue-50 border-blue-200'
+        }`}>
+          <div className="flex items-start">
+            <InformationCircleIcon className={`h-5 w-5 mr-2 mt-0.5 ${
+              browserCompatibility.fileSystemAccess ? 'text-green-600' : 'text-blue-600'
+            }`} />
+            <div className="flex-1">
+              <p className="text-sm font-medium text-gray-900">
+                {browserCompatibility.fileSystemAccess ? 'Advanced File Saving Available' : 'Standard Download Mode'}
+              </p>
+              <p className="text-xs text-gray-600 mt-1">
+                {fileSystemAccessService.getCompatibilityMessage()}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Export Mode Toggle */}
+        {browserCompatibility.fileSystemAccess && (
+          <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+            <div className="flex items-center">
+              <FolderOpenIcon className="h-5 w-5 text-gray-600 mr-2" />
+              <div>
+                <p className="text-sm font-medium text-gray-900">Modern File Saving</p>
+                <p className="text-xs text-gray-600">Choose save location</p>
+              </div>
+            </div>
+            <Checkbox
+              checked={useModernFileSaving}
+              onChange={(e) => setUseModernFileSaving(e.target.checked)}
+              label=""
+            />
+          </div>
+        )}
+
         {/* Action Buttons */}
         <div className="flex space-x-3 pt-4 border-t">
           <Button
@@ -412,25 +576,69 @@ export default function USBExportModal({
           >
             Cancel
           </Button>
-          <Button
-            type="button"
-            variant="primary"
-            onClick={handleExport}
-            disabled={!canExport}
-            className="flex-1"
-          >
-            {isExporting ? (
-              <>
-                <LoadingSpinner size="sm" className="mr-2" />
-                Exporting...
-              </>
-            ) : (
-              <>
-                <ArrowDownTrayIcon className="h-4 w-4 mr-2" />
-                Export to USB
-              </>
-            )}
-          </Button>
+
+          {useModernFileSaving && browserCompatibility.fileSystemAccess ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleModernExport}
+                disabled={!selectedFormat || !selectedType || isExporting}
+                className="flex-1"
+              >
+                {isExporting ? (
+                  <>
+                    <LoadingSpinner size="sm" className="mr-2" />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    <ArrowDownTrayIcon className="h-4 w-4 mr-2" />
+                    Save File
+                  </>
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={handleUSBDirectoryExport}
+                disabled={!selectedFormat || !selectedType || isExporting}
+                className="flex-1"
+              >
+                {isExporting ? (
+                  <>
+                    <LoadingSpinner size="sm" className="mr-2" />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    <FolderOpenIcon className="h-4 w-4 mr-2" />
+                    Pick USB Folder
+                  </>
+                )}
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              variant="primary"
+              onClick={handleExport}
+              disabled={!canExport}
+              className="flex-1"
+            >
+              {isExporting ? (
+                <>
+                  <LoadingSpinner size="sm" className="mr-2" />
+                  Exporting...
+                </>
+              ) : (
+                <>
+                  <ArrowDownTrayIcon className="h-4 w-4 mr-2" />
+                  Export to USB
+                </>
+              )}
+            </Button>
+          )}
         </div>
       </div>
     </Modal>

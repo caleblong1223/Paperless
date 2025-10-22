@@ -453,6 +453,85 @@ export class OfflineDatabase extends Dexie {
       await this.userSessions.bulkPut(payload.userSessions);
     }
   }
+
+  /**
+   * Enforce storage limit by removing oldest synced inspections
+   * @param maxPanels Maximum number of panels to keep (default: 800)
+   * @returns Number of records removed
+   */
+  async enforceStorageLimit(maxPanels: number = 800): Promise<number> {
+    const count = await this.inspections.count();
+    
+    if (count <= maxPanels) {
+      // Within limit, no cleanup needed
+      return 0;
+    }
+
+    // Calculate how many records to remove
+    const toRemoveCount = count - maxPanels;
+
+    // Get oldest synced inspections (sorted by timestamp, oldest first)
+    const oldestSynced = await this.inspections
+      .where('syncStatus')
+      .equals('synced')
+      .sortBy('timestamp');
+
+    // If we don't have enough synced records, warn but don't delete unsynced
+    if (oldestSynced.length < toRemoveCount) {
+      console.warn(
+        `Storage limit enforcement: Need to remove ${toRemoveCount} records but only ${oldestSynced.length} are synced. ` +
+        'Recommend syncing pending records before storage limit is reached.'
+      );
+    }
+
+    // Take only what we can safely remove (synced records)
+    const toRemove = oldestSynced.slice(0, Math.min(toRemoveCount, oldestSynced.length));
+    
+    if (toRemove.length > 0) {
+      const idsToRemove = toRemove.map(i => i.id);
+      await this.inspections.bulkDelete(idsToRemove);
+      
+      console.log(`Storage limit enforced: Removed ${toRemove.length} oldest synced inspection(s)`);
+      
+      // Log this action in audit logs
+      await this.auditLogs.add({
+        id: crypto.randomUUID(),
+        tableName: 'inspections',
+        operation: 'cleanup',
+        recordId: 'storage-limit',
+        changes: { 
+          removed: toRemove.length,
+          reason: 'storage_limit_enforcement',
+          maxPanels 
+        },
+        timestamp: new Date(),
+        userId: 'system'
+      });
+    }
+
+    return toRemove.length;
+  }
+
+  /**
+   * Get storage usage percentage relative to max panels limit
+   * @param maxPanels Maximum number of panels allowed (default: 800)
+   * @returns Usage percentage (0-100)
+   */
+  async getStorageUsagePercentage(maxPanels: number = 800): Promise<number> {
+    const count = await this.inspections.count();
+    return Math.min(100, Math.round((count / maxPanels) * 100));
+  }
+
+  /**
+   * Check if storage is approaching limit
+   * @param threshold Warning threshold as percentage (default: 80)
+   * @param maxPanels Maximum number of panels allowed (default: 800)
+   * @returns True if usage is at or above threshold
+   */
+  async isStorageNearLimit(threshold: number = 80, maxPanels: number = 800): Promise<boolean> {
+    const usage = await this.getStorageUsagePercentage(maxPanels);
+    return usage >= threshold;
+  }
 }
 
 // Create and export database instance

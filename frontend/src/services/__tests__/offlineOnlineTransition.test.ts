@@ -3,7 +3,7 @@ Object.defineProperty(global, 'navigator', {
   value: { serviceWorker: { addEventListener: () => {} } },
   configurable: true
 })
-import { backgroundSyncService } from '../backgroundSyncService'
+import { backgroundSyncService } from '../BackgroundSyncService'
 import { networkService } from '../networkService'
 import { offlineDB } from '../offlineDatabase'
 

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 import createCsvWriter from 'csv-writer';
 // Defer heavy deps until needed to keep CSV exports working without them installed
 let XLSXModule = null;
+let ExcelJSModule = null;
 let jsPDFModule = null;
 let autoTableModule = null;
 
@@ -16,6 +17,13 @@ async function ensureXLSX() {
     XLSXModule = await import('xlsx');
   }
   return XLSXModule;
+}
+
+async function ensureExcelJS() {
+  if (!ExcelJSModule) {
+    ExcelJSModule = await import('exceljs');
+  }
+  return ExcelJSModule.default;
 }
 
 async function ensurePDFDeps() {
@@ -27,10 +35,11 @@ async function ensurePDFDeps() {
   }
   return { jsPDF: jsPDFModule, autoTable: autoTableModule };
 }
-import { manufacturingLogger } from '../middleware/logger.js';
+import { manufacturingLogger} from '../middleware/logger.js';
 import historicalDataService from './historicalDataService.js';
 import fbPanelReportingService from './fbPanelReportingService.js';
 import productionMetricsService from './productionMetricsService.js';
+import chartGenerationService from './chartGenerationService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -315,13 +324,27 @@ class ExportService {
       const filename = `fb_report_mo_${moId}_${this.generateTimestamp()}.xlsx`;
       const filepath = path.join(this.exportDir, filename);
 
-      // Create new workbook
-      const XLSX = await ensureXLSX();
-      const workbook = XLSX.utils.book_new();
+      // Create new workbook with ExcelJS
+      const ExcelJS = await ensureExcelJS();
+      const workbook = new ExcelJS.Workbook();
+      
+      workbook.creator = 'Solar Panel Manufacturing System';
+      workbook.created = new Date();
+      workbook.modified = new Date();
 
-      // Sheet 1: MO Summary
-      const moSummaryData = [
-        ['Manufacturing Order Summary'],
+      // Sheet 1: MO Summary with ExcelJS formatting
+      const moSummarySheet = workbook.addWorksheet('MO Summary');
+      
+      // Add title row
+      moSummarySheet.mergeCells('A1:B1');
+      const titleCell = moSummarySheet.getCell('A1');
+      titleCell.value = 'Manufacturing Order Summary';
+      titleCell.font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
+      titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0070C0' } };
+      titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      
+      // Add MO details
+      const moDetails = [
         ['Order Number', fbReport.manufacturingOrder.order_number],
         ['Panel Type', fbReport.manufacturingOrder.panel_type],
         ['Target Quantity', fbReport.manufacturingOrder.target_quantity],
@@ -330,82 +353,205 @@ class ExportService {
         ['Customer Name', fbReport.manufacturingOrder.customer_name],
         ['Customer PO', fbReport.manufacturingOrder.customer_po],
         ['Created At', this.formatDate(fbReport.manufacturingOrder.created_at)],
-        ['Completed At', this.formatDate(fbReport.manufacturingOrder.completed_at)],
-        [''],
-        ['Failed Panel Statistics'],
+        ['Completed At', this.formatDate(fbReport.manufacturingOrder.completed_at)]
+      ];
+      
+      moDetails.forEach((row, index) => {
+        const rowNum = index + 2;
+        moSummarySheet.getCell(`A${rowNum}`).value = row[0];
+        moSummarySheet.getCell(`A${rowNum}`).font = { bold: true };
+        moSummarySheet.getCell(`B${rowNum}`).value = row[1];
+      });
+      
+      // Add statistics section
+      moSummarySheet.getCell('A12').value = 'Failed Panel Statistics';
+      moSummarySheet.mergeCells('A12:B12');
+      moSummarySheet.getCell('A12').font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
+      moSummarySheet.getCell('A12').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF6B6B' } };
+      moSummarySheet.getCell('A12').alignment = { horizontal: 'center' };
+      
+      const statistics = [
         ['Total Failed Panels', fbReport.statistics.counts.totalFailed],
         ['Panels with Rework', fbReport.statistics.counts.withRework],
         ['Panels without Rework', fbReport.statistics.counts.withoutRework],
         ['Total Reworks', fbReport.statistics.counts.totalReworks],
         ['Average Reworks per Panel', fbReport.statistics.averages.reworksPerPanel]
       ];
+      
+      statistics.forEach((row, index) => {
+        const rowNum = index + 13;
+        moSummarySheet.getCell(`A${rowNum}`).value = row[0];
+        moSummarySheet.getCell(`A${rowNum}`).font = { bold: true };
+        moSummarySheet.getCell(`B${rowNum}`).value = row[1];
+      });
+      
+      // Set column widths
+      moSummarySheet.getColumn('A').width = 25;
+      moSummarySheet.getColumn('B').width = 30;
 
-      const moSummarySheet = XLSX.utils.aoa_to_sheet(moSummaryData);
-      XLSX.utils.book_append_sheet(workbook, moSummarySheet, 'MO Summary');
-
-      // Sheet 2: Failed Panels
+      // Sheet 2: Failed Panels with ExcelJS formatting
       if (fbReport.failedPanels.length > 0) {
-        const failedPanelsData = fbReport.failedPanels.map(panel => [
-          panel.barcode,
-          panel.panel_type,
-          panel.frame_type,
-          panel.backsheet_type,
-          panel.line_assignment,
-          panel.status,
-          panel.rework_count,
-          panel.rework_reason,
-          panel.quality_notes,
-          this.formatDate(panel.created_at),
-          this.formatDate(panel.completed_at),
-          panel.current_station_name
-        ]);
-
-        const headers = [
-          'Barcode', 'Panel Type', 'Frame Type', 'Backsheet Type',
-          'Line Assignment', 'Status', 'Rework Count', 'Rework Reason',
-          'Quality Notes', 'Created At', 'Completed At', 'Current Station'
+        const failedPanelsSheet = workbook.addWorksheet('Failed Panels');
+        
+        // Define columns with proper formatting
+        failedPanelsSheet.columns = [
+          { header: 'Barcode', key: 'barcode', width: 20 },
+          { header: 'Panel Type', key: 'panel_type', width: 12 },
+          { header: 'Frame Type', key: 'frame_type', width: 15 },
+          { header: 'Backsheet Type', key: 'backsheet_type', width: 18 },
+          { header: 'Line Assignment', key: 'line_assignment', width: 15 },
+          { header: 'Status', key: 'status', width: 12 },
+          { header: 'Rework Count', key: 'rework_count', width: 14 },
+          { header: 'Rework Reason', key: 'rework_reason', width: 25 },
+          { header: 'Quality Notes', key: 'quality_notes', width: 30 },
+          { header: 'Created At', key: 'created_at', width: 20 },
+          { header: 'Completed At', key: 'completed_at', width: 20 },
+          { header: 'Current Station', key: 'current_station_name', width: 18 }
         ];
-
-        const failedPanelsSheet = XLSX.utils.aoa_to_sheet([headers, ...failedPanelsData]);
-        XLSX.utils.book_append_sheet(workbook, failedPanelsSheet, 'Failed Panels');
-      }
-
-      // Sheet 3: Station Breakdown
-      if (fbReport.stationBreakdown) {
-        const stationData = Object.entries(fbReport.stationBreakdown).map(([station, data]) => [
-          station,
-          data.totalInspections,
-          data.failedInspections,
-          data.passedInspections,
-          data.failureRate
-        ]);
-
-        const stationHeaders = ['Station', 'Total Inspections', 'Failed Inspections', 'Passed Inspections', 'Failure Rate %'];
-        const stationSheet = XLSX.utils.aoa_to_sheet([stationHeaders, ...stationData]);
-        XLSX.utils.book_append_sheet(workbook, stationSheet, 'Station Breakdown');
-      }
-
-      // Sheet 4: Quality Analysis
-      if (fbReport.qualityAnalysis) {
-        const qualityData = [
-          ['Quality Analysis'],
-          ['Panels with Notes', fbReport.qualityAnalysis.documentation.panelsWithNotes],
-          ['Panels without Notes', fbReport.qualityAnalysis.documentation.panelsWithoutNotes],
-          ['Documentation Rate %', fbReport.qualityAnalysis.documentation.documentationRate],
-          [''],
-          ['Failure Patterns']
-        ];
-
-        Object.entries(fbReport.qualityAnalysis.failurePatterns).forEach(([pattern, count]) => {
-          qualityData.push([pattern, count]);
+        
+        // Style header row
+        const headerRow = failedPanelsSheet.getRow(1);
+        headerRow.font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
+        headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0070C0' } };
+        headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
+        headerRow.height = 20;
+        
+        // Add data rows with formatting
+        fbReport.failedPanels.forEach(panel => {
+          const row = failedPanelsSheet.addRow({
+            barcode: panel.barcode,
+            panel_type: panel.panel_type,
+            frame_type: panel.frame_type,
+            backsheet_type: panel.backsheet_type,
+            line_assignment: panel.line_assignment,
+            status: panel.status,
+            rework_count: panel.rework_count,
+            rework_reason: panel.rework_reason,
+            quality_notes: panel.quality_notes,
+            created_at: this.formatDate(panel.created_at),
+            completed_at: this.formatDate(panel.completed_at),
+            current_station_name: panel.current_station_name
+          });
+          
+          // Conditional formatting for status
+          const statusCell = row.getCell('status');
+          if (panel.status && panel.status.toLowerCase().includes('fail')) {
+            statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF0000' } };
+            statusCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          } else if (panel.status && panel.status.toLowerCase().includes('pass')) {
+            statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00B050' } };
+            statusCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          }
+          
+          // Highlight high rework counts
+          const reworkCell = row.getCell('rework_count');
+          if (panel.rework_count >= 3) {
+            reworkCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF9999' } };
+            reworkCell.font = { bold: true };
+          }
         });
-
-        const qualitySheet = XLSX.utils.aoa_to_sheet(qualityData);
-        XLSX.utils.book_append_sheet(workbook, qualitySheet, 'Quality Analysis');
+        
+        // Add auto-filter
+        failedPanelsSheet.autoFilter = {
+          from: 'A1',
+          to: 'L1'
+        };
+        
+        // Freeze header row
+        failedPanelsSheet.views = [{ state: 'frozen', ySplit: 1 }];
       }
 
-      // Write Excel file
-      XLSX.writeFile(workbook, filepath);
+      // Sheet 3: Station Breakdown with ExcelJS formatting
+      if (fbReport.stationBreakdown) {
+        const stationSheet = workbook.addWorksheet('Station Breakdown');
+        
+        // Define columns
+        stationSheet.columns = [
+          { header: 'Station', key: 'station', width: 20 },
+          { header: 'Total Inspections', key: 'totalInspections', width: 18 },
+          { header: 'Failed Inspections', key: 'failedInspections', width: 18 },
+          { header: 'Passed Inspections', key: 'passedInspections', width: 18 },
+          { header: 'Failure Rate %', key: 'failureRate', width: 15 }
+        ];
+        
+        // Style header
+        const stationHeaderRow = stationSheet.getRow(1);
+        stationHeaderRow.font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
+        stationHeaderRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0070C0' } };
+        stationHeaderRow.alignment = { horizontal: 'center', vertical: 'middle' };
+        
+        // Add data with conditional formatting
+        Object.entries(fbReport.stationBreakdown).forEach(([station, data]) => {
+          const row = stationSheet.addRow({
+            station,
+            totalInspections: data.totalInspections,
+            failedInspections: data.failedInspections,
+            passedInspections: data.passedInspections,
+            failureRate: data.failureRate
+          });
+          
+          // Color code failure rate
+          const failureRateCell = row.getCell('failureRate');
+          if (data.failureRate > 10) {
+            failureRateCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF6B6B' } };
+            failureRateCell.font = { bold: true };
+          } else if (data.failureRate > 5) {
+            failureRateCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF4CC' } };
+          } else {
+            failureRateCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC6EFCE' } };
+          }
+        });
+        
+        // Auto-filter and freeze
+        stationSheet.autoFilter = { from: 'A1', to: 'E1' };
+        stationSheet.views = [{ state: 'frozen', ySplit: 1 }];
+      }
+
+      // Sheet 4: Quality Analysis with ExcelJS formatting
+      if (fbReport.qualityAnalysis) {
+        const qualitySheet = workbook.addWorksheet('Quality Analysis');
+        
+        // Title
+        qualitySheet.mergeCells('A1:B1');
+        const qualityTitle = qualitySheet.getCell('A1');
+        qualityTitle.value = 'Quality Analysis';
+        qualityTitle.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
+        qualityTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0070C0' } };
+        qualityTitle.alignment = { horizontal: 'center' };
+        
+        // Documentation metrics
+        qualitySheet.getCell('A3').value = 'Panels with Notes';
+        qualitySheet.getCell('A3').font = { bold: true };
+        qualitySheet.getCell('B3').value = fbReport.qualityAnalysis.documentation.panelsWithNotes;
+        
+        qualitySheet.getCell('A4').value = 'Panels without Notes';
+        qualitySheet.getCell('A4').font = { bold: true };
+        qualitySheet.getCell('B4').value = fbReport.qualityAnalysis.documentation.panelsWithoutNotes;
+        
+        qualitySheet.getCell('A5').value = 'Documentation Rate %';
+        qualitySheet.getCell('A5').font = { bold: true };
+        qualitySheet.getCell('B5').value = fbReport.qualityAnalysis.documentation.documentationRate;
+        qualitySheet.getCell('B5').numFmt = '0.00';
+        
+        // Failure patterns section
+        qualitySheet.getCell('A7').value = 'Failure Patterns';
+        qualitySheet.mergeCells('A7:B7');
+        qualitySheet.getCell('A7').font = { bold: true, size: 12 };
+        qualitySheet.getCell('A7').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7E6E6' } };
+        
+        let row = 8;
+        Object.entries(fbReport.qualityAnalysis.failurePatterns).forEach(([pattern, count]) => {
+          qualitySheet.getCell(`A${row}`).value = pattern;
+          qualitySheet.getCell(`B${row}`).value = count;
+          row++;
+        });
+        
+        qualitySheet.getColumn('A').width = 30;
+        qualitySheet.getColumn('B').width = 15;
+      }
+
+      // Write Excel file with ExcelJS
+      await workbook.xlsx.writeFile(filepath);
 
       this.logger.info('F/B report exported to Excel', {
         filename,
@@ -441,7 +587,7 @@ class ExportService {
   async exportProductionMetricsToPDF(filters = {}, options = {}) {
     try {
       const {
-        includeCharts = false,
+        includeCharts = true,
         includeRecommendations = true,
         includeDetailedMetrics = true
       } = options;
@@ -576,6 +722,88 @@ class ExportService {
 
       yPosition = doc.lastAutoTable.finalY + 20;
 
+      // Charts Section
+      if (includeCharts) {
+        // Add new page for charts
+        doc.addPage();
+        yPosition = 20;
+
+        doc.setFontSize(18);
+        doc.text('Performance Charts', 20, yPosition);
+        yPosition += 15;
+
+        try {
+          // Chart 1: Station Performance (Efficiency)
+          if (metrics.station.stations.length > 0) {
+            const stationChartBuffer = await chartGenerationService.generateStationPerformanceChart(
+              metrics.station.stations,
+              { width: 700, height: 350, metric: 'efficiency' }
+            );
+            const stationChartDataURL = `data:image/png;base64,${stationChartBuffer.toString('base64')}`;
+            doc.addImage(stationChartDataURL, 'PNG', 10, yPosition, 190, 95);
+            yPosition += 105;
+          }
+
+          // Chart 2: Quality Metrics Radar
+          if (yPosition > 200) {
+            doc.addPage();
+            yPosition = 20;
+          }
+
+          const qualityRadarBuffer = await chartGenerationService.generateQualityRadarChart({
+            passRate: metrics.quality.rates.passRate,
+            firstPassYield: metrics.quality.rates.firstPassYield,
+            oee: metrics.derived.kpis.oee,
+            reworkRate: metrics.quality.rates.reworkRate,
+            failureRate: metrics.quality.rates.failureRate
+          }, { width: 500, height: 500 });
+          const qualityRadarDataURL = `data:image/png;base64,${qualityRadarBuffer.toString('base64')}`;
+          doc.addImage(qualityRadarDataURL, 'PNG', 30, yPosition, 150, 150);
+          yPosition += 160;
+
+          // Chart 3: Panel Type Distribution
+          if (yPosition > 200) {
+            doc.addPage();
+            yPosition = 20;
+          }
+
+          const panelTypeData = {
+            'Type 36': metrics.production.type_36_panels || 0,
+            'Type 40': metrics.production.type_40_panels || 0,
+            'Type 60': metrics.production.type_60_panels || 0,
+            'Type 72': metrics.production.type_72_panels || 0,
+            'Type 144': metrics.production.type_144_panels || 0
+          };
+
+          // Filter out zero values
+          const filteredPanelTypeData = Object.fromEntries(
+            Object.entries(panelTypeData).filter(([_, count]) => count > 0)
+          );
+
+          if (Object.keys(filteredPanelTypeData).length > 0) {
+            const panelTypeChartBuffer = await chartGenerationService.generatePanelTypeDistributionChart(
+              filteredPanelTypeData,
+              { width: 700, height: 350 }
+            );
+            const panelTypeDataURL = `data:image/png;base64,${panelTypeChartBuffer.toString('base64')}`;
+            doc.addImage(panelTypeDataURL, 'PNG', 10, yPosition, 190, 95);
+            yPosition += 105;
+          }
+
+        } catch (chartError) {
+          this.logger.error('Failed to generate charts for PDF', { error: chartError.message });
+          doc.setFontSize(12);
+          doc.setTextColor(255, 0, 0);
+          doc.text('Error generating charts. Data tables are still available above.', 20, yPosition);
+          doc.setTextColor(0, 0, 0);
+          yPosition += 15;
+        }
+
+        // Start recommendations on new page
+        doc.addPage();
+        yPosition = 20;
+      }
+
       // Recommendations
       if (includeRecommendations && metrics.derived.recommendations) {
         doc.setFontSize(16);
@@ -674,7 +902,13 @@ class ExportService {
    * @returns {Object} Export result
    */
   async exportComprehensiveReportToExcel(filters, options, filename, filepath) {
-    const workbook = XLSX.utils.book_new();
+    // Create new workbook with ExcelJS
+    const ExcelJS = await ensureExcelJS();
+    const workbook = new ExcelJS.Workbook();
+    
+    workbook.creator = 'Solar Panel Manufacturing System';
+    workbook.created = new Date();
+    workbook.modified = new Date();
 
     // Get all data
     const [moData, panelData, metrics] = await Promise.all([
@@ -683,14 +917,36 @@ class ExportService {
       options.includeMetrics ? productionMetricsService.calculateProductionMetrics(filters) : null
     ]);
 
-    // Sheet 1: Executive Summary
+    // Sheet 1: Executive Summary with ExcelJS
     if (metrics) {
-      const summaryData = [
-        ['Executive Summary'],
-        ['Report Period', `${this.formatDate(filters.dateFrom)} to ${this.formatDate(filters.dateTo)}`],
-        ['Generated', new Date().toLocaleString()],
-        [''],
-        ['Key Metrics'],
+      const summarySheet = workbook.addWorksheet('Executive Summary');
+      
+      // Title
+      summarySheet.mergeCells('A1:B1');
+      const titleCell = summarySheet.getCell('A1');
+      titleCell.value = 'Executive Summary';
+      titleCell.font = { bold: true, size: 18, color: { argb: 'FFFFFFFF' } };
+      titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0070C0' } };
+      titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      
+      // Report info
+      summarySheet.getCell('A3').value = 'Report Period';
+      summarySheet.getCell('A3').font = { bold: true };
+      summarySheet.getCell('B3').value = `${this.formatDate(filters.dateFrom)} to ${this.formatDate(filters.dateTo)}`;
+      
+      summarySheet.getCell('A4').value = 'Generated';
+      summarySheet.getCell('A4').font = { bold: true };
+      summarySheet.getCell('B4').value = new Date().toLocaleString();
+      
+      // Key metrics section
+      summarySheet.mergeCells('A6:B6');
+      const metricsHeader = summarySheet.getCell('A6');
+      metricsHeader.value = 'Key Metrics';
+      metricsHeader.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
+      metricsHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00B050' } };
+      metricsHeader.alignment = { horizontal: 'center' };
+      
+      const metricsData = [
         ['Total Manufacturing Orders', moData?.data.length || 0],
         ['Total Panels', panelData?.data.length || 0],
         ['Completed Panels', metrics.production.completed_panels],
@@ -699,48 +955,128 @@ class ExportService {
         ['First Pass Yield', `${metrics.derived.kpis.firstPassYield}%`],
         ['Failure Rate', `${metrics.derived.kpis.failureRate}%`]
       ];
-
-      const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);
-      XLSX.utils.book_append_sheet(workbook, summarySheet, 'Executive Summary');
+      
+      metricsData.forEach((row, index) => {
+        const rowNum = index + 7;
+        summarySheet.getCell(`A${rowNum}`).value = row[0];
+        summarySheet.getCell(`A${rowNum}`).font = { bold: true };
+        summarySheet.getCell(`B${rowNum}`).value = row[1];
+      });
+      
+      summarySheet.getColumn('A').width = 30;
+      summarySheet.getColumn('B').width = 25;
     }
 
-    // Sheet 2: Manufacturing Orders
+    // Sheet 2: Manufacturing Orders with ExcelJS
     if (moData && moData.data.length > 0) {
-      const moHeaders = [
-        'ID', 'Order Number', 'Panel Type', 'Target Quantity', 'Completed Quantity',
-        'Failed Quantity', 'Status', 'Customer Name', 'Created At', 'Completed At'
+      const moSheet = workbook.addWorksheet('Manufacturing Orders');
+      
+      moSheet.columns = [
+        { header: 'ID', key: 'id', width: 8 },
+        { header: 'Order Number', key: 'order_number', width: 20 },
+        { header: 'Panel Type', key: 'panel_type', width: 12 },
+        { header: 'Target Qty', key: 'target_quantity', width: 12 },
+        { header: 'Completed', key: 'completed_quantity', width: 12 },
+        { header: 'Failed', key: 'failed_quantity', width: 10 },
+        { header: 'Status', key: 'status', width: 15 },
+        { header: 'Customer', key: 'customer_name', width: 25 },
+        { header: 'Created', key: 'created_at', width: 20 },
+        { header: 'Completed', key: 'completed_at', width: 20 }
       ];
       
-      const moSheetData = moData.data.map(mo => [
-        mo.id, mo.order_number, mo.panel_type, mo.target_quantity,
-        mo.completed_quantity, mo.failed_quantity, mo.status,
-        mo.customer_name, this.formatDate(mo.created_at), this.formatDate(mo.completed_at)
-      ]);
-
-      const moSheet = XLSX.utils.aoa_to_sheet([moHeaders, ...moSheetData]);
-      XLSX.utils.book_append_sheet(workbook, moSheet, 'Manufacturing Orders');
+      // Style header
+      const moHeaderRow = moSheet.getRow(1);
+      moHeaderRow.font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
+      moHeaderRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0070C0' } };
+      moHeaderRow.alignment = { horizontal: 'center', vertical: 'middle' };
+      
+      // Add data with conditional formatting
+      moData.data.forEach(mo => {
+        const row = moSheet.addRow({
+          id: mo.id,
+          order_number: mo.order_number,
+          panel_type: mo.panel_type,
+          target_quantity: mo.target_quantity,
+          completed_quantity: mo.completed_quantity,
+          failed_quantity: mo.failed_quantity,
+          status: mo.status,
+          customer_name: mo.customer_name,
+          created_at: this.formatDate(mo.created_at),
+          completed_at: this.formatDate(mo.completed_at)
+        });
+        
+        // Color code status
+        const statusCell = row.getCell('status');
+        if (mo.status === 'completed') {
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC6EFCE' } };
+        } else if (mo.status === 'in_progress') {
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF4CC' } };
+        }
+      });
+      
+      moSheet.autoFilter = { from: 'A1', to: 'J1' };
+      moSheet.views = [{ state: 'frozen', ySplit: 1 }];
     }
 
-    // Sheet 3: Panels
+    // Sheet 3: Panels with ExcelJS
     if (panelData && panelData.data.length > 0) {
-      const panelHeaders = [
-        'ID', 'Barcode', 'Panel Type', 'Status', 'MO Number',
-        'Customer Name', 'Created At', 'Completed At', 'Wattage'
+      const panelSheet = workbook.addWorksheet('Panels');
+      
+      panelSheet.columns = [
+        { header: 'ID', key: 'id', width: 8 },
+        { header: 'Barcode', key: 'barcode', width: 20 },
+        { header: 'Type', key: 'panel_type', width: 10 },
+        { header: 'Status', key: 'status', width: 12 },
+        { header: 'MO Number', key: 'order_number', width: 18 },
+        { header: 'Customer', key: 'customer_name', width: 25 },
+        { header: 'Created', key: 'created_at', width: 20 },
+        { header: 'Completed', key: 'completed_at', width: 20 },
+        { header: 'Wattage', key: 'wattage_pmax', width: 12 }
       ];
       
-      const panelSheetData = panelData.data.map(panel => [
-        panel.id, panel.barcode, panel.panel_type, panel.status,
-        panel.order_number, panel.customer_name,
-        this.formatDate(panel.created_at), this.formatDate(panel.completed_at),
-        panel.wattage_pmax
-      ]);
-
-      const panelSheet = XLSX.utils.aoa_to_sheet([panelHeaders, ...panelSheetData]);
-      XLSX.utils.book_append_sheet(workbook, panelSheet, 'Panels');
+      // Style header
+      const panelHeaderRow = panelSheet.getRow(1);
+      panelHeaderRow.font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
+      panelHeaderRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0070C0' } };
+      panelHeaderRow.alignment = { horizontal: 'center', vertical: 'middle' };
+      
+      // Add data with conditional formatting
+      panelData.data.forEach(panel => {
+        const row = panelSheet.addRow({
+          id: panel.id,
+          barcode: panel.barcode,
+          panel_type: panel.panel_type,
+          status: panel.status,
+          order_number: panel.order_number,
+          customer_name: panel.customer_name,
+          created_at: this.formatDate(panel.created_at),
+          completed_at: this.formatDate(panel.completed_at),
+          wattage_pmax: panel.wattage_pmax
+        });
+        
+        // Color code status
+        const statusCell = row.getCell('status');
+        if (panel.status && panel.status.toLowerCase().includes('fail')) {
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF0000' } };
+          statusCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        } else if (panel.status && panel.status.toLowerCase().includes('pass')) {
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00B050' } };
+          statusCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        } else if (panel.status && panel.status.toLowerCase().includes('complete')) {
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC6EFCE' } };
+        }
+        
+        // Format wattage with 2 decimals
+        const wattageCell = row.getCell('wattage_pmax');
+        wattageCell.numFmt = '0.00';
+      });
+      
+      panelSheet.autoFilter = { from: 'A1', to: 'I1' };
+      panelSheet.views = [{ state: 'frozen', ySplit: 1 }];
     }
 
-    // Write Excel file
-    XLSX.writeFile(workbook, filepath);
+    // Write Excel file with ExcelJS
+    await workbook.xlsx.writeFile(filepath);
 
     this.logger.info('Comprehensive report exported to Excel', {
       filename,

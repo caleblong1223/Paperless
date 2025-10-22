@@ -1251,7 +1251,7 @@
         "description": "Implement rework routing and re-entry workflow",
         "details": "Create rework system that routes failed panels to rework station, enables re-entry at point of failure (not Station 1), automatic queue reinsertion on rescan, failure reason tracking, and maintains process cycle history.",
         "priority": "medium",
-        "status": "pending",
+        "status": "done",
         "dependencies": [
           "5"
         ],
@@ -1262,7 +1262,7 @@
             "title": "Implement Rework Routing and Queue Management",
             "description": "Build rework routing system for failed panels",
             "details": "Create rework routing logic that directs failed panels to rework station, implements queue management for rework items, tracks failure reasons, and maintains separate rework queues per failure type.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 11
           },
@@ -1271,7 +1271,7 @@
             "title": "Build Re-entry Point Determination Logic",
             "description": "Create system to determine correct re-entry station after rework",
             "details": "Implement logic to determine re-entry station based on failure point (not Station 1), validate rework completion, automatically route to appropriate next station, and handle special cases for multi-station failures.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 11
           },
@@ -1280,7 +1280,7 @@
             "title": "Create Process Cycle History Tracking",
             "description": "Implement comprehensive rework history and tracking",
             "details": "Build process cycle history that tracks all attempts, failure reasons, rework actions taken, completion times, and maintains complete audit trail for each panel through multiple rework cycles.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 11
           }
@@ -1844,7 +1844,7 @@
         "description": "Implement robust offline storage with automatic synchronization",
         "details": "Create IndexedDB storage system using Dexie.js for all inspection data, implement background sync service using navigator.onLine, handle conflict resolution by timestamp, and provide manual sync options.",
         "priority": "high",
-        "status": "pending",
+        "status": "done",
         "dependencies": [
           "15"
         ],
@@ -1855,7 +1855,7 @@
             "title": "Implement IndexedDB Storage with Dexie.js",
             "description": "Set up local database storage for offline operations",
             "details": "Configure Dexie.js with schemas for inspections, panels, sync_queue, user_sessions. Implement CRUD operations, data encryption for sensitive fields, storage limits management (800 panels), and database versioning/migrations.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 17
           },
@@ -1864,7 +1864,7 @@
             "title": "Build Background Sync Service",
             "description": "Create automatic synchronization system for online/offline transitions",
             "details": "Implement background service using navigator.onLine, sync queue management, automatic retry logic with exponential backoff, network status monitoring, and 30-second sync speed requirement compliance.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 17
           },
@@ -1873,7 +1873,7 @@
             "title": "Implement Conflict Resolution System",
             "description": "Handle data conflicts during synchronization",
             "details": "Create conflict resolution using timestamp priority, data integrity validation, merge strategies for concurrent edits, conflict logging and reporting, and manual conflict resolution interface for admin users.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 17
           },
@@ -1882,7 +1882,7 @@
             "title": "Build Offline State Management",
             "description": "Manage application state during offline operations",
             "details": "Implement offline state indicators, queue status display, manual sync options, data validation and error recovery, graceful degradation of features, and offline operation logging for debugging.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 17
           }
@@ -1892,14 +1892,57 @@
         "id": 18,
         "title": "Data Export and USB Transfer System",
         "description": "Implement multi-format data export capabilities",
-        "details": "Create export system supporting CSV, XLSX, PDF formats for panel data, production reports, pallet sheets, and F/B panel lists. Include USB transfer capability and automated export scheduling.",
+        "details": "Create export system supporting CSV, XLSX, PDF formats for panel data, production reports, pallet sheets, and F/B panel lists. Include USB transfer capability and automated export scheduling.\n\n## Current Status: ~70% Implemented\n\n**Existing Infrastructure:**\n- Backend: usbExportService.js, exportService.js (629 lines)\n- Frontend: USBExportModal.tsx, useUSBExport.ts, usbExportService.ts\n- Formats: CSV ✅, JSON ✅, SQL ✅, basic XLSX ⚠️, PDF with tables ✅\n\n**Enhancements Needed:**\n- Rich XLSX formatting with ExcelJS\n- Automated export scheduling with node-cron\n- File System Access API for modern browsers\n- PDF charts with Chart.js",
         "priority": "medium",
-        "status": "pending",
+        "status": "done",
         "dependencies": [
           "17"
         ],
-        "testStrategy": "Export format tests, USB transfer tests, automated scheduling tests",
-        "subtasks": []
+        "testStrategy": "Export format tests, USB transfer tests, automated scheduling tests, cross-browser compatibility tests",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Enhance XLSX Exports with ExcelJS and Rich Formatting",
+            "description": "Migrate from basic xlsx library to ExcelJS for professional Excel reports",
+            "details": "Install ExcelJS (npm install exceljs). Update backend/services/exportService.js to replace xlsx with ExcelJS. Add rich formatting: colored headers (blue background, white text), conditional formatting (red for Failed, green for Passed), auto-filters on header row, freeze header pane, number formatting for wattage/dates, cell borders, and column width optimization. Update exportPanelsToExcel(), exportFBReportToExcel(), and exportComprehensiveReportToExcel() methods. Leverage existing export logic, just enhance with ExcelJS features.",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 18
+          },
+          {
+            "id": 2,
+            "title": "Implement Automated Export Scheduling with node-cron",
+            "description": "Add automated daily/weekly/monthly export schedules with email notifications",
+            "details": "Install node-cron (npm install node-cron). Create backend/services/scheduledExportService.js with daily export (2 AM, previous day, CSV+XLSX), weekly report (Sunday midnight, last 7 days, XLSX+PDF), monthly report (last day of month, comprehensive). Add export history tracking, email notifications via existing emailService, schedule enable/disable controls. Create backend/routes/scheduledExports.js API with GET /status, POST /configure, GET /history, POST /test-run endpoints. Create frontend/src/pages/ExportScheduleManager.tsx admin UI for managing schedules, viewing history, and testing schedules. Integrate with existing exportService for actual export generation.",
+            "status": "done",
+            "dependencies": [
+              "18.1"
+            ],
+            "parentTaskId": 18
+          },
+          {
+            "id": 3,
+            "title": "Add File System Access API for Modern File Saving",
+            "description": "Implement modern File System Access API with browser fallback",
+            "details": "Create frontend/src/services/fileSystemAccessService.ts supporting File System Access API for Chrome 86+/Edge 86+ with automatic fallback to traditional download for Firefox/Safari. Implement saveFile(), saveToUSBDirectory(), and getBrowserCompatibility() methods. Update frontend/src/components/stations/USBExportModal.tsx to use new service with 'Save to USB/Directory' button that adapts based on browser support. Add compatibility badge showing current method (File System Access or Download). Update frontend/src/hooks/useUSBExport.ts to include file saving methods. Enable users to directly select USB directory or any save location in supported browsers.",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 18
+          },
+          {
+            "id": 4,
+            "title": "Add PDF Chart Support and Final Integration Testing",
+            "description": "Enhance PDF exports with Chart.js visualizations and comprehensive testing",
+            "details": "Install chart.js and chartjs-node-canvas (npm install chart.js chartjs-node-canvas). Update backend/services/exportService.js to generate chart images (bar charts for station performance, pie charts for panel type distribution, line charts for trends). Add charts to exportProductionMetricsToPDF() method. Create comprehensive test suite: export format tests (CSV UTF-8 BOM, XLSX formatting, PDF charts), USB transfer tests (device detection, file writing), scheduled export tests (cron execution, email notifications), File System Access API tests (browser compatibility, fallback mechanism), cross-browser testing (Chrome, Firefox, Safari, Edge), performance testing (1000+ panels, multi-sheet workbooks, memory usage). Update documentation: API docs, user guide for scheduled exports, File System Access usage guide, troubleshooting guide. Verify all 4 subtasks integrate correctly.",
+            "status": "done",
+            "dependencies": [
+              "18.1",
+              "18.2",
+              "18.3"
+            ],
+            "parentTaskId": 18
+          }
+        ]
       },
       {
         "id": 19,
@@ -1907,12 +1950,122 @@
         "description": "Implement multi-format data import for test equipment integration",
         "details": "Create import system supporting CSV, XLSX, PDF formats for test equipment/Sun Simulator data, implement barcode/serial number mapping, and update MO data with imported electrical values.",
         "priority": "medium",
-        "status": "pending",
+        "status": "done",
         "dependencies": [
           "10"
         ],
         "testStrategy": "Import parsing tests, data mapping tests, MO update tests",
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Create File Parser Service - CSV/XLSX/PDF Support",
+            "description": "Build core file parsing service supporting multiple test equipment data formats",
+            "details": "Implement fileParserService.js with support for CSV (csv-parser), XLSX (ExcelJS integration), and PDF (pdf-parse) formats. Include format auto-detection, encoding detection, streaming processing for large files, and error handling. Create parser utilities in utils/csvParser.js, utils/excelParser.js, and utils/pdfParser.js.",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 19
+          },
+          {
+            "id": 2,
+            "title": "Implement Data Mapping and Validation Engine",
+            "description": "Create flexible data mapping engine for external to internal field translation",
+            "details": "Build data mapping engine to translate external file columns to internal database fields. Implement flexible column mapping configuration, data type conversion (string to decimal/integer), barcode format validation, missing data handling, and duplicate detection. Support configurable mapping templates for different test equipment vendors.",
+            "status": "done",
+            "dependencies": [
+              "19.1"
+            ],
+            "parentTaskId": 19
+          },
+          {
+            "id": 3,
+            "title": "Build File Upload Middleware and Endpoints",
+            "description": "Create secure file upload system with multer and validation",
+            "details": "Implement multer middleware for file uploads in middleware/fileUpload.js. Create import API endpoints in routes/import.js: POST /api/v1/import/upload (file upload), POST /api/v1/import/validate (data validation), POST /api/v1/import/process (process validated data), GET /api/v1/import/history (import history), POST /api/v1/import/rollback (rollback failed imports). Include file size limits (50MB), allowed file types (CSV, XLSX, PDF), and temporary storage configuration.",
+            "status": "done",
+            "dependencies": [
+              "19.1"
+            ],
+            "parentTaskId": 19
+          },
+          {
+            "id": 4,
+            "title": "Create Import Validation Service",
+            "description": "Implement comprehensive multi-layer data validation",
+            "details": "Build validationService.js with three validation layers: 1) Format validation (file structure, required columns, data types), 2) Business rule validation (barcode format, MO existence, panel type matching, electrical data ranges), 3) Database constraint validation (foreign keys, unique constraints, check constraints). Return detailed validation results with error messages, row numbers, and suggested fixes.",
+            "status": "done",
+            "dependencies": [
+              "19.2"
+            ],
+            "parentTaskId": 19
+          },
+          {
+            "id": 5,
+            "title": "Implement Data Import Processing Service",
+            "description": "Build core import orchestration service with transaction support",
+            "details": "Create dataImportService.js to orchestrate the import process. Implement batch processing for large datasets, transaction management for atomic imports, progress tracking and reporting, error logging and recovery, and conflict resolution strategies. Support both synchronous (small files) and asynchronous (large files) processing modes.",
+            "status": "done",
+            "dependencies": [
+              "19.3",
+              "19.4"
+            ],
+            "parentTaskId": 19
+          },
+          {
+            "id": 6,
+            "title": "Create MO Data Update Service with Electrical Values",
+            "description": "Build service to update panels and MO records with imported electrical data",
+            "details": "Implement moUpdateService.js to update panel records with electrical measurements (wattage_pmax, vmp, imp). Include barcode-to-panel lookup, electrical data validation against panel type, MO progress tracking updates, station 4 workflow integration, and audit trail logging. Handle batch updates efficiently with proper error handling and rollback support.",
+            "status": "done",
+            "dependencies": [
+              "19.4"
+            ],
+            "parentTaskId": 19
+          },
+          {
+            "id": 7,
+            "title": "Build Import Database Schema and Tracking",
+            "description": "Create database tables for import tracking and history",
+            "details": "Design and implement database tables: import_logs (import history, status, user, timestamp, file info), import_records (detailed record-level tracking), import_errors (validation and processing errors). Create migration file and add indexes for performance. Include rollback metadata for recovery operations.",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 19
+          },
+          {
+            "id": 8,
+            "title": "Create Frontend Import Wizard Component",
+            "description": "Build user-friendly import interface with drag-and-drop upload",
+            "details": "Create ImportWizard.tsx as main component with multi-step workflow: 1) File upload (drag-and-drop), 2) Column mapping, 3) Data preview, 4) Validation results, 5) Import confirmation, 6) Progress tracking. Include FileUpload.tsx, DataPreview.tsx, ColumnMapping.tsx, and ImportProgress.tsx subcomponents. Implement real-time validation feedback and error display.",
+            "status": "done",
+            "dependencies": [
+              "19.3",
+              "19.5"
+            ],
+            "parentTaskId": 19
+          },
+          {
+            "id": 9,
+            "title": "Implement Import Service Client and State Management",
+            "description": "Create frontend service and hooks for import operations",
+            "details": "Build importService.ts with API client methods for all import endpoints. Create useDataImport.ts hook for import state management (file selection, upload progress, validation results, error handling). Implement useImportHistory.ts hook for viewing previous imports. Include proper TypeScript types and error handling.",
+            "status": "done",
+            "dependencies": [
+              "19.8"
+            ],
+            "parentTaskId": 19
+          },
+          {
+            "id": 10,
+            "title": "Comprehensive Testing and Documentation",
+            "description": "Create full test suite and user documentation",
+            "details": "Implement comprehensive testing: 1) Unit tests for file parsers, validation, and data mapping, 2) Integration tests for full import pipeline, 3) API endpoint tests, 4) Frontend component tests, 5) Performance tests with large datasets (1000+ records), 6) Error scenario tests (invalid data, failed rollbacks). Create user documentation including import guide, sample files (CSV, XLSX, PDF templates), API documentation, troubleshooting guide, and data format specifications.",
+            "status": "done",
+            "dependencies": [
+              "19.6",
+              "19.9"
+            ],
+            "parentTaskId": 19
+          }
+        ]
       },
       {
         "id": 20,
@@ -2068,13 +2221,90 @@
         "description": "Containerize application and set up deployment infrastructure",
         "details": "Create Docker containers for frontend and backend, set up docker-compose for local development, configure NGINX reverse proxy, prepare VPS deployment scripts, and establish CI/CD pipeline.",
         "priority": "medium",
-        "status": "pending",
+        "status": "done",
         "dependencies": [
           "2",
           "13"
         ],
         "testStrategy": "Container deployment tests, infrastructure tests, CI/CD pipeline tests",
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Create Backend Dockerfile with Multi-Stage Build",
+            "description": "Implement production-ready Dockerfile for Node.js backend with ES modules support",
+            "details": "Create Dockerfile.backend with multi-stage build: 1) Dependencies stage (npm ci --only=production), 2) Build stage (if needed), 3) Production stage with Node 22 Alpine, non-root user (nodejs:1001), health checks, and optimized layering for cache efficiency. Support ES modules, database migrations on startup, file uploads/exports volumes.",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 24
+          },
+          {
+            "id": 2,
+            "title": "Create Frontend Dockerfile with Vite Build and Nginx",
+            "description": "Implement production-ready Dockerfile for React Vite frontend with Nginx serving",
+            "details": "Create Dockerfile.frontend with multi-stage build: 1) Build stage (npm ci, npm run build with Vite), 2) Production stage with Nginx Alpine serving static files. Configure Nginx for PWA (service worker caching headers), SPA routing (try_files), Gzip compression, and proper cache headers for assets.",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 24
+          },
+          {
+            "id": 3,
+            "title": "Create Docker Compose Configuration",
+            "description": "Implement docker-compose.yml for production orchestration",
+            "details": "Create docker-compose.yml with services: PostgreSQL (with health checks), Backend (depends on postgres), Frontend (with Nginx), and optional Nginx reverse proxy. Configure networks (solar_panel_network), volumes (postgres_data, logs, uploads, exports, offline-storage), environment variables, restart policies (unless-stopped), and health checks for all services.",
+            "status": "done",
+            "dependencies": [
+              "24.1",
+              "24.2"
+            ],
+            "parentTaskId": 24
+          },
+          {
+            "id": 4,
+            "title": "Configure Environment and Docker Files",
+            "description": "Set up environment configuration and Docker ignore files",
+            "details": "Create .env.docker template with all required variables (DB config, JWT secret, API keys). Create .dockerignore to exclude node_modules, logs, .git, *.md, test files, .taskmaster/. Update .env.example with Docker-specific variables. Document environment variable requirements.",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 24
+          },
+          {
+            "id": 5,
+            "title": "Configure Nginx Reverse Proxy with WebSocket Support",
+            "description": "Set up Nginx as reverse proxy for frontend and backend with WebSocket support",
+            "details": "Create nginx/nginx.conf and nginx/default.conf. Configure proxy_pass for frontend (/) and backend (/api/). Enable WebSocket support (Upgrade headers for real-time features). Set client_max_body_size to 50MB for file uploads. Configure proper timeouts, Gzip compression, and health check endpoint.",
+            "status": "done",
+            "dependencies": [
+              "24.3"
+            ],
+            "parentTaskId": 24
+          },
+          {
+            "id": 6,
+            "title": "Implement Volume Management and PostgreSQL Backups",
+            "description": "Configure persistent volumes and automated database backup system",
+            "details": "Set up named volumes for PostgreSQL data persistence. Configure bind mounts for logs, uploads, exports, offline-storage. Create automated backup service in docker-compose with pg_dump daily backups, 7-day retention, and backup verification. Document restore procedures.",
+            "status": "done",
+            "dependencies": [
+              "24.3"
+            ],
+            "parentTaskId": 24
+          },
+          {
+            "id": 7,
+            "title": "Create Health Checks and Deployment Documentation",
+            "description": "Implement health check scripts and comprehensive deployment guide",
+            "details": "Create healthcheck.js for backend health monitoring. Configure health checks in all Dockerfiles and docker-compose (interval, timeout, retries). Create deployment documentation covering: build commands, environment setup, volume management, migration strategy, backup/restore procedures, troubleshooting guide, and zero-downtime deployment process.",
+            "status": "done",
+            "dependencies": [
+              "24.1",
+              "24.2",
+              "24.3",
+              "24.5",
+              "24.6"
+            ],
+            "parentTaskId": 24
+          }
+        ]
       },
       {
         "id": 25,
@@ -2095,7 +2325,7 @@
     ],
     "metadata": {
       "created": "2025-08-14T19:23:36.047Z",
-      "updated": "2025-09-15T20:10:26.075Z",
+      "updated": "2025-10-16T16:28:45.793Z",
       "description": "Tasks for master context"
     }
   }

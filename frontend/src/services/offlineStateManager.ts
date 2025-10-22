@@ -7,7 +7,7 @@
 
 import type { NetworkStatus, SyncStats, InspectionData } from '../types/offline';
 import { networkService } from './networkService';
-import { backgroundSyncService } from './backgroundSyncService';
+import { backgroundSyncService } from './BackgroundSyncService';
 import { offlineDB } from './offlineDatabase';
 import { conflictResolutionService } from './conflictResolutionService';
 

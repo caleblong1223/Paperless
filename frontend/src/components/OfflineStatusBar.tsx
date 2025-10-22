@@ -13,6 +13,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { useBackgroundSync } from '../hooks/useBackgroundSync';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { offlineDB } from '../services/offlineDatabase';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { StatusIndicator } from './ui/StatusIndicator';
@@ -46,6 +47,8 @@ export const OfflineStatusBar: React.FC<OfflineStatusBarProps> = ({
   const [isExpanded, setIsExpanded] = useState(false);
   const [conflictItems, setConflictItems] = useState<any[]>([]);
   const [showConflictModal, setShowConflictModal] = useState(false);
+  const [storageUsage, setStorageUsage] = useState<number>(0);
+  const [storageWarning, setStorageWarning] = useState<boolean>(false);
 
   // Get network status
   const { isOnline, isOffline, connectionSpeed, effectiveType } = useNetworkStatus();
@@ -92,6 +95,29 @@ export const OfflineStatusBar: React.FC<OfflineStatusBarProps> = ({
 
     loadConflictItems();
   }, [hasFailedItems]);
+
+  // Check storage usage periodically
+  useEffect(() => {
+    const checkStorageUsage = async () => {
+      try {
+        const usage = await offlineDB.getStorageUsagePercentage(800);
+        const isNearLimit = await offlineDB.isStorageNearLimit(80, 800);
+        
+        setStorageUsage(usage);
+        setStorageWarning(isNearLimit);
+      } catch (error) {
+        console.error('Failed to check storage usage:', error);
+      }
+    };
+
+    // Check immediately
+    checkStorageUsage();
+
+    // Check every 60 seconds
+    const interval = setInterval(checkStorageUsage, 60000);
+
+    return () => clearInterval(interval);
+  }, [isSyncing]); // Re-check after sync operations
 
   // Get status color based on current state
   const getStatusColor = () => {
@@ -251,6 +277,16 @@ export const OfflineStatusBar: React.FC<OfflineStatusBarProps> = ({
 
         {/* Right side - Controls */}
         <div className="flex items-center space-x-2">
+          {/* Storage Warning */}
+          {storageWarning && (
+            <div className="flex items-center space-x-1 px-2 py-1 bg-orange-100 border border-orange-300 rounded-md">
+              <ExclamationTriangleIcon className="h-4 w-4 text-orange-600" />
+              <span className="text-xs font-medium text-orange-700">
+                Storage {storageUsage}% full
+              </span>
+            </div>
+          )}
+
           {/* Sync Stats Summary */}
           {showStats && syncStats && (
             <div className="flex items-center space-x-4 text-sm">
@@ -394,6 +430,31 @@ export const OfflineStatusBar: React.FC<OfflineStatusBarProps> = ({
                   {syncStats.lastSync ? formatTimeAgo(syncStats.lastSync) : 'Never'}
                 </div>
                 <div className="text-sm text-gray-600">Last Sync</div>
+              </div>
+            </div>
+          )}
+
+          {/* Storage Usage Warning */}
+          {storageWarning && (
+            <div className="mb-4 p-3 bg-orange-50 border border-orange-200 rounded-lg">
+              <div className="flex items-start space-x-2">
+                <ExclamationTriangleIcon className="h-5 w-5 text-orange-600 mt-0.5" />
+                <div className="flex-1">
+                  <h4 className="text-sm font-medium text-orange-800">Storage Approaching Limit</h4>
+                  <p className="text-sm text-orange-700 mt-1">
+                    Local storage is at {storageUsage}% capacity (800 panels max). 
+                    {isOnline && ' Sync recommended to free up space.'}
+                    {isOffline && ' Old synced records will be automatically removed when limit is reached.'}
+                  </p>
+                  <div className="mt-2">
+                    <div className="w-full bg-orange-200 rounded-full h-2">
+                      <div
+                        className="bg-orange-600 h-2 rounded-full transition-all duration-300"
+                        style={{ width: `${storageUsage}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           )}

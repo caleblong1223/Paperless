@@ -52,48 +52,6 @@ export function useOfflineDatabase(): UseOfflineDatabaseReturn {
   const refreshTimeoutRef = useRef<number | null>(null);
   const isMountedRef = useRef<boolean>(false);
 
-  // Load initial data
-  useEffect(() => {
-    isMountedRef.current = true;
-
-    // Defer initial load to idle time to avoid blocking paint
-    const idle = (cb: () => void) => {
-      if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(cb);
-      } else {
-        setTimeout(cb, 0);
-      }
-    };
-    idle(() => {
-      if (isMountedRef.current) loadInitialData();
-    });
-    
-    // Set up periodic refresh, pause when tab is hidden
-    const tick = async () => {
-      if (document.visibilityState === 'visible') {
-        await refreshData();
-      }
-    };
-    const refreshInterval = setInterval(tick, 30000); // Refresh every 30 seconds
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        // Trigger a refresh when returning to tab
-        void refreshData();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    return () => {
-      isMountedRef.current = false;
-      clearInterval(refreshInterval);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      if (refreshTimeoutRef.current) {
-        clearTimeout(refreshTimeoutRef.current);
-      }
-    };
-  }, [refreshData]);
-
   const loadInitialData = async () => {
     try {
       setIsLoading(true);
@@ -143,6 +101,48 @@ export function useOfflineDatabase(): UseOfflineDatabaseReturn {
       setError(err instanceof Error ? err.message : 'Failed to refresh data');
     }
   }, []);
+
+  // Load initial data
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    // Defer initial load to idle time to avoid blocking paint
+    const idle = (cb: () => void) => {
+      if (typeof (window as any).requestIdleCallback === 'function') {
+        (window as any).requestIdleCallback(cb);
+      } else {
+        setTimeout(cb, 0);
+      }
+    };
+    idle(() => {
+      if (isMountedRef.current) loadInitialData();
+    });
+    
+    // Set up periodic refresh, pause when tab is hidden
+    const tick = async () => {
+      if (document.visibilityState === 'visible') {
+        await refreshData();
+      }
+    };
+    const refreshInterval = setInterval(tick, 30000); // Refresh every 30 seconds
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        // Trigger a refresh when returning to tab
+        void refreshData();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(refreshInterval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (refreshTimeoutRef.current) {
+        clearTimeout(refreshTimeoutRef.current);
+      }
+    };
+  }, [refreshData]);
 
   const addInspection = useCallback(async (
     inspection: Omit<InspectionData, 'id' | 'createdAt' | 'updatedAt' | 'checksum' | 'version'>

@@ -4,7 +4,7 @@
   addEventListener: () => {}
 }
 
-import { backgroundSyncService } from '../backgroundSyncService'
+import { backgroundSyncService } from '../BackgroundSyncService'
 import { offlineDB } from '../offlineDatabase'
 
 // Minimal mock for fetch
@@ -22,7 +22,7 @@ describe('backgroundSyncService performance', () => {
       data: { n: i },
       timestamp: new Date(),
       retryCount: 0,
-      priority: i % 3 === 0 ? 'high' : i % 3 === 1 ? 'medium' : 'low',
+      priority: (i % 3 === 0 ? 'high' : i % 3 === 1 ? 'medium' : 'low') as 'high' | 'medium' | 'low',
       status: 'pending' as const
     }))
     await offlineDB.syncQueue.bulkAdd(ops)

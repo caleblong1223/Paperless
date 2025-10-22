@@ -1,6 +1,6 @@
 import { networkService } from './networkService';
 import { offlineStateManager } from './offlineStateManager';
-import { backgroundSyncService } from './backgroundSyncService';
+import { backgroundSyncService } from './BackgroundSyncService';
 
 export interface FeatureCapability {
   name: string;

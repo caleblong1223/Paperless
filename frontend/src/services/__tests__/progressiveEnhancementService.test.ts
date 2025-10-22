@@ -21,7 +21,7 @@ jest.mock('../backgroundSyncService', () => ({
 
 import { networkService } from '../networkService';
 import { offlineStateManager } from '../offlineStateManager';
-import { backgroundSyncService } from '../backgroundSyncService';
+import { backgroundSyncService } from '../BackgroundSyncService';
 
 // Mock browser APIs
 const mockNavigator = {

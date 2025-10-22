@@ -1,4 +1,4 @@
-import { backgroundSyncService } from './backgroundSyncService';
+import { backgroundSyncService } from './BackgroundSyncService';
 import { networkService } from './networkService';
 import { offlineStateManager } from './offlineStateManager';
 import { conflictResolutionService } from './conflictResolutionService';

@@ -1,0 +1,103 @@
+# ==========================================
+# Docker Compose - Development Configuration
+# Solar Panel Production Tracking System
+# Task 24.3
+# ==========================================
+
+version: '3.9'
+
+services:
+  # ==========================================
+  # PostgreSQL Database
+  # ==========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: solar_panel_db_dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-solar_panel_dev}
+      POSTGRES_USER: ${DB_USER:-solaruser}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-devpassword}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+      - ./database/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-solaruser} -d ${DB_NAME:-solar_panel_dev}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - solar_panel_network_dev
+
+  # ==========================================
+  # Backend API (Development Mode with Hot Reload)
+  # ==========================================
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+      target: development
+    container_name: solar_panel_backend_dev
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-solar_panel_dev}
+      DB_USER: ${DB_USER:-solaruser}
+      DB_PASSWORD: ${DB_PASSWORD:-devpassword}
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_production}
+      LOG_LEVEL: debug
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./backend:/app/backend:cached
+      - ./database:/app/database:cached
+      - ./logs:/app/logs
+      - ./backend/uploads:/app/backend/uploads
+      - ./exports:/app/exports
+      - ./offline-storage:/app/offline-storage
+      - /app/node_modules  # Prevent overwriting node_modules
+    command: npm run dev:server
+    networks:
+      - solar_panel_network_dev
+
+  # ==========================================
+  # Frontend (Development Mode with Hot Reload)
+  # ==========================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../Dockerfile.frontend
+      target: development
+    container_name: solar_panel_frontend_dev
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      VITE_API_BASE_URL: http://localhost:5000
+      VITE_WS_URL: ws://localhost:5000
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend/src:/app/src:cached
+      - ./frontend/public:/app/public:cached
+      - /app/node_modules  # Prevent overwriting node_modules
+    command: npm run dev
+    networks:
+      - solar_panel_network_dev
+
+networks:
+  solar_panel_network_dev:
+    driver: bridge
+
+volumes:
+  postgres_dev_data:
+    driver: local
+

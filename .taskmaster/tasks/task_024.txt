@@ -1,6 +1,6 @@
 # Task ID: 24
 # Title: Docker Containerization and Deployment Setup
-# Status: pending
+# Status: in-progress
 # Dependencies: 2, 13
 # Priority: medium
 # Description: Containerize application and set up deployment infrastructure
@@ -9,3 +9,47 @@ Create Docker containers for frontend and backend, set up docker-compose for loc
 
 # Test Strategy:
 Container deployment tests, infrastructure tests, CI/CD pipeline tests
+
+# Subtasks:
+## 1. Create Backend Dockerfile with Multi-Stage Build [pending]
+### Dependencies: None
+### Description: Implement production-ready Dockerfile for Node.js backend with ES modules support
+### Details:
+Create Dockerfile.backend with multi-stage build: 1) Dependencies stage (npm ci --only=production), 2) Build stage (if needed), 3) Production stage with Node 22 Alpine, non-root user (nodejs:1001), health checks, and optimized layering for cache efficiency. Support ES modules, database migrations on startup, file uploads/exports volumes.
+
+## 2. Create Frontend Dockerfile with Vite Build and Nginx [pending]
+### Dependencies: None
+### Description: Implement production-ready Dockerfile for React Vite frontend with Nginx serving
+### Details:
+Create Dockerfile.frontend with multi-stage build: 1) Build stage (npm ci, npm run build with Vite), 2) Production stage with Nginx Alpine serving static files. Configure Nginx for PWA (service worker caching headers), SPA routing (try_files), Gzip compression, and proper cache headers for assets.
+
+## 3. Create Docker Compose Configuration [pending]
+### Dependencies: 24.1, 24.2
+### Description: Implement docker-compose.yml for production orchestration
+### Details:
+Create docker-compose.yml with services: PostgreSQL (with health checks), Backend (depends on postgres), Frontend (with Nginx), and optional Nginx reverse proxy. Configure networks (solar_panel_network), volumes (postgres_data, logs, uploads, exports, offline-storage), environment variables, restart policies (unless-stopped), and health checks for all services.
+
+## 4. Configure Environment and Docker Files [pending]
+### Dependencies: None
+### Description: Set up environment configuration and Docker ignore files
+### Details:
+Create .env.docker template with all required variables (DB config, JWT secret, API keys). Create .dockerignore to exclude node_modules, logs, .git, *.md, test files, .taskmaster/. Update .env.example with Docker-specific variables. Document environment variable requirements.
+
+## 5. Configure Nginx Reverse Proxy with WebSocket Support [pending]
+### Dependencies: 24.3
+### Description: Set up Nginx as reverse proxy for frontend and backend with WebSocket support
+### Details:
+Create nginx/nginx.conf and nginx/default.conf. Configure proxy_pass for frontend (/) and backend (/api/). Enable WebSocket support (Upgrade headers for real-time features). Set client_max_body_size to 50MB for file uploads. Configure proper timeouts, Gzip compression, and health check endpoint.
+
+## 6. Implement Volume Management and PostgreSQL Backups [pending]
+### Dependencies: 24.3
+### Description: Configure persistent volumes and automated database backup system
+### Details:
+Set up named volumes for PostgreSQL data persistence. Configure bind mounts for logs, uploads, exports, offline-storage. Create automated backup service in docker-compose with pg_dump daily backups, 7-day retention, and backup verification. Document restore procedures.
+
+## 7. Create Health Checks and Deployment Documentation [pending]
+### Dependencies: 24.1, 24.2, 24.3, 24.5, 24.6
+### Description: Implement health check scripts and comprehensive deployment guide
+### Details:
+Create healthcheck.js for backend health monitoring. Configure health checks in all Dockerfiles and docker-compose (interval, timeout, retries). Create deployment documentation covering: build commands, environment setup, volume management, migration strategy, backup/restore procedures, troubleshooting guide, and zero-downtime deployment process.
+

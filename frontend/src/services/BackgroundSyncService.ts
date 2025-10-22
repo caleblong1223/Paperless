@@ -419,6 +419,17 @@ export class BackgroundSyncService {
     const workers = Array.from({ length: Math.min(this.maxConcurrency, operations.length) }, () => runNext());
     await Promise.all(workers);
 
+    // Enforce storage limits after successful sync
+    try {
+      const removedCount = await offlineDB.enforceStorageLimit(800);
+      if (removedCount > 0) {
+        console.log(`Storage limit enforced: Removed ${removedCount} old synced record(s)`);
+      }
+    } catch (error) {
+      console.warn('Failed to enforce storage limit:', error);
+      // Don't fail the sync operation if storage cleanup fails
+    }
+
     const end = performance.now();
     this.updateSyncStats('success', end - start);
     return this.getSyncProgress();

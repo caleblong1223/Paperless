@@ -1,115 +1,50 @@
- 
+# Task ID: 18
 # Title: Data Export and USB Transfer System
-# Status: pending
+# Status: done
 # Dependencies: 17
 # Priority: medium
 # Description: Implement multi-format data export capabilities
 # Details:
 Create export system supporting CSV, XLSX, PDF formats for panel data, production reports, pallet sheets, and F/B panel lists. Include USB transfer capability and automated export scheduling.
 
+## Current Status: ~70% Implemented
+
+**Existing Infrastructure:**
+- Backend: usbExportService.js, exportService.js (629 lines)
+- Frontend: USBExportModal.tsx, useUSBExport.ts, usbExportService.ts
+- Formats: CSV ✅, JSON ✅, SQL ✅, basic XLSX ⚠️, PDF with tables ✅
+
+**Enhancements Needed:**
+- Rich XLSX formatting with ExcelJS
+- Automated export scheduling with node-cron
+- File System Access API for modern browsers
+- PDF charts with Chart.js
+
 # Test Strategy:
-Export format tests, USB transfer tests, automated scheduling tests
+Export format tests, USB transfer tests, automated scheduling tests, cross-browser compatibility tests
 
-## Research & Plan (proposed)
-- Formats
-  - CSV: lightweight, streamable; good for large datasets and interoperability
-  - XLSX: use SheetJS (`xlsx`) for multi-sheet workbooks (e.g., reports + F/B lists); add basic cell formatting
-  - PDF: use `pdf-lib` or `pdfmake` for server-side generation (headers, footers, page numbers, small logo)
-  - File naming: `{type}_{yyyy-mm-dd_HHMM}_{stationOrLine}.ext`
-- Data sources
-  - Panel/inspection data via offline DB (frontend) and/or backend services for authoritative reports
-  - Pallet sheets: reuse existing pallet sheet service and data models
-  - F/B panel lists (front/back): slice/filter from existing datasets
-- Architecture
-  - Backend-first exports (recommended): endpoints generate CSV/XLSX/PDF and return as attachment; consistent across devices and enables USB/server paths
-  - Frontend fallback: client-side CSV/XLSX for ad-hoc exports when offline
-  - USB transfer: reuse `USB Export Service` on backend to write to a configured removable path; expose `POST /exports/usb` to move a generated file to USB
-  - Scheduling: `node-cron` jobs (e.g., 18:00 daily) to generate and store under `backend/exports/` with retention policy
-- Performance
-  - Stream CSV via `fast-csv` to avoid memory spikes
-  - Paginate data fetches for XLSX/PDF; limit rows per sheet (e.g., 100k max)
-  - Gzip CSV responses when downloading over network
-- Security & audit
-  - Protect endpoints with role guard (`SYSTEM_ADMIN`, `PRODUCTION_SUPERVISOR`)
-  - Log export events (what, when, who, where) to audit log
-  - Avoid PII; mask if needed
+# Subtasks:
+## 1. Enhance XLSX Exports with ExcelJS and Rich Formatting [done]
+### Dependencies: None
+### Description: Migrate from basic xlsx library to ExcelJS for professional Excel reports
+### Details:
+Install ExcelJS (npm install exceljs). Update backend/services/exportService.js to replace xlsx with ExcelJS. Add rich formatting: colored headers (blue background, white text), conditional formatting (red for Failed, green for Passed), auto-filters on header row, freeze header pane, number formatting for wattage/dates, cell borders, and column width optimization. Update exportPanelsToExcel(), exportFBReportToExcel(), and exportComprehensiveReportToExcel() methods. Leverage existing export logic, just enhance with ExcelJS features.
 
-## Proposed Subtasks
-1) Backend: CSV export endpoints for panels/reports
-2) Backend: XLSX export with SheetJS (multi-sheet: pallet, F/B lists)
-3) Backend: PDF export for summary reports (pdfmake/pdf-lib)
-4) Backend: USB transfer API using existing USB Export Service
-5) Backend: Scheduled exports (node-cron) + retention cleanup
-6) Frontend: Export UI (select type, date range, destination: download or USB)
-7) Tests: unit (formatters), integration (endpoints), e2e happy path (trigger/export)
+## 2. Implement Automated Export Scheduling with node-cron [done]
+### Dependencies: 18.1
+### Description: Add automated daily/weekly/monthly export schedules with email notifications
+### Details:
+Install node-cron (npm install node-cron). Create backend/services/scheduledExportService.js with daily export (2 AM, previous day, CSV+XLSX), weekly report (Sunday midnight, last 7 days, XLSX+PDF), monthly report (last day of month, comprehensive). Add export history tracking, email notifications via existing emailService, schedule enable/disable controls. Create backend/routes/scheduledExports.js API with GET /status, POST /configure, GET /history, POST /test-run endpoints. Create frontend/src/pages/ExportScheduleManager.tsx admin UI for managing schedules, viewing history, and testing schedules. Integrate with existing exportService for actual export generation.
 
-## Implementation Notes (plan)
-- Libraries
-  - CSV: `fast-csv` or Node streams
-  - XLSX: `xlsx` (SheetJS)
-  - PDF: `pdfmake` (table-friendly) or `pdf-lib` (fine control)
-  - Scheduling: `node-cron`
-- Endpoints (examples)
-  - `GET /api/v1/exports/:type.csv?from=...&to=...`
-  - `GET /api/v1/exports/:type.xlsx?from=...&to=...`
-  - `GET /api/v1/exports/:type.pdf?from=...&to=...`
-  - `POST /api/v1/exports/usb` { filePath, targetLabel }
-- Paths
-  - Staging dir: `backend/exports/staging/`
-  - USB mount path configurable via env `USB_MOUNT_PATH` (fallback to service autodetect)
-- UI
-  - Add Export panel in existing admin/Manual Sync area or a new Reports page
-  - Options: type, date range, destination (download/USB), format
-- Offline fallback
-  - Client-side CSV/XLSX using in-memory datasets when backend is unavailable
+## 3. Add File System Access API for Modern File Saving [done]
+### Dependencies: None
+### Description: Implement modern File System Access API with browser fallback
+### Details:
+Create frontend/src/services/fileSystemAccessService.ts supporting File System Access API for Chrome 86+/Edge 86+ with automatic fallback to traditional download for Firefox/Safari. Implement saveFile(), saveToUSBDirectory(), and getBrowserCompatibility() methods. Update frontend/src/components/stations/USBExportModal.tsx to use new service with 'Save to USB/Directory' button that adapts based on browser support. Add compatibility badge showing current method (File System Access or Download). Update frontend/src/hooks/useUSBExport.ts to include file saving methods. Enable users to directly select USB directory or any save location in supported browsers.
 
-## Subtasks
-### 18.1 Backend CSV export endpoints [completed]
-- Implemented initial CSV endpoints:
-  - `GET /api/v1/exports/panels.csv`
-  - `GET /api/v1/exports/manufacturing-orders.csv`
-- Query params supported (parsed into filters): `from`, `to`, `line`, `status`, `mo`, `search`
-- Dev fallback for rapid verification: add `?dev=1` to return headers-only CSV (no DB required)
-- Non-production safeguard: endpoints short-circuit to headers-only CSV when DB is unavailable
-- Role guard wired via `requireRole`, automatically bypassed in non-production for testing
-- Mounted under `/api/v1/exports` in `backend/routes/index.js`
-- Verified via curl: both endpoints return 200 with header rows using `?dev=1`
-- Next: wire real DB-backed streaming (fast-csv) once DB credentials are configured
+## 4. Add PDF Chart Support and Final Integration Testing [done]
+### Dependencies: 18.1, 18.2, 18.3
+### Description: Enhance PDF exports with Chart.js visualizations and comprehensive testing
+### Details:
+Install chart.js and chartjs-node-canvas (npm install chart.js chartjs-node-canvas). Update backend/services/exportService.js to generate chart images (bar charts for station performance, pie charts for panel type distribution, line charts for trends). Add charts to exportProductionMetricsToPDF() method. Create comprehensive test suite: export format tests (CSV UTF-8 BOM, XLSX formatting, PDF charts), USB transfer tests (device detection, file writing), scheduled export tests (cron execution, email notifications), File System Access API tests (browser compatibility, fallback mechanism), cross-browser testing (Chrome, Firefox, Safari, Edge), performance testing (1000+ panels, multi-sheet workbooks, memory usage). Update documentation: API docs, user guide for scheduled exports, File System Access usage guide, troubleshooting guide. Verify all 4 subtasks integrate correctly.
 
-### 18.2 Backend XLSX export (SheetJS) [pending]
-- Create `GET /api/v1/exports/:type.xlsx?from&to&line`
-- Multi-sheet workbook where applicable (summary + detail + F/B list)
-- Basic formatting (headers, date, column widths)
-
-### 18.3 Backend PDF export (pdfmake/pdf-lib) [pending]
-- Create `GET /api/v1/exports/:type.pdf?from&to&line`
-- Header/footer with page numbers and small logo
-- Summaries and small tables (paginate)
-
-### 18.4 USB transfer API [pending]
-- `POST /api/v1/exports/usb` { filePath, targetLabel }
-- Integrate with existing USB Export Service; fallback to `USB_MOUNT_PATH`
-- Validate path is removable; return final destination
-
-### 18.5 Scheduled exports (node-cron) [pending]
-- Daily 18:00 schedule for production reports (CSV/XLSX)
-- Write to `backend/exports/` and optionally to USB when mounted
-- Retention: keep 30 days; cleanup job
-
-### 18.6 Frontend UI for exports [pending]
-- Admin page or extend Manual Sync with Export tab
-- Form: type, date range, format, destination (download/USB)
-- Trigger endpoints, show progress/links
-
-### 18.7 Offline fallback exports (client-side) [pending]
-- CSV and XLSX generation in browser when backend unavailable
-- Use available offline datasets; note limitations in UI
-
-### 18.8 Telemetry and audit [pending]
-- Log who/what/when/where for each export
-- Basic metrics: export count, failures, durations
-
-### 18.9 Tests [pending]
-- Unit: format builders, CSV/XLSX/PDF generators (mocks)
-- Integration: export endpoints (auth, params, content-type)
-- E2E: trigger export from UI, download success; optional USB path in dev

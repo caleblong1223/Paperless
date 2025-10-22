@@ -9,7 +9,7 @@ Object.defineProperty(global, 'navigator', {
   },
   configurable: true
 })
-import { backgroundSyncService, SyncConfig, SyncStats } from '../backgroundSyncService';
+import { backgroundSyncService, SyncConfig, SyncStats } from '../BackgroundSyncService';
 
 // Mock dependencies
 jest.mock('../offlineDatabase', () => ({

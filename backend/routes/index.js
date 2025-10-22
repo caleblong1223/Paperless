@@ -164,6 +164,12 @@ const station3Routes = await import('./station3.js');
 const usbExportRoutes = await import('./usbExport.js');
 const exportsRoutes = await import('./exports.js');
 
+// Task 18 route imports
+const scheduledExportsRoutes = await import('./scheduledExports.js');
+
+// Task 19 route imports
+const importRoutes = await import('./import.js');
+
 // Task 9.13 route imports
 const performanceMonitoringRoutes = await import('./performanceMonitoringRoutes.js');
 const performanceWebSocketRoutes = await import('./performanceWebSocketRoutes.js');
@@ -193,6 +199,8 @@ router.get('/api/v1', (req, res) => {
       sync: '/api/v1/sync',
       station3: '/api/v1/stations/3',
       usbExport: '/api/v1/usb-export',
+      scheduledExports: '/api/v1/scheduled-exports',
+      import: '/api/v1/import',
       performance: '/api/v1/performance',
       performanceMonitoring: '/api/v1/performance-monitoring',
       performanceWebSocket: '/api/v1/performance-monitoring/ws'
@@ -234,6 +242,12 @@ router.use('/api/v1/stations/3', station3Routes.default);
 // Station 4 routes are handled by the main stations router at /api/v1/stations
 router.use('/api/v1/usb-export', usbExportRoutes.default);
 router.use('/api/v1/exports', exportsRoutes.default);
+
+// Task 18 route mounting
+router.use('/api/v1/scheduled-exports', scheduledExportsRoutes.default);
+
+// Task 19 route mounting
+router.use('/api/v1/import', importRoutes.default);
 
 // Task 9.13 route mounting
 router.use('/api/v1/performance-monitoring', performanceMonitoringRoutes.default);

@@ -19,7 +19,8 @@ import {
   ChevronDownIcon,
   BuildingOfficeIcon,
   WrenchScrewdriverIcon,
-  UserGroupIcon
+  UserGroupIcon,
+  PrinterIcon
 } from '@heroicons/react/24/outline'
 
 interface LayoutProps {
@@ -64,6 +65,7 @@ const adminNavigation: NavigationItem[] = [
   { name: 'Rework Dashboard', href: '/admin/rework', icon: WrenchScrewdriverIcon },
   { name: 'Manufacturing Orders', href: '/admin/manufacturing-orders', icon: ClipboardDocumentCheckIcon },
   { name: 'Pallet Management', href: '/admin/pallet-management', icon: Squares2X2Icon },
+  { name: 'Label Printing', href: '/admin/label-printing', icon: PrinterIcon },
   { name: 'Inspections', href: '/admin/inspections', icon: ClipboardDocumentCheckIcon },
   { name: 'Barcode Audit Log', href: '/admin/barcode-audit', icon: QrCodeIcon },
   { name: 'User Management', href: '/admin/users', icon: UserGroupIcon },

@@ -13,6 +13,7 @@ import panelsRoutes from './panels.js';
 import stationsRoutes from './stations.js';
 import inspectionsRoutes from './inspections.js';
 import palletsRoutes from './pallets.js';
+import labelPrintingRoutes from './label-printing.js';
 import analyticsRoutes from './analytics.js';
 import apiRoutes from './api.js';
 import reworkRoutes from './rework.js';
@@ -187,6 +188,7 @@ router.get('/api/v1', (req, res) => {
       panels: '/api/v1/panels', 
       inspections: '/api/v1/inspections',
       pallets: '/api/v1/pallets',
+      labelPrinting: '/api/v1/label-printing',
       performance: '/api/v1/performance',
       errorHandling: '/api/v1/error-handling',
       securityEvents: '/api/v1/security-events',
@@ -224,6 +226,7 @@ router.use('/api/v1/panels', panelsRoutes);
 router.use('/api/v1/manufacturing-orders', manufacturingOrderRoutes.default);
 router.use('/api/v1/inspections', inspectionsRoutes);
 router.use('/api/v1/pallets', palletsRoutes);
+router.use('/api/v1/label-printing', labelPrintingRoutes);
 router.use('/api/v1/performance', performanceRoutes.default);
 router.use('/api/v1/security-events', securityEventsRoutes.default);
 router.use('/api/v1/compliance', complianceRoutes.default);

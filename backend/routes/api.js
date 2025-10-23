@@ -87,6 +87,13 @@ router.get('/', asyncHandler(async (req, res) => {
         features: ['Auto-generation', 'Capacity management', 'Shipping preparation', 'Label printing']
       },
 
+      labelPrinting: {
+        base: '/api/v1/label-printing',
+        description: 'Label and sticker printing management',
+        methods: ['GET /printers', 'POST /printers', 'GET /jobs', 'POST /jobs', 'GET /templates', 'POST /preview'],
+        features: ['Zebra ZT410 support', 'ZPL generation', 'Print queue management', 'Template system', 'Role-based access']
+      },
+
       performance: {
         base: '/api/v1/performance',
         description: 'System performance monitoring',

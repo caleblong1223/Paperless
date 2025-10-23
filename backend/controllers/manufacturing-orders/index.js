@@ -81,7 +81,7 @@ class ManufacturingOrderController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get manufacturing order by ID via API', {
+      manufacturingLogger.error('Failed to get manufacturing order by ID via API', {
         error: error.message,
         moId: req.params.id,
         userId: req.user?.id
@@ -118,7 +118,7 @@ class ManufacturingOrderController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get manufacturing order by number via API', {
+      manufacturingLogger.error('Failed to get manufacturing order by number via API', {
         error: error.message,
         orderNumber: req.params.orderNumber,
         userId: req.user?.id
@@ -199,7 +199,7 @@ class ManufacturingOrderController {
       const updateData = req.body;
       const updatedMO = await manufacturingOrderService.updateManufacturingOrder(moId, updateData);
 
-      this.logger.info('Manufacturing order updated via API', {
+      manufacturingLogger.info('Manufacturing order updated via API', {
         moId,
         order_number: updatedMO.order_number,
         updatedFields: Object.keys(updateData),
@@ -213,7 +213,7 @@ class ManufacturingOrderController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to update manufacturing order via API', {
+      manufacturingLogger.error('Failed to update manufacturing order via API', {
         error: error.message,
         moId: req.params.id,
         updateData: req.body,
@@ -247,7 +247,7 @@ class ManufacturingOrderController {
 
       const cancelledMO = await manufacturingOrderService.deleteManufacturingOrder(moId);
 
-      this.logger.info('Manufacturing order cancelled via API', {
+      manufacturingLogger.info('Manufacturing order cancelled via API', {
         moId,
         order_number: cancelledMO.order_number,
         userId: req.user.id
@@ -260,7 +260,7 @@ class ManufacturingOrderController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to delete manufacturing order via API', {
+      manufacturingLogger.error('Failed to delete manufacturing order via API', {
         error: error.message,
         moId: req.params.id,
         userId: req.user?.id
@@ -299,7 +299,7 @@ class ManufacturingOrderController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get MO statistics via API', {
+      manufacturingLogger.error('Failed to get MO statistics via API', {
         error: error.message,
         moId: req.params.id,
         userId: req.user?.id

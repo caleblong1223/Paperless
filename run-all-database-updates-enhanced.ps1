@@ -8,7 +8,7 @@ param(
     [string]$DatabaseName = "solar_panel_tracking_dev",
     [string]$Username = "postgres", 
     [string]$Password = "admin123",
-    [string]$Host = "localhost",
+    [string]$DbHost = "localhost",
     [int]$Port = 5432,
     [switch]$SkipPowerShellScripts,
     [switch]$SkipNodeScripts,
@@ -26,7 +26,7 @@ $ProjectRoot = $ScriptDir
 Write-Host "🚀 Comprehensive Database Update Script" -ForegroundColor Cyan
 Write-Host "Project Root: $ProjectRoot" -ForegroundColor Gray
 Write-Host "Database: $DatabaseName" -ForegroundColor Gray
-Write-Host "Host: $Host:$Port" -ForegroundColor Gray
+Write-Host ("Host: {0}:{1}" -f $DbHost, $Port) -ForegroundColor Gray
 Write-Host "User: $Username" -ForegroundColor Gray
 if ($DryRun) { Write-Host "🔍 DRY RUN MODE - No changes will be made" -ForegroundColor Yellow }
 Write-Host ""
@@ -47,7 +47,7 @@ function Invoke-SqlCommand {
     
     try {
         $env:PGPASSWORD = $Password
-        $result = echo $SqlCommand | & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -U $Username -h $Host -p $Port -d $DatabaseName -q
+        $result = echo $SqlCommand | & psql -U $Username -h $DbHost -p $Port -d $DatabaseName -q
         Write-Host "✅ $Description - Completed" -ForegroundColor Green
         return $true
     }
@@ -75,7 +75,7 @@ function Invoke-MigrationFile {
         if (Test-Path $FilePath) {
             $sql = Get-Content $FilePath -Raw
             $env:PGPASSWORD = $Password
-            $result = echo $sql | & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -U $Username -h $Host -p $Port -d $DatabaseName -q
+            $result = echo $sql | & psql -U $Username -h $DbHost -p $Port -d $DatabaseName -q
             Write-Host "✅ $Description - Completed" -ForegroundColor Green
             return $true
         }
@@ -230,7 +230,7 @@ foreach ($constraint in $constraintUpdates) {
 # Step 5: Update barcode parsing function
 Write-Host "`n📋 Step 5: Updating Barcode Parsing Function" -ForegroundColor Magenta
 
-$barcodeFunctionSql = @"
+$barcodeFunctionSql = @'
 DROP FUNCTION IF EXISTS parse_barcode_specifications(TEXT);
 
 CREATE OR REPLACE FUNCTION parse_barcode_specifications(barcode_input TEXT)
@@ -238,10 +238,10 @@ RETURNS TABLE(
     panel_type panel_type_enum,
     frame_type frame_type,
     backsheet_type backsheet_type
-) AS `$`$
+) AS $$
 BEGIN
     -- Validate barcode format (updated to support 4-6 alphanumeric sequences)
-    IF NOT (barcode_input ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}`$') THEN
+    IF NOT (barcode_input ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$') THEN
         RAISE EXCEPTION 'Invalid barcode format: %', barcode_input;
     END IF;
     
@@ -281,8 +281,8 @@ BEGIN
     
     RETURN NEXT;
 END;
-`$`$ LANGUAGE plpgsql;
-"@
+$$ LANGUAGE plpgsql;
+'@
 
 $totalCount++
 if (Invoke-SqlCommand $barcodeFunctionSql "Update barcode parsing function") {
@@ -292,12 +292,12 @@ if (Invoke-SqlCommand $barcodeFunctionSql "Update barcode parsing function") {
 # Step 6: Update panel validation trigger
 Write-Host "`n📋 Step 6: Updating Panel Validation Trigger" -ForegroundColor Magenta
 
-$panelValidationSql = @"
+$panelValidationSql = @'
 CREATE OR REPLACE FUNCTION public.validate_panel_data()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-AS `$`$
+AS $$
 BEGIN
     -- Validate electrical measurements if provided
     IF NEW.wattage_pmax IS NOT NULL AND NEW.wattage_pmax <= 0 THEN
@@ -313,7 +313,7 @@ BEGIN
     END IF;
     
     -- Validate barcode format (UPDATED to support 4-6 alphanumeric sequences)
-    IF NEW.barcode !~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}`$' THEN
+    IF NEW.barcode !~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$' THEN
         RAISE EXCEPTION 'Invalid barcode format';
     END IF;
     
@@ -324,8 +324,8 @@ BEGIN
     
     RETURN NEW;
 END;
-`$`$;
-"@
+$$;
+'@
 
 $totalCount++
 if (Invoke-SqlCommand $panelValidationSql "Update panel validation trigger") {
@@ -347,7 +347,7 @@ if (-not $DryRun) {
         Write-Host "🔍 Verifying: $($verification.Description)" -ForegroundColor Cyan
         try {
             $env:PGPASSWORD = $Password
-            $result = echo $verification.Query | & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -U $Username -h $Host -p $Port -d $DatabaseName -t -A
+            $result = echo $verification.Query | & psql -U $Username -h $DbHost -p $Port -d $DatabaseName -t -A
             Write-Host "   Result: $result" -ForegroundColor Gray
         }
         catch {

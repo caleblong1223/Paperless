@@ -41,13 +41,19 @@ export default function ManufacturingOrders() {
   const [showBarcodeManagement, setShowBarcodeManagement] = useState(false)
   const [selectedOrder, setSelectedOrder] = useState<ManufacturingOrder | null>(null)
   const [filterStatus, setFilterStatus] = useState<string>('all')
+  const [tableKey, setTableKey] = useState(0)
+
+  // Force re-render when orders change - removed to prevent infinite loop
 
   // Load manufacturing orders
   const loadOrders = useCallback(async () => {
     try {
+      console.log('loadOrders called')
       setIsLoading(true)
       const filters = filterStatus !== 'all' ? { status: filterStatus } : undefined
       const response = await apiClient.getManufacturingOrders(filters)
+      
+      console.log('loadOrders response:', response)
       
       if (response.success && response.data) {
         const ordersData = response.data.map((order: any) => ({
@@ -60,7 +66,12 @@ export default function ManufacturingOrders() {
           createdAt: order.created_at,
           updatedAt: order.updated_at
         }))
-        setOrders(ordersData)
+        setOrders([...ordersData]) // Force new array reference
+        setTableKey(prev => {
+          const newKey = prev + 1
+          console.log('Setting tableKey to:', newKey)
+          return newKey
+        }) // Force table re-render with incrementing counter
         
         // Calculate statistics
         const stats = ordersData.reduce((acc: MOStatistics, order: ManufacturingOrder) => {
@@ -111,7 +122,7 @@ export default function ManufacturingOrders() {
     }
 
     try {
-      const response = await apiClient.delete(`/api/manufacturing-orders/${orderId}`)
+      const response = await apiClient.delete(`/api/v1/manufacturing-orders/${orderId}`)
       if (response.success) {
         loadOrders()
       }
@@ -275,7 +286,7 @@ export default function ManufacturingOrders() {
             </Button>
           </div>
         ) : (
-          <table className="min-w-full divide-y divide-gray-200">
+          <table key={tableKey} className="min-w-full divide-y divide-gray-200" data-table-key={tableKey}>
             <thead className="bg-gray-50">
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
@@ -625,7 +636,7 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
 
     try {
       setIsUpdating(true)
-      const response = await apiClient.put(`/api/manufacturing-orders/${order.id}`, {
+      const response = await apiClient.put(`/api/v1/manufacturing-orders/${order.id}`, {
         order_number: orderNumber,
         panel_type: panelType,
         target_quantity: quantity,
@@ -634,6 +645,8 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
       
       if (response.success) {
         onOrderUpdated()
+      } else {
+        console.error('Update failed:', response)
       }
     } catch (error) {
       console.error('Failed to update manufacturing order:', error)

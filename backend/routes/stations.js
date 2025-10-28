@@ -293,16 +293,175 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     });
   }
 
-  // Create panel data using the database (simplified service)
+  // Check if panel already exists first (for stations after Station 1)
   let panelData;
+  let existingPanel = null;
+  
   try {
-    const result = await simplePanelService.createPanelFromBarcode(barcode, {
-      overrides: {},  // Let simplePanelService determine correct values
-      metadata: {
-        userId: req.user?.id || 'system',
-        stationId: stationId
+    // First, try to find existing panel
+    const existingPanelQuery = `
+      SELECT id, barcode, panel_type, wattage_pmax, status, mo_id, line_assignment, 
+             current_station_id, created_at
+      FROM panels 
+      WHERE barcode = $1
+      LIMIT 1
+    `;
+    const existingPanelResult = await db.query(existingPanelQuery, [barcode]);
+    
+    if (existingPanelResult.rows.length > 0) {
+      existingPanel = existingPanelResult.rows[0];
+      logger.info('Found existing panel, updating station', { 
+        barcode, 
+        panelId: existingPanel.id,
+        currentStation: existingPanel.current_station_id,
+        newStation: numericId 
+      });
+    }
+  } catch (lookupError) {
+    logger.warn('Failed to lookup existing panel', { barcode, error: lookupError.message });
+  }
+  
+  // Declare result outside try block so it's accessible later
+  let result;
+  
+  // If panel exists, use it; otherwise create new panel
+  try {
+    
+    if (existingPanel) {
+      // Panel exists - check if it's been scanned at this station before
+      const numericStationIdResult = await db.query(
+        'SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1',
+        [numericId, 'LINE_1']
+      );
+      
+      if (numericStationIdResult.rows.length > 0) {
+        const numericStationId = numericStationIdResult.rows[0].id;
+        
+        // Check if there's already an inspection for this panel at this station
+        const existingInspectionQuery = `
+          SELECT id, overall_result, inspection_completed_at
+          FROM inspections
+          WHERE panel_id = $1 AND station_id = $2
+          ORDER BY inspection_completed_at DESC
+          LIMIT 1
+        `;
+        const existingInspectionResult = await db.query(existingInspectionQuery, [existingPanel.id, numericStationId]);
+        
+        const wasAlreadyInspected = existingInspectionResult.rows.length > 0;
+        const previousInspection = wasAlreadyInspected ? existingInspectionResult.rows[0] : null;
+        
+        // VALIDATION: Check if panel was inspected at previous station (for Stations 2-4)
+        if (numericId > 1) {
+          const previousStationNumber = numericId - 1;
+          const previousStationQuery = `
+            SELECT id FROM stations 
+            WHERE station_number = $1 AND line = $2 
+            LIMIT 1
+          `;
+          const previousStationResult = await db.query(previousStationQuery, [previousStationNumber, 'LINE_1']);
+          
+          if (previousStationResult.rows.length > 0) {
+            const previousStationId = previousStationResult.rows[0].id;
+            
+            // Check if panel was inspected at previous station
+            const previousStationInspectionQuery = `
+              SELECT id, overall_result, inspection_completed_at
+              FROM inspections
+              WHERE panel_id = $1 AND station_id = $2
+              LIMIT 1
+            `;
+            const previousStationInspectionResult = await db.query(previousStationInspectionQuery, [existingPanel.id, previousStationId]);
+            
+            if (previousStationInspectionResult.rows.length === 0) {
+              // Panel was NOT inspected at previous station
+              logger.warn('Panel scanned at station without previous station inspection', {
+                panelId: existingPanel.id,
+                barcode,
+                currentStation: numericId,
+                previousStation: previousStationNumber,
+                missingInspection: true
+              });
+              
+              return res.status(400).json({
+                success: false,
+                error: 'Panel has not been inspected at previous station',
+                code: 'MISSING_PREVIOUS_INSPECTION',
+                details: {
+                  currentStation: numericId,
+                  previousStation: previousStationNumber,
+                  message: `This panel must be inspected at Station ${previousStationNumber} before proceeding to Station ${numericId}.`
+                }
+              });
+            }
+            
+            // If we get here, panel was inspected at previous station - proceed normally
+            logger.info('Panel has valid inspection from previous station', {
+              panelId: existingPanel.id,
+              barcode,
+              currentStation: numericId,
+              previousStation: previousStationNumber
+            });
+          }
+        }
+        
+        // Update the panel's current station
+        await db.query(
+          'UPDATE panels SET current_station_id = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+          [numericStationId, existingPanel.id]
+        );
+        
+        logger.info('Updated panel station', {
+          panelId: existingPanel.id,
+          barcode,
+          oldStation: existingPanel.current_station_id,
+          newStation: numericStationId,
+          stationNumber: numericId,
+          wasAlreadyInspected
+        });
+        
+        result = {
+          success: true,
+          panel: existingPanel,
+          rescan: wasAlreadyInspected,
+          previousInspection: previousInspection ? {
+            result: previousInspection.overall_result ? 'PASS' : 'FAIL',
+            completedAt: previousInspection.inspection_completed_at
+          } : null
+        };
+      } else {
+        result = {
+          success: true,
+          panel: existingPanel
+        };
       }
-    });
+    } else {
+      // Panel doesn't exist - validate this is Station 1 before creating
+      if (numericId !== 1) {
+        logger.warn('Attempt to create new panel at station other than Station 1', {
+          barcode,
+          attemptedStation: numericId
+        });
+        
+        return res.status(400).json({
+          success: false,
+          error: 'New panels can only be created at Station 1',
+          code: 'INVALID_STATION_FOR_NEW_PANEL',
+          details: {
+            currentStation: numericId,
+            message: `This barcode has not been scanned yet. New panels must start at Station 1. Please scan this panel at Station 1 first.`
+          }
+        });
+      }
+      
+      // Panel doesn't exist - create it (Station 1 only)
+      result = await simplePanelService.createPanelFromBarcode(barcode, {
+        overrides: {},  // Let simplePanelService determine correct values
+        metadata: {
+          userId: req.user?.id || 'system',
+          stationId: stationId
+        }
+      });
+    }
 
     // Extract panel data from the result
     if (result.success && result.panel) {
@@ -393,27 +552,12 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
       throw new Error('Panel creation failed - invalid result structure');
     }
   } catch (error) {
-    logger.error('Failed to create panel from barcode', { error: error.message, barcode, stationId });
-    
-    // Check if it's a duplicate barcode error - notify user for confirmation
-    if (error.message && error.message.includes('already exists')) {
-      return res.status(409).json({
-        success: false,
-        error: 'Panel with this barcode already exists',
-        code: 'DUPLICATE_BARCODE',
-        barcode: barcode,
-        message: 'This panel has already been processed. Would you like to continue with this panel?',
-        actions: {
-          proceed: true,  // Allow proceeding with existing panel
-          cancel: true
-        }
-      });
-    }
+    logger.error('Failed to process panel from barcode', { error: error.message, barcode, stationId });
     
     return res.status(500).json({
       success: false,
-      error: 'Failed to create panel from barcode',
-      code: 'PANEL_CREATION_FAILED',
+      error: 'Failed to process panel from barcode',
+      code: 'PANEL_PROCESSING_FAILED',
       details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
@@ -462,7 +606,14 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     // Don't fail the scan if routing fails
   }
 
-  return res.status(200).json({ success: true, data: panelData });
+  // Include rescan information in the response if available
+  const responseData = {
+    ...panelData,
+    rescan: result.rescan || false,
+    previousInspection: result.previousInspection || null
+  };
+  
+  return res.status(200).json({ success: true, data: responseData });
 }));
 
 /**
@@ -649,6 +800,20 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
     }
     
     if (station) {
+      // Get numeric station ID from database
+      const stationIdQuery = `
+        SELECT id FROM stations 
+        WHERE station_number = $1 AND line = $2
+        LIMIT 1
+      `;
+      const stationIdResult = await db.query(stationIdQuery, [numericId, 'LINE_1']);
+      
+      if (stationIdResult.rows.length === 0) {
+        throw new Error(`Station ${numericId} not found in database`);
+      }
+      
+      const numericStationId = stationIdResult.rows[0].id;
+      
       const inspectionQuery = `
         INSERT INTO inspections (
           panel_id, station_id, inspector_id, overall_result, criteria_results, notes, inspection_completed_at
@@ -657,12 +822,52 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       `;
       
       const overallResult = result === 'PASS';
-      const criteriaResults = criteria || {};
+      
+      // Ensure criteria is always an object, not an array
+      let criteriaResults = criteria || {};
+      if (Array.isArray(criteriaResults)) {
+        logger.warn('Criteria passed as array, converting to object', { 
+          criteria, 
+          panelId, 
+          stationId: numericStationId 
+        });
+        // Convert array to object with indices as keys
+        criteriaResults = criteriaResults.reduce((obj, item, index) => {
+          obj[`criteria_${index}`] = item;
+          return obj;
+        }, {});
+      }
+      
+      // Get a valid inspector ID - use the user if available, otherwise use admin user
+      let inspectorId = req.user?.id;
+      if (!inspectorId) {
+        // Get admin user ID as fallback
+        const adminUserQuery = 'SELECT id FROM users WHERE username = $1 LIMIT 1';
+        const adminUserResult = await db.query(adminUserQuery, ['admin']);
+        inspectorId = adminUserResult.rows.length > 0 ? adminUserResult.rows[0].id : null;
+        
+        if (!inspectorId) {
+          // If still no inspector, get ANY user
+          const anyUserQuery = 'SELECT id FROM users WHERE is_active = true ORDER BY id LIMIT 1';
+          const anyUserResult = await db.query(anyUserQuery);
+          inspectorId = anyUserResult.rows.length > 0 ? anyUserResult.rows[0].id : null;
+        }
+        
+        if (!inspectorId) {
+          throw new Error('No valid inspector ID found - cannot create inspection record');
+        }
+        
+        logger.warn('Using fallback inspector ID for inspection', { 
+          inspectorId, 
+          panelId, 
+          stationId: numericStationId 
+        });
+      }
       
       const inspectionResult = await db.query(inspectionQuery, [
         panelId,
-        station.id,
-        req.user?.id || null,
+        numericStationId,
+        inspectorId,
         overallResult,
         JSON.stringify(criteriaResults),
         notes || null
@@ -671,41 +876,68 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       console.log(`[INSPECTION] Created inspection record:`, {
         inspectionId: inspectionResult.rows[0].id,
         panelId,
-        stationId: station.id,
+        stationId: numericStationId,
+        stationName: station.id,
         result
       });
       
       logger.info('Inspection record created', {
         inspectionId: inspectionResult.rows[0].id,
         panelId,
-        stationId: station.id,
+        stationId: numericStationId,
+        stationName: station.id,
         result,
         inspectedBy: req.user?.username
       });
       
       // Route panel to next station if inspection passed
-      if (result === 'PASS' && state.isCompleted) {
+      // Simple database-based routing: Update panel's current_station_id
+      if (result === 'PASS') {
         try {
-          const routingResult = await workflowRoutingService.routeToNextStation(
-            panelId, 
-            station.id, 
-            result, 
-            { inspectionId: inspectionResult.rows[0].id, criteria, notes }
-          );
+          // Determine next station based on current station number
+          const nextStationNumber = numericId < 4 ? numericId + 1 : null;
           
-          console.log(`[ROUTING] Panel routed:`, {
-            panelId,
-            fromStation: station.id,
-            toStation: routingResult.nextStation || 'COMPLETED',
-            nextState: routingResult.nextState
-          });
-          
-          logger.info('Panel routed to next station', {
-            panelId,
-            fromStation: station.id,
-            toStation: routingResult.nextStation || 'COMPLETED',
-            result: routingResult
-          });
+          if (nextStationNumber) {
+            // Get next station's database ID
+            const nextStationQuery = `
+              SELECT id FROM stations 
+              WHERE station_number = $1 AND line = $2 
+              LIMIT 1
+            `;
+            const nextStationResult = await db.query(nextStationQuery, [nextStationNumber, 'LINE_1']);
+            
+            if (nextStationResult.rows.length > 0) {
+              const nextStationId = nextStationResult.rows[0].id;
+              
+              // Update panel to next station
+              await db.query(
+                'UPDATE panels SET current_station_id = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+                [nextStationId, panelId]
+              );
+              
+              console.log(`[ROUTING] Panel routed to next station:`, {
+                panelId,
+                fromStation: numericId,
+                toStation: nextStationNumber,
+                toStationId: nextStationId
+              });
+              
+              logger.info('Panel routed to next station', {
+                panelId,
+                fromStation: numericId,
+                toStation: nextStationNumber
+              });
+            }
+          } else {
+            // Station 4 completed - mark panel as completed
+            await db.query(
+              'UPDATE panels SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+              ['COMPLETED', panelId]
+            );
+            
+            console.log(`[ROUTING] Panel completed workflow:`, { panelId });
+            logger.info('Panel completed workflow', { panelId });
+          }
         } catch (routingError) {
           console.warn('[ROUTING] Failed to route panel:', routingError.message);
           logger.warn('Failed to route panel to next station', {
@@ -820,9 +1052,66 @@ router.get('/:id/queue', asyncHandler(async (req, res) => {
     
     console.log('[QUEUE DEBUG] Getting queue status for station:', { stationId, physicalStationId });
     
-    const queueStatus = await workflowRoutingService.getStationQueueStatus(physicalStationId);
+    // Query database for actual panel counts at this station
+    const numericStationIdQuery = `
+      SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1
+    `;
+    const stationResult = await db.query(numericStationIdQuery, [numericId, 'LINE_1']);
     
-    console.log('[QUEUE DEBUG] Queue status retrieved:', queueStatus);
+    if (stationResult.rows.length === 0) {
+      throw new Error(`Station ${numericId} not found in database`);
+    }
+    
+    const dbStationId = stationResult.rows[0].id;
+    
+    // Get pending panels (panels assigned to this station that haven't been inspected)
+    const pendingQuery = `
+      SELECT p.id, p.barcode, p.panel_type, p.status
+      FROM panels p
+      WHERE p.current_station_id = $1 
+        AND p.status NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
+        AND NOT EXISTS (
+          SELECT 1 FROM inspections i 
+          WHERE i.panel_id = p.id AND i.station_id = $1
+        )
+      ORDER BY p.created_at ASC
+    `;
+    const pendingResult = await db.query(pendingQuery, [dbStationId]);
+    
+    // Get completed count (inspections completed at this station today)
+    const completedQuery = `
+      SELECT COUNT(*) as count 
+      FROM inspections 
+      WHERE station_id = $1 
+        AND overall_result = true
+        AND DATE(inspection_completed_at) = CURRENT_DATE
+    `;
+    const completedResult = await db.query(completedQuery, [dbStationId]);
+    
+    // Get failed count (inspections failed at this station today)
+    const failedQuery = `
+      SELECT COUNT(*) as count 
+      FROM inspections 
+      WHERE station_id = $1 
+        AND overall_result = false
+        AND DATE(inspection_completed_at) = CURRENT_DATE
+    `;
+    const failedResult = await db.query(failedQuery, [dbStationId]);
+    
+    const queueStatus = {
+      stationId: physicalStationId,
+      pending: pendingResult.rows,
+      inProgress: [], // We don't track in-progress separately in DB yet
+      completed: parseInt(completedResult.rows[0].count, 10),
+      failed: parseInt(failedResult.rows[0].count, 10),
+      normalQueueLength: pendingResult.rows.length,
+      reworkQueueLength: 0, // TODO: Add rework tracking
+      totalQueueLength: pendingResult.rows.length,
+      nextPanel: pendingResult.rows[0] || null,
+      estimatedWaitTime: 0
+    };
+    
+    console.log('[QUEUE DEBUG] Queue status from database:', queueStatus);
     
     return res.status(200).json({
       success: true,

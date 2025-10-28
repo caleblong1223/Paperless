@@ -167,7 +167,7 @@ export class NetworkService {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
 
-      const response = await fetch('/api/health', {
+      const response = await fetch('/health', {
         method: 'HEAD',
         cache: 'no-cache',
         signal: controller.signal

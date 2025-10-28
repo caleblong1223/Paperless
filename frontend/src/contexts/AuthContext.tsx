@@ -185,6 +185,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []); // Run once on mount
 
+  // Also set token when state changes
+  useEffect(() => {
+    if (state.tokens?.accessToken) {
+      try {
+        apiClient.setAuthToken(state.tokens.accessToken);
+        console.log('[AuthContext] Updated API auth token from state change');
+      } catch (e) {
+        console.error('[AuthContext] Failed to update API token:', e);
+      }
+    } else {
+      apiClient.clearAuthToken();
+      console.log('[AuthContext] Cleared API auth token');
+    }
+  }, [state.tokens?.accessToken]);
+
   // Check if user has specific role
   const hasRole = React.useCallback((requiredRole: User['role']): boolean => {
     if (!state.user) return false;

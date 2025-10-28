@@ -53,12 +53,15 @@ export default function GenerateBarcodesModal({
       )
 
       if (response.success && response.data) {
+        console.log('✅ Barcode generation successful:', response.data)
         setGenerationResult(response.data)
         setTimeout(() => {
+          console.log('🔄 Calling onBarcodesGenerated callback...')
           onBarcodesGenerated()
           handleClose()
         }, 2000)
       } else {
+        console.error('❌ Barcode generation failed:', response)
         setError(response.error || 'Failed to generate barcodes')
       }
     } catch (error: any) {

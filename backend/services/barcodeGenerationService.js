@@ -21,12 +21,10 @@ class BarcodeGenerationService {
    * - ####: Sequential number (0001-9999)
    */
   async generateBarcodesForMO(moId, quantity, userId) {
-    const client = await databaseManager.getClient();
+    let client;
     
     try {
-      await client.query('BEGIN');
-      
-      // Get MO details
+      // Get MO details first (outside transaction)
       const moQuery = `
         SELECT 
           id, order_number, panel_type, frame_type, backsheet_type,
@@ -34,7 +32,7 @@ class BarcodeGenerationService {
         FROM manufacturing_orders
         WHERE id = $1
       `;
-      const moResult = await client.query(moQuery, [moId]);
+      const moResult = await databaseManager.query(moQuery, [moId]);
       
       if (moResult.rows.length === 0) {
         throw new ValidationError('Manufacturing order not found', {
@@ -69,77 +67,123 @@ class BarcodeGenerationService {
       const backsheetCode = this._getBacksheetCode(mo.backsheet_type);
       const panelCode = this._getPanelCode(mo.panel_type);
       
-      // Check how many barcodes already exist
+      // Check how many barcodes already exist for this MO
       const existingQuery = `
         SELECT COUNT(*) as count
         FROM mo_barcodes
         WHERE mo_id = $1 AND deleted_at IS NULL
       `;
-      const existingResult = await client.query(existingQuery, [moId]);
+      const existingResult = await databaseManager.query(existingQuery, [moId]);
       const existingCount = parseInt(existingResult.rows[0].count);
       
-      // Calculate starting sequence number
-      let sequenceNumber = mo.next_sequence_number;
-      const barcodes = [];
-      const barcodeRecords = [];
+      // Get ALL existing barcodes for this pattern globally (across all MOs)
+      // This prevents duplicate barcode generation when multiple MOs have the same configuration
+      const barcodePattern = `CRS${mo.year_code}${frameCode}${backsheetCode}${panelCode}%`;
+      const allExistingBarcodesQuery = `
+        SELECT barcode, sequence_number 
+        FROM mo_barcodes 
+        WHERE barcode LIKE $1 
+        AND deleted_at IS NULL
+        ORDER BY sequence_number ASC
+      `;
+      const allExistingResult = await databaseManager.query(allExistingBarcodesQuery, [barcodePattern]);
+      const existingSequences = new Set(allExistingResult.rows.map(row => row.sequence_number));
       
-      // Generate barcodes
-      for (let i = 0; i < quantity; i++) {
-        if (sequenceNumber > 9999) {
-          throw new ValidationError('Sequence number exceeded maximum (9999)', {
-            currentSequence: sequenceNumber
-          });
+      logger.info('Found existing barcodes globally', {
+        moId,
+        pattern: barcodePattern,
+        existingCount: existingSequences.size,
+        moNextSequence: mo.next_sequence_number
+      });
+      
+      // Find available sequence numbers starting from mo.next_sequence_number
+      const barcodesToGenerate = [];
+      let sequenceNumber = mo.next_sequence_number;
+      let generatedCount = 0;
+      
+      while (generatedCount < quantity && sequenceNumber <= 9999) {
+        // Skip if this sequence number already exists
+        if (existingSequences.has(sequenceNumber)) {
+          logger.debug('Skipping existing sequence number', { sequenceNumber });
+          sequenceNumber++;
+          continue;
         }
         
         const barcode = `CRS${mo.year_code}${frameCode}${backsheetCode}${panelCode}${String(sequenceNumber).padStart(4, '0')}`;
-        
-        barcodes.push(barcode);
-        barcodeRecords.push({
+        barcodesToGenerate.push({
           barcode,
           sequence_number: sequenceNumber
         });
         
+        generatedCount++;
         sequenceNumber++;
       }
       
-      // Insert barcodes into database
-      const insertQuery = `
-        INSERT INTO mo_barcodes (
-          barcode, mo_id, panel_type, frame_type, backsheet_type,
-          year_code, sequence_number, generation_method, created_by
-        ) VALUES ${barcodeRecords.map((_, i) => 
-          `($${i * 9 + 1}, $${i * 9 + 2}, $${i * 9 + 3}, $${i * 9 + 4}, $${i * 9 + 5}, $${i * 9 + 6}, $${i * 9 + 7}, $${i * 9 + 8}, $${i * 9 + 9})`
-        ).join(', ')}
-        RETURNING id, barcode, status
-      `;
+      if (barcodesToGenerate.length === 0) {
+        throw new ValidationError('Unable to generate any barcodes - all sequence numbers appear to be in use', {
+          requestedQuantity: quantity,
+          maxSequence: 9999
+        });
+      }
       
-      const insertValues = barcodeRecords.flatMap(record => [
-        record.barcode,
-        moId,
-        mo.panel_type,
-        mo.frame_type,
-        mo.backsheet_type,
-        mo.year_code,
-        record.sequence_number,
-        'AUTO',
-        userId
-      ]);
+      if (barcodesToGenerate.length < quantity) {
+        logger.warn('Could not generate all requested barcodes', {
+          requested: quantity,
+          generated: barcodesToGenerate.length,
+          reason: 'Sequence numbers exhausted or duplicates found'
+        });
+      }
       
-      const insertResult = await client.query(insertQuery, insertValues);
+      // Now start transaction for bulk insert
+      client = await databaseManager.getClient();
+      await client.query('BEGIN');
       
-      // Disable trigger temporarily to avoid enum conflict
-      await client.query('SET session_replication_role = replica');
+      // Insert all barcodes in a single batch operation
+      const insertResults = [];
+      for (const barcodeData of barcodesToGenerate) {
+        const insertQuery = `
+          INSERT INTO mo_barcodes (
+            barcode, mo_id, panel_type, frame_type, backsheet_type,
+            year_code, sequence_number, generation_method, created_by
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          ON CONFLICT (barcode) DO NOTHING
+          RETURNING id, barcode, status
+        `;
+        
+        const insertValues = [
+          barcodeData.barcode,
+          moId,
+          mo.panel_type,
+          mo.frame_type,
+          mo.backsheet_type,
+          mo.year_code,
+          barcodeData.sequence_number,
+          'AUTO',
+          userId
+        ];
+        
+        const insertResult = await client.query(insertQuery, insertValues);
+        if (insertResult.rows.length > 0) {
+          insertResults.push(insertResult.rows[0]);
+        }
+      }
       
-      // Update MO next_sequence_number
+      const actualGeneratedCount = insertResults.length;
+      
+      if (actualGeneratedCount === 0) {
+        throw new ValidationError('Unable to insert any barcodes - all appeared to be duplicates', {
+          requestedQuantity: quantity,
+          preparedBarcodes: barcodesToGenerate.length
+        });
+      }
+      
+      // Update MO next_sequence_number to the next available sequence
       const updateMoQuery = `
         UPDATE manufacturing_orders
         SET next_sequence_number = $1, updated_at = CURRENT_TIMESTAMP
         WHERE id = $2
       `;
       await client.query(updateMoQuery, [sequenceNumber, moId]);
-      
-      // Re-enable triggers
-      await client.query('SET session_replication_role = DEFAULT');
       
       // Log bulk generation in audit
       const auditQuery = `
@@ -149,17 +193,18 @@ class BarcodeGenerationService {
         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
       `;
       await client.query(auditQuery, [
-        `BULK_${quantity}`,
+        `BULK_${actualGeneratedCount}`,
         moId,
         'GENERATED',
         'ADMIN_ACTION',
-        `Bulk generated ${quantity} barcodes for MO ${mo.order_number}`,
+        `Bulk generated ${actualGeneratedCount} barcodes for MO ${mo.order_number}`,
         userId,
         JSON.stringify({
-          quantity,
+          requestedQuantity: quantity,
+          actualQuantity: actualGeneratedCount,
           start_sequence: mo.next_sequence_number,
           end_sequence: sequenceNumber - 1,
-          barcodes: barcodes.slice(0, 10) // Store first 10 for reference
+          barcodes: insertResults.slice(0, 10).map(b => b.barcode) // Store first 10 for reference
         })
       ]);
       
@@ -168,7 +213,8 @@ class BarcodeGenerationService {
       logger.info('Barcodes generated successfully', {
         moId,
         moOrderNumber: mo.order_number,
-        quantity,
+        requestedQuantity: quantity,
+        actualQuantity: actualGeneratedCount,
         startSequence: mo.next_sequence_number,
         endSequence: sequenceNumber - 1,
         userId
@@ -177,15 +223,17 @@ class BarcodeGenerationService {
       return {
         moId,
         moOrderNumber: mo.order_number,
-        quantity,
-        barcodes: insertResult.rows,
+        quantity: actualGeneratedCount,
+        barcodes: insertResults,
         startSequence: mo.next_sequence_number,
         endSequence: sequenceNumber - 1,
-        totalBarcodes: existingCount + quantity
+        totalBarcodes: existingCount + actualGeneratedCount
       };
       
     } catch (error) {
-      await client.query('ROLLBACK');
+      if (client) {
+        await client.query('ROLLBACK');
+      }
       
       if (error instanceof ValidationError) {
         throw error;
@@ -204,7 +252,9 @@ class BarcodeGenerationService {
         originalError: error.message
       });
     } finally {
-      client.release();
+      if (client) {
+        client.release();
+      }
     }
   }
   
@@ -568,6 +618,10 @@ class BarcodeGenerationService {
           mb.barcode,
           mb.status,
           mb.panel_id,
+          mb.panel_type,
+          mb.frame_type,
+          mb.backsheet_type,
+          mb.sequence_number,
           mb.generation_method,
           mb.created_at,
           mb.updated_at,

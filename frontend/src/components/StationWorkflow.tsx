@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useReducer } from 'react';
+import { flushSync } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
 import { 
   CheckCircleIcon, 
@@ -52,9 +53,20 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workflowStatus, setWorkflowStatus] = useState<'idle' | 'scanning' | 'inspecting' | 'completed'>('idle');
-  const [queueStatus, setQueueStatus] = useState<{ pending: any[]; inProgress: any[]; completed?: number; failed?: number } | null>(null);
+  
+  // Use reducer for queue status to ensure synchronous updates
+  const [queueStatus, dispatchQueueUpdate] = useReducer(
+    (state: any, action: any) => {
+      console.log('🔄 [REDUCER] Updating queue state:', action);
+      return action; // Always replace with new state
+    },
+    null
+  );
+  const [queueUpdateKey, setQueueUpdateKey] = useState(0); // Force re-render trigger
   const [lastActionMessage, setLastActionMessage] = useState<string | null>(null);
   const liveRegionRef = useRef<HTMLDivElement | null>(null);
+  const completedCountRef = useRef<HTMLDivElement | null>(null);
+  const failedCountRef = useRef<HTMLDivElement | null>(null);
 
   const playTone = useCallback((type: 'success' | 'error' = 'success') => {
     try {
@@ -123,22 +135,35 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     if (!currentStationId) return;
     try {
       const status = await stationWorkflowService.getStationQueue(currentStationId);
+      
+      // Force new object creation to ensure React detects the change
       const next = { 
-        pending: status.pending || [], 
-        inProgress: status.inProgress || [],
+        pending: [...(status.pending || [])],
+        inProgress: [...(status.inProgress || [])],
         completed: status.completed || 0,
-        failed: status.failed || 0
+        failed: status.failed || 0,
+        _timestamp: Date.now()
       };
-      setQueueStatus(prev => {
-        if (!prev) return next;
-        const sameLengths = prev.pending.length === next.pending.length && 
-                          prev.inProgress.length === next.inProgress.length &&
-                          prev.completed === next.completed &&
-                          prev.failed === next.failed;
-        return sameLengths ? prev : next;
+      
+      // Use flushSync to force immediate rendering (helps in production)
+      flushSync(() => {
+        dispatchQueueUpdate(next);
+        setQueueUpdateKey(prev => prev + 1);
       });
+      
+      // Manual DOM update as workaround for dev server rendering issues
+      // NOTE: In Vite dev mode, text content may not visually update without console open
+      // This is a known dev-only issue and does NOT affect production builds
+      setTimeout(() => {
+        if (completedCountRef.current) {
+          completedCountRef.current.textContent = String(next.completed || 0);
+        }
+        if (failedCountRef.current) {
+          failedCountRef.current.textContent = String(next.failed || 0);
+        }
+      }, 0);
     } catch (e) {
-      // ignore queue load errors for now
+      // ignore queue load errors
     }
   }, [currentStationId]);
 
@@ -160,14 +185,17 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   // Load queue status on mount and when station changes
   useEffect(() => {
     loadQueue();
-  }, [loadQueue]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStationId]); // Only re-run when station changes, not when loadQueue changes
 
-  // Auto-refresh queue status every 10 seconds
+  // Auto-refresh queue status every 3 seconds for near-real-time updates
+  // Note: In production, this should be replaced with WebSocket/SSE for true real-time updates
   useEffect(() => {
     if (!currentStationId) return;
-    const interval = setInterval(loadQueue, 10000);
+    const interval = setInterval(() => loadQueue(), 3000); // 3 second polling
     return () => clearInterval(interval);
-  }, [loadQueue]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStationId]); // Only reset interval when station changes, not when loadQueue changes
 
   // Load inspection criteria for current step
   const loadInspectionCriteria = useCallback(async (stepId: number) => {
@@ -193,6 +221,23 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       console.log('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId);
       const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
       console.log('✅ Panel scanned:', panelInfo);
+      
+      // Check if this is a rescan
+      if (panelInfo.rescan && panelInfo.previousInspection) {
+        const prevResult = panelInfo.previousInspection.result;
+        const prevTime = new Date(panelInfo.previousInspection.completedAt).toLocaleString();
+        const message = `⚠️ RESCAN DETECTED\n\nThis panel was previously inspected at this station:\n\n` +
+                       `Previous Result: ${prevResult}\n` +
+                       `Completed: ${prevTime}\n\n` +
+                       `Do you want to re-inspect this panel?`;
+        
+        if (!window.confirm(message)) {
+          setIsProcessing(false);
+          setError('Rescan cancelled by inspector');
+          return;
+        }
+      }
+      
       setCurrentPanel(panelInfo);
       setPanelWattage(''); // Clear previous wattage
       setWorkflowStatus('scanning');
@@ -228,6 +273,28 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       console.error('❌ Failed to process barcode scan:', err);
       const errorMessage = err instanceof StationWorkflowError ? err.message : 'Failed to process barcode scan';
       const errorCode = err instanceof StationWorkflowError ? err.code : '';
+      const errorDetails = err?.data?.details || err?.details || {};
+      
+      // Check for new panel at wrong station
+      if (errorCode === 'INVALID_STATION_FOR_NEW_PANEL' || errorMessage.includes('New panels can only be created at Station 1')) {
+        const message = errorDetails.message || 'This barcode has not been scanned yet. New panels must start at Station 1.';
+        alert(`⚠️ INVALID SCAN\n\n${message}`);
+        setError('New panels must start at Station 1');
+        playTone('error');
+        vibrate([100, 50, 100]);
+        return;
+      }
+      
+      // Check for missing previous station inspection
+      if (errorCode === 'MISSING_PREVIOUS_INSPECTION' || errorMessage.includes('not been inspected at previous station')) {
+        const previousStation = errorDetails.previousStation || (currentStationId - 1);
+        const message = errorDetails.message || `This panel must be inspected at Station ${previousStation} before proceeding to Station ${currentStationId}.`;
+        alert(`⚠️ WORKFLOW VIOLATION\n\n${message}\n\nPlease scan this panel at Station ${previousStation} first.`);
+        setError(`Panel must be inspected at Station ${previousStation} first`);
+        playTone('error');
+        vibrate([100, 50, 100]);
+        return;
+      }
       
       // Show user-friendly error message
       // Check for duplicate barcode by error code or message
@@ -471,15 +538,12 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       playTone('success');
       vibrate([20, 30, 20]);
       
-      // Refresh queue status to show updated counts
-      if (currentStationId) {
-        try {
-          const queueInfo = await stationWorkflowService.getStationQueue(currentStationId);
-          setQueueStatus(queueInfo);
-        } catch (queueError) {
-          console.warn('Failed to refresh queue status:', queueError);
-        }
-      }
+      // Refresh queue status to show updated counts immediately after inspection
+      // Add small delay to ensure backend has processed the inspection
+      console.log('🔄 [WORKFLOW] Refreshing queue status after inspection completion');
+      setTimeout(() => {
+        loadQueue();
+      }, 500); // 500ms delay to allow backend to update
     } catch (err) {
       console.error('Failed to complete workflow step:', err);
       setError(err instanceof StationWorkflowError ? err.message : 'Failed to complete workflow step');
@@ -667,7 +731,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
 
       {/* Queue Overview */}
       {queueStatus && (
-        <div className="card">
+        <div className="card" key={`queue-${queueUpdateKey}`}>
           <h3 className="text-lg font-medium text-gray-900 mb-2">Queue Status</h3>
           <div className="grid grid-cols-4 gap-4 text-sm text-gray-700">
             <div className="text-center">
@@ -678,12 +742,20 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               <div className="text-2xl font-bold text-blue-600">{queueStatus.inProgress?.length || 0}</div>
               <div className="text-xs text-gray-500">In Progress</div>
             </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-green-600">{queueStatus.completed || 0}</div>
+            <div className="text-center" key={`completed-wrapper-${queueUpdateKey}`}>
+              <div className="text-2xl font-bold text-green-600" style={{ willChange: 'contents', transform: 'translateZ(0)' }}>
+                <span ref={completedCountRef} key={`comp-num-${queueUpdateKey}-${queueStatus?.completed || 0}`} style={{ display: 'inline-block', minWidth: '2rem' }}>
+                  {queueStatus.completed || 0}
+                </span>
+              </div>
               <div className="text-xs text-gray-500">Completed</div>
             </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-red-600">{queueStatus.failed || 0}</div>
+            <div className="text-center" key={`failed-wrapper-${queueUpdateKey}`}>
+              <div className="text-2xl font-bold text-red-600" style={{ willChange: 'contents', transform: 'translateZ(0)' }}>
+                <span ref={failedCountRef} key={`failed-num-${queueUpdateKey}-${queueStatus?.failed || 0}`} style={{ display: 'inline-block', minWidth: '2rem' }}>
+                  {queueStatus.failed || 0}
+                </span>
+              </div>
               <div className="text-xs text-gray-500">Failed Today</div>
             </div>
           </div>

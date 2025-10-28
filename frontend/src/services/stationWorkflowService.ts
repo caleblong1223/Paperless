@@ -768,7 +768,7 @@ export class StationWorkflowService {
     onHeartbeat?: (data: any) => void,
     onError?: (err: any) => void
   }) {
-    const url = `${this.baseUrl}/api/v1/stations/events`;
+    const url = `${this.baseUrl}/api/v1/performance-monitoring/events`;
     const es = new EventSource(url);
 
     const mapHandler = (eventName: string, handler?: (data: any) => void) => {

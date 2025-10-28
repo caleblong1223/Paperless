@@ -64,8 +64,10 @@ class ApiClient {
     this.authToken = token;
     if (token) {
       this.defaultHeaders['Authorization'] = `Bearer ${token}`;
+      console.log('[ApiClient] Set auth token:', token.substring(0, 20) + '...');
     } else {
       delete this.defaultHeaders['Authorization'];
+      console.log('[ApiClient] Cleared auth token');
     }
   }
 
@@ -93,6 +95,13 @@ class ApiClient {
       } catch (error) {
         console.error('Error parsing session data:', error);
       }
+    }
+
+    // Debug logging for authentication
+    if (endpoint.includes('barcodes/generate')) {
+      console.log('[ApiClient] Making request to:', url);
+      console.log('[ApiClient] Headers:', config.headers);
+      console.log('[ApiClient] Auth token present:', !!this.authToken);
     }
 
     try {
@@ -293,6 +302,10 @@ class ApiClient {
 
   async updateManufacturingOrder(orderId: string, orderData: any): Promise<any> {
     return this.put(`/api/v1/manufacturing-orders/${orderId}`, orderData);
+  }
+
+  async deleteManufacturingOrder(orderId: string): Promise<any> {
+    return this.delete(`/api/v1/manufacturing-orders/${orderId}`);
   }
 
   async getPanels(filters: Record<string, string> = {}): Promise<any> {

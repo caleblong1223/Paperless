@@ -10,7 +10,7 @@ import {
   PrinterIcon,
   CubeIcon,
   PlusIcon,
-  RefreshIcon,
+  ArrowPathIcon,
   QrCodeIcon
 } from '@heroicons/react/24/outline';
 import { Card } from '../components/ui/Card';
@@ -20,6 +20,7 @@ import { StatusIndicator } from '../components/ui/StatusIndicator';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 import { useAuth } from '../contexts/AuthContext';
 import BarcodeScanner from '../components/BarcodeScanner';
+import { apiClient } from '../services/apiClient';
 
 // Helper to get access token from localStorage
 const getAccessToken = () => {
@@ -324,7 +325,7 @@ export default function PalletManager() {
                 onClick={loadPalletInfo}
                 disabled={isLoadingPallet}
               >
-                <RefreshIcon className={`h-4 w-4 ${isLoadingPallet ? 'animate-spin' : ''}`} />
+                <ArrowPathIcon className={`h-4 w-4 ${isLoadingPallet ? 'animate-spin' : ''}`} />
               </Button>
               <Button
                 variant="primary"
@@ -442,40 +443,6 @@ export default function PalletManager() {
         </Card>
       </div>
 
-      {/* Quick Actions */}
-      <Card className="p-6">
-        <h2 className="text-xl font-semibold text-gray-900 mb-4">Quick Actions</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <Button
-            variant="primary"
-            onClick={() => setShowManualPalletModal(true)}
-            className="py-6"
-          >
-            <PlusIcon className="h-6 w-6 mr-2" />
-            Create New Pallet
-          </Button>
-          <Button
-            variant="outline"
-            onClick={loadPalletInfo}
-            disabled={isLoadingPallet}
-            className="py-6"
-          >
-            <RefreshIcon className={`h-6 w-6 mr-2 ${isLoadingPallet ? 'animate-spin' : ''}`} />
-            Refresh Current
-          </Button>
-          {palletInfo && (
-            <Button
-              variant="outline"
-              onClick={() => generatePalletSheet(palletInfo.id)}
-              disabled={isGeneratingSheet}
-              className="py-6"
-            >
-              <PrinterIcon className="h-6 w-6 mr-2" />
-              {isGeneratingSheet ? 'Generating...' : 'Print Sheet'}
-            </Button>
-          )}
-        </div>
-      </Card>
 
       {/* Help Section */}
       <Card className="p-6 bg-blue-50 border-blue-200">
@@ -619,17 +586,10 @@ function ManualPalletModal({ isOpen, onClose, onCreatePallet }: ManualPalletModa
   const fetchManufacturingOrders = async () => {
     try {
       setIsLoadingOrders(true);
-      const token = getAccessToken();
-      const response = await fetch('/api/v1/manufacturing-orders?status=ACTIVE', {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      const response = await apiClient.getManufacturingOrders({ status: 'ACTIVE' });
       
-      if (response.ok) {
-        const data = await response.json();
-        setManufacturingOrders(data.data || []);
+      if (response.success && response.data) {
+        setManufacturingOrders(response.data || []);
       }
     } catch (error) {
       console.error('Failed to load manufacturing orders:', error);

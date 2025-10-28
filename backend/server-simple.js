@@ -57,7 +57,7 @@ console.log('✅ CORS configured');
 console.log('⚡ Configuring rate limiting for 8 concurrent stations...');
 const manufacturingRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 1000, // High limit for manufacturing operations
+  max: 10000, // VERY high limit for development/testing
   message: {
     success: false,
     error: 'Too many requests from this station',

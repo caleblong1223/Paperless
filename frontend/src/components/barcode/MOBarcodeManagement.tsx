@@ -53,6 +53,7 @@ export default function MOBarcodeManagement({
       )
 
       if (response.success && response.data) {
+        console.log('📋 Barcode API response:', response.data)
         const barcodesData = response.data.barcodes.map((b: any) => ({
           id: b.id,
           barcode: b.barcode,
@@ -68,6 +69,7 @@ export default function MOBarcodeManagement({
           createdByUsername: b.created_by_username,
           notes: b.notes
         }))
+        console.log('📋 Processed barcodes:', barcodesData.length, 'barcodes')
         setBarcodes(barcodesData)
       }
     } catch (error: any) {
@@ -95,26 +97,29 @@ export default function MOBarcodeManagement({
     setShowDeleteModal(true)
   }
 
-  const handleBarcodeGenerated = () => {
+  const handleBarcodeGenerated = async () => {
+    console.log('🔄 [MOBarcodeManagement] Barcode generation completed, refreshing barcode list...')
+    // Refresh FIRST, then close the modal
+    await loadBarcodes()
+    console.log('✅ [MOBarcodeManagement] Barcode list refreshed, closing modal')
     setShowGenerateModal(false)
-    loadBarcodes()
   }
 
-  const handleBarcodeAdded = () => {
+  const handleBarcodeAdded = async () => {
+    await loadBarcodes()
     setShowAddModal(false)
-    loadBarcodes()
   }
 
-  const handleBarcodeUpdated = () => {
+  const handleBarcodeUpdated = async () => {
+    await loadBarcodes()
     setShowEditModal(false)
     setSelectedBarcode(null)
-    loadBarcodes()
   }
 
-  const handleBarcodeDeleted = () => {
+  const handleBarcodeDeleted = async () => {
+    await loadBarcodes()
     setShowDeleteModal(false)
     setSelectedBarcode(null)
-    loadBarcodes()
   }
 
   // Calculate statistics
@@ -138,6 +143,9 @@ export default function MOBarcodeManagement({
           </h2>
           <p className="mt-1 text-sm text-gray-500">
             MO: {moOrderNumber} | Target: {targetQuantity} panels
+          </p>
+          <p className="text-xs text-gray-400">
+            Debug: {barcodes.length} barcodes in state | Total: {stats.total}
           </p>
         </div>
         <div className="flex gap-2">

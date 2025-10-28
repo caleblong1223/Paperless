@@ -197,7 +197,7 @@ export class WorkflowRoutingService extends EventEmitter {
    * @param {Object} inspectionData - Inspection details
    * @returns {Object} Routing result
    */
-  routeToNextStation(panelId, currentStationId, result, inspectionData = {}) {
+  async routeToNextStation(panelId, currentStationId, result, inspectionData = {}) {
     const workflow = this.activeWorkflows.get(panelId);
     if (!workflow) {
       throw new WorkflowError('Panel workflow not found', panelId, 'ROUTE', 'WORKFLOW_NOT_FOUND');
@@ -236,7 +236,7 @@ export class WorkflowRoutingService extends EventEmitter {
       nextStation = currentStation.nextStation;
       if (nextStation) {
         nextState = STATION_MAPPING[nextStation].workflowState;
-        routingResult = this.routeToStation(panelId, nextStation, workflow.line, 'NORMAL_PROGRESSION');
+        routingResult = await this.routeToStation(panelId, nextStation, workflow.line, 'NORMAL_PROGRESSION');
       } else {
         // Workflow completed
         nextState = WORKFLOW_STATES.COMPLETED;
@@ -245,7 +245,7 @@ export class WorkflowRoutingService extends EventEmitter {
     } else if (result === 'FAIL') {
       // Route to rework
       nextState = WORKFLOW_STATES.REWORK;
-      routingResult = this.routeToRework(panelId, currentStationId, inspectionData);
+      routingResult = await this.routeToRework(panelId, currentStationId, inspectionData);
     } else {
       throw new WorkflowError('Invalid inspection result', panelId, 'ROUTE', 'INVALID_RESULT', { result });
     }
@@ -277,12 +277,37 @@ export class WorkflowRoutingService extends EventEmitter {
    * @param {string} reason - Routing reason
    * @returns {Object} Routing result
    */
-  routeToStation(panelId, stationId, line, reason) {
+  async routeToStation(panelId, stationId, line, reason) {
     const physicalStationId = this.getPhysicalStationId(stationId, line);
     const queue = this.stationQueues.get(physicalStationId);
     
     if (!queue) {
       throw new WorkflowError('Station queue not found', panelId, 'ROUTE', 'STATION_NOT_FOUND', { physicalStationId });
+    }
+
+    // CRITICAL: Update database to set panel's current_station_id
+    try {
+      // Get numeric station ID from database
+      const stationQuery = `
+        SELECT id FROM stations 
+        WHERE station_number = $1 AND line = $2
+        LIMIT 1
+      `;
+      // Extract station number from stationId (e.g., "STATION_2" -> 2)
+      const stationNumber = parseInt(stationId.replace(/\D/g, ''));
+      const stationResult = await this._safeQuery(stationQuery, [stationNumber, line]);
+      
+      if (stationResult.rows.length > 0) {
+        const numericStationId = stationResult.rows[0].id;
+        await this._safeQuery(
+          'UPDATE panels SET current_station_id = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+          [numericStationId, panelId]
+        );
+        console.log(`[DATABASE] Updated panel ${panelId} current_station_id to ${numericStationId} (station ${stationNumber})`);
+      }
+    } catch (dbError) {
+      console.warn('[DATABASE] Failed to update panel current_station_id:', dbError.message);
+      // Don't fail routing if database update fails
     }
 
     // Add to station queue

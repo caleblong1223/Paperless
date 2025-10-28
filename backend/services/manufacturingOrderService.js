@@ -304,25 +304,49 @@ class ManufacturingOrderService {
   }
 
   /**
-   * Delete manufacturing order
+   * Delete manufacturing order (soft delete - set status to CANCELLED)
    * @param {number} moId - Manufacturing order ID
-   * @returns {Promise<Object>} Deleted manufacturing order
+   * @returns {Promise<Object>} Cancelled manufacturing order
    */
   async deleteManufacturingOrder(moId) {
     try {
-      const query = 'DELETE FROM manufacturing_orders WHERE id = $1 RETURNING *';
-      const result = await databaseManager.query(query, [moId]);
+      // First check if the MO exists
+      const checkQuery = 'SELECT id, order_number, status FROM manufacturing_orders WHERE id = $1';
+      const checkResult = await databaseManager.query(checkQuery, [moId]);
 
-      if (result.rows.length === 0) {
+      if (checkResult.rows.length === 0) {
         throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
       }
 
-      logger.info('Manufacturing order deleted', { moId });
+      const existingMO = checkResult.rows[0];
+
+      // Check if already cancelled
+      if (existingMO.status === 'CANCELLED') {
+        throw new MOServiceError('Manufacturing order is already cancelled', 'ALREADY_CANCELLED');
+      }
+
+      // Soft delete by setting status to CANCELLED
+      const updateQuery = `
+        UPDATE manufacturing_orders 
+        SET status = 'CANCELLED', 
+            updated_at = CURRENT_TIMESTAMP,
+            completed_at = CURRENT_TIMESTAMP
+        WHERE id = $1 
+        RETURNING *
+      `;
+      const result = await databaseManager.query(updateQuery, [moId]);
+
+      logger.info('Manufacturing order cancelled (soft delete)', { 
+        moId, 
+        order_number: existingMO.order_number,
+        previous_status: existingMO.status 
+      });
+      
       return result.rows[0];
 
     } catch (error) {
-      logger.error('Error deleting manufacturing order', { error: error.message, moId });
-      throw new MOServiceError('Failed to delete manufacturing order', 'DELETE_ERROR', error.message);
+      logger.error('Error cancelling manufacturing order', { error: error.message, moId });
+      throw new MOServiceError('Failed to cancel manufacturing order', 'CANCEL_ERROR', error.message);
     }
   }
 

@@ -26,11 +26,11 @@ const pool = new pg.Pool({
 
 /**
  * Parse barcode and map to database enum values
- * Supports 4-6 alphanumeric character sequences
+ * Supports 4-digit sequence numbers
  */
 function parseBarcodeForDatabase(barcode) {
-  // Match pattern: CRS{YY}{F}{B}{PP}{#####} where ##### is 4-6 alphanumeric chars
-  const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/);
+  // Match pattern: CRS{YY}{F}{B}{PP}{####} where #### is exactly 4 digits
+  const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{4})$/);
   
   if (!match) {
     throw new Error(`Invalid barcode format: ${barcode}`);
@@ -66,8 +66,8 @@ function parseBarcodeForDatabase(barcode) {
     backsheet_type: backsheetTypeMap[backsheetCode],
     panel_type,
     line_assignment,
-    // Extract numeric value from alphanumeric sequence (e.g., "A00224" → 224)
-    sequence_number: parseInt(sequence.replace(/^[A-Z]+/, '')),
+    // Extract numeric value from sequence (e.g., "0001" → 1)
+    sequence_number: parseInt(sequence),
     raw: { year, frameCode, backsheetCode, panelType, sequence }
   };
 }
@@ -143,6 +143,17 @@ export async function createPanelFromBarcode(barcode, options = {}) {
         overrides.isc_theoretical || 9.0, // Default Isc
         new Date().toISOString()
       ];
+
+      // Debug logging
+      logger.info('Attempting to insert panel with values:', {
+        barcode: parsed.barcode,
+        panel_type: parsed.panel_type,
+        line_assignment: parsed.line_assignment,
+        frame_type: parsed.frame_type,
+        backsheet_type: parsed.backsheet_type,
+        wattage,
+        moId
+      });
 
       const result = await client.query(insertQuery, values);
       const panel = result.rows[0];

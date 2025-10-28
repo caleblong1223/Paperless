@@ -1,12 +1,17 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon, ClockIcon, QrCodeIcon } from '@heroicons/react/24/outline'
 // @ts-ignore - apiClient is a JavaScript file without type declarations
 import apiClient from '../services/apiClient'
+import { useAuth } from '../contexts/AuthContext'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
 import MOBarcodeManagement from '../components/barcode/MOBarcodeManagement'
 
+// Global loading flag to prevent multiple instances from making simultaneous calls
+let globalLoadingOrders = false
+
+// Interfaces
 interface ManufacturingOrder {
   id: number
   orderNumber: string
@@ -14,8 +19,8 @@ interface ManufacturingOrder {
   targetQuantity: number
   completedQuantity: number
   status: string
-  createdAt?: string
-  updatedAt?: string
+  createdAt: string
+  updatedAt: string
 }
 
 interface MOStatistics {
@@ -27,6 +32,7 @@ interface MOStatistics {
 }
 
 export default function ManufacturingOrders() {
+  const { isAuthenticated, isLoading: authLoading } = useAuth()
   const [orders, setOrders] = useState<ManufacturingOrder[]>([])
   const [statistics, setStatistics] = useState<MOStatistics>({
     totalOrders: 0,
@@ -41,19 +47,29 @@ export default function ManufacturingOrders() {
   const [showBarcodeManagement, setShowBarcodeManagement] = useState(false)
   const [selectedOrder, setSelectedOrder] = useState<ManufacturingOrder | null>(null)
   const [filterStatus, setFilterStatus] = useState<string>('all')
-  const [tableKey, setTableKey] = useState(0)
-
-  // Force re-render when orders change - removed to prevent infinite loop
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const isLoadingOrdersRef = useRef(false)
+  const ordersRef = useRef<ManufacturingOrder[]>([])
 
   // Load manufacturing orders
   const loadOrders = useCallback(async () => {
+    // Prevent multiple simultaneous calls (both local and global)
+    if (isLoadingOrdersRef.current || globalLoadingOrders) {
+      return
+    }
+    
     try {
-      console.log('loadOrders called')
+      isLoadingOrdersRef.current = true
+      globalLoadingOrders = true
       setIsLoading(true)
-      const filters = filterStatus !== 'all' ? { status: filterStatus } : undefined
-      const response = await apiClient.getManufacturingOrders(filters)
       
-      console.log('loadOrders response:', response)
+      let filters = undefined
+      if (filterStatus === 'active_only') {
+        filters = { status: 'ACTIVE,DRAFT' } // Show only active and draft orders
+      } else if (filterStatus !== 'all') {
+        filters = { status: filterStatus }
+      }
+      const response = await apiClient.getManufacturingOrders(filters)
       
       if (response.success && response.data) {
         const ordersData = response.data.map((order: any) => ({
@@ -66,12 +82,10 @@ export default function ManufacturingOrders() {
           createdAt: order.created_at,
           updatedAt: order.updated_at
         }))
-        setOrders([...ordersData]) // Force new array reference
-        setTableKey(prev => {
-          const newKey = prev + 1
-          console.log('Setting tableKey to:', newKey)
-          return newKey
-        }) // Force table re-render with incrementing counter
+        
+        // Update state
+        setOrders(ordersData)
+        ordersRef.current = ordersData
         
         // Calculate statistics
         const stats = ordersData.reduce((acc: MOStatistics, order: ManufacturingOrder) => {
@@ -95,12 +109,42 @@ export default function ManufacturingOrders() {
       console.error('Failed to load manufacturing orders:', error)
     } finally {
       setIsLoading(false)
+      isLoadingOrdersRef.current = false
+      globalLoadingOrders = false
     }
   }, [filterStatus])
 
-  useEffect(() => {
-    loadOrders()
+  // Simple refresh function
+  const forceRefresh = useCallback(async () => {
+    setIsRefreshing(true)
+    
+    try {
+      await loadOrders()
+    } finally {
+      setIsRefreshing(false)
+    }
   }, [loadOrders])
+
+  // Load orders on mount and when filter changes, but only after authentication is ready
+  useEffect(() => {
+    // Don't load orders until authentication is complete and user is authenticated
+    if (!isAuthenticated || authLoading) {
+      return
+    }
+    
+    const timeoutId = setTimeout(() => {
+      loadOrders()
+    }, 200) // Small delay to ensure apiClient has the token
+    
+    return () => clearTimeout(timeoutId)
+  }, [filterStatus, isAuthenticated, authLoading])
+
+  // Keep ordersRef in sync with orders state
+  useEffect(() => {
+    if (orders.length > 0) {
+      ordersRef.current = orders
+    }
+  }, [orders])
 
   const handleCreateOrder = () => {
     setShowCreateModal(true)
@@ -111,44 +155,84 @@ export default function ManufacturingOrders() {
     setShowEditModal(true)
   }
 
+  const handleDeleteOrder = async (moId: number) => {
+    if (!window.confirm('Are you sure you want to cancel this manufacturing order? This action cannot be undone.')) {
+      return
+    }
+    try {
+      console.log('🗑️ Attempting to delete manufacturing order:', moId)
+      const response = await apiClient.deleteManufacturingOrder(moId.toString())
+      console.log('✅ Delete response:', response)
+      
+      if (response.success) {
+        console.log('✅ Manufacturing order cancelled successfully')
+        // Show success message
+        alert('Manufacturing order cancelled successfully!')
+        // Refresh the list after deletion
+        await loadOrders()
+      } else {
+        console.error('❌ Delete failed:', response.message)
+        alert(`Failed to cancel manufacturing order: ${response.message}`)
+      }
+    } catch (error: any) {
+      console.error('❌ Failed to delete manufacturing order:', error)
+      
+      // Check if it's already cancelled
+      if (error?.data?.message?.includes('already cancelled')) {
+        alert('This manufacturing order is already cancelled.')
+        // Refresh the list to show updated status
+        await loadOrders()
+      } else {
+        alert('Failed to cancel manufacturing order. It might have associated panels or be in an un-deletable state.')
+      }
+    }
+  }
+
   const handleManageBarcodes = (order: ManufacturingOrder) => {
     setSelectedOrder(order)
     setShowBarcodeManagement(true)
   }
 
-  const handleDeleteOrder = async (orderId: number) => {
-    if (!confirm('Are you sure you want to delete this manufacturing order?')) {
-      return
-    }
-
-    try {
-      const response = await apiClient.delete(`/api/v1/manufacturing-orders/${orderId}`)
-      if (response.success) {
-        loadOrders()
-      }
-    } catch (error) {
-      console.error('Failed to delete manufacturing order:', error)
-      alert('Failed to delete manufacturing order')
-    }
-  }
-
   const getStatusBadge = (status: string) => {
-    const statusColors: Record<string, string> = {
-      DRAFT: 'bg-gray-100 text-gray-800',
-      ACTIVE: 'bg-blue-100 text-blue-800',
-      COMPLETED: 'bg-green-100 text-green-800',
-      CANCELLED: 'bg-red-100 text-red-800',
-      PAUSED: 'bg-yellow-100 text-yellow-800'
+    switch (status) {
+      case 'DRAFT':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">Draft</span>
+      case 'ACTIVE':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">Active</span>
+      case 'PAUSED':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">Paused</span>
+      case 'COMPLETED':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">Completed</span>
+      case 'CANCELLED':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">Cancelled</span>
+      default:
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">{status}</span>
     }
-    return statusColors[status] || 'bg-gray-100 text-gray-800'
   }
 
   const getProgressPercentage = (completed: number, target: number) => {
-    return target > 0 ? Math.round((completed / target) * 100) : 0
+    if (target === 0) return 0
+    return Math.min(100, Math.round((completed / target) * 100))
+  }
+
+  // Show loading while waiting for authentication
+  if (authLoading || (!isAuthenticated && !authLoading)) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="text-center">
+          <LoadingSpinner size="lg" />
+          <p className="mt-4 text-gray-600">
+            {authLoading ? 'Initializing authentication...' : 'Authentication required'}
+          </p>
+        </div>
+      </div>
+    )
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-h-screen bg-gray-50 p-4">
+      <div className="max-w-full mx-auto space-y-4">
+      
       {/* Header */}
       <div className="flex justify-between items-center">
         <div>
@@ -157,26 +241,22 @@ export default function ManufacturingOrders() {
             Manage production orders and track progress
           </p>
         </div>
-        <Button
-          onClick={handleCreateOrder}
-          variant="primary"
-        >
-          <PlusIcon className="h-5 w-5 mr-2" />
+        <Button onClick={handleCreateOrder} variant="primary" icon={<PlusIcon className="h-5 w-5 mr-2" />}>
           Create Order
         </Button>
       </div>
 
       {/* Statistics Cards */}
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="bg-white overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="p-4">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <ClockIcon className="h-6 w-6 text-gray-400" />
+                <ClockIcon className="h-5 w-5 text-primary-400" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Total Orders</dt>
+                  <dt className="text-xs font-medium text-gray-500 truncate">Total Orders</dt>
                   <dd className="text-lg font-medium text-gray-900">{statistics.totalOrders}</dd>
                 </dl>
               </div>
@@ -185,14 +265,14 @@ export default function ManufacturingOrders() {
         </div>
 
         <div className="bg-white overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="p-4">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <ClockIcon className="h-6 w-6 text-blue-400" />
+                <CheckCircleIcon className="h-5 w-5 text-primary-400" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Active Orders</dt>
+                  <dt className="text-xs font-medium text-gray-500 truncate">Active Orders</dt>
                   <dd className="text-lg font-medium text-gray-900">{statistics.activeOrders}</dd>
                 </dl>
               </div>
@@ -201,80 +281,53 @@ export default function ManufacturingOrders() {
         </div>
 
         <div className="bg-white overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="p-4">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <CheckCircleIcon className="h-6 w-6 text-green-400" />
+                <CheckCircleIcon className="h-5 w-5 text-primary-400" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Completed</dt>
-                  <dd className="text-lg font-medium text-gray-900">{statistics.completedOrders}</dd>
-                </dl>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white overflow-hidden shadow rounded-lg">
-          <div className="p-5">
-            <div className="flex items-center">
-              <div className="flex-shrink-0">
-                <CheckCircleIcon className="h-6 w-6 text-primary-400" />
-              </div>
-              <div className="ml-5 w-0 flex-1">
-                <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Target Panels</dt>
+                  <dt className="text-xs font-medium text-gray-500 truncate">Target Panels</dt>
                   <dd className="text-lg font-medium text-gray-900">{statistics.totalTargetQuantity.toLocaleString()}</dd>
                 </dl>
               </div>
             </div>
           </div>
         </div>
-
-        <div className="bg-white overflow-hidden shadow rounded-lg">
-          <div className="p-5">
-            <div className="flex items-center">
-              <div className="flex-shrink-0">
-                <CheckCircleIcon className="h-6 w-6 text-green-500" />
-              </div>
-              <div className="ml-5 w-0 flex-1">
-                <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Completed Panels</dt>
-                  <dd className="text-lg font-medium text-gray-900">{statistics.totalCompletedQuantity.toLocaleString()}</dd>
-                </dl>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white shadow rounded-lg p-4">
-        <div className="flex items-center space-x-4">
-          <label className="text-sm font-medium text-gray-700">Filter by Status:</label>
+      {/* Filter and Refresh */}
+      <div className="flex justify-between items-center">
+        <div className="flex space-x-3">
           <select
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
-            className="rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500"
+            className="block w-40 pl-3 pr-8 py-2 text-sm border-gray-300 focus:outline-none focus:ring-primary-500 focus:border-primary-500 rounded-md"
           >
-            <option value="all">All Orders</option>
+            <option value="all">All Statuses</option>
             <option value="DRAFT">Draft</option>
             <option value="ACTIVE">Active</option>
             <option value="PAUSED">Paused</option>
             <option value="COMPLETED">Completed</option>
             <option value="CANCELLED">Cancelled</option>
+            <option value="active_only">Active Only</option>
           </select>
+          <Button onClick={forceRefresh} variant="secondary" disabled={isRefreshing} size="sm">
+            {isRefreshing ? 'Refreshing...' : 'Refresh'}
+          </Button>
         </div>
       </div>
 
       {/* Orders Table */}
       <div className="bg-white shadow rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+        {/* Main content */}
         {isLoading ? (
           <div className="flex justify-center items-center py-12">
             <LoadingSpinner size="lg" />
           </div>
-        ) : orders.length === 0 ? (
+        ) : (orders.length === 0 && ordersRef.current.length === 0) ? (
           <div className="text-center py-12">
             <p className="text-gray-500">No manufacturing orders found</p>
             <Button
@@ -286,86 +339,106 @@ export default function ManufacturingOrders() {
             </Button>
           </div>
         ) : (
-          <table key={tableKey} className="min-w-full divide-y divide-gray-200" data-table-key={tableKey}>
+          <table className="w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Order Number
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Order #
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Panel Type
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Panel
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Target
+                </th>
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Done
+                </th>
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Progress
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Status
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Created
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Date
                 </th>
-                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <th className="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Actions
                 </th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {orders.map((order) => {
+              {(orders.length > 0 ? orders : ordersRef.current).map((order) => {
                 const progress = getProgressPercentage(order.completedQuantity, order.targetQuantity)
                 return (
                   <tr key={order.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                      {order.orderNumber}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {order.panelType}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      <div className="flex items-center">
-                        <div className="flex-1">
-                          <div className="w-full bg-gray-200 rounded-full h-2">
-                            <div
-                              className="bg-primary-600 h-2 rounded-full transition-all"
-                              style={{ width: `${progress}%` }}
-                            />
-                          </div>
-                        </div>
-                        <span className="ml-2 text-xs font-medium">
-                          {order.completedQuantity}/{order.targetQuantity} ({progress}%)
-                        </span>
+                    <td className="px-3 py-3 text-sm font-medium text-gray-900">
+                      <div className="truncate max-w-[120px]" title={order.orderNumber}>
+                        {order.orderNumber}
                       </div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusBadge(order.status)}`}>
-                        {order.status}
-                      </span>
+                    <td className="px-3 py-3 text-sm text-gray-500">
+                      <div className="truncate max-w-[100px]" title={order.panelType}>
+                        {order.panelType.replace('TYPE_', '')}
+                      </div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {order.createdAt ? new Date(order.createdAt).toLocaleDateString() : 'N/A'}
+                    <td className="px-3 py-3 text-sm text-gray-500">
+                      {order.targetQuantity.toLocaleString()}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                      <div className="flex justify-end gap-2">
-                        <button
+                    <td className="px-3 py-3 text-sm text-gray-500">
+                      {order.completedQuantity.toLocaleString()}
+                    </td>
+                    <td className="px-3 py-3 text-sm text-gray-500">
+                      <div className="flex items-center space-x-2">
+                        <div className="w-20 bg-gray-200 rounded-full h-2">
+                          <div
+                            className="bg-primary-600 h-2 rounded-full"
+                            style={{ width: `${progress}%` }}
+                          ></div>
+                        </div>
+                        <span className="text-xs text-gray-600 w-8">{progress}%</span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 text-sm text-gray-500">
+                      {getStatusBadge(order.status)}
+                    </td>
+                    <td className="px-3 py-3 text-sm text-gray-500">
+                      {new Date(order.createdAt).toLocaleDateString('en-US', { 
+                        month: 'short', 
+                        day: 'numeric' 
+                      })}
+                    </td>
+                    <td className="px-3 py-3 text-right text-sm font-medium">
+                      <div className="flex items-center justify-end space-x-1">
+                        <Button
                           onClick={() => handleManageBarcodes(order)}
-                          className="text-blue-600 hover:text-blue-900"
-                          title="Manage barcodes"
+                          variant="tertiary"
+                          size="sm"
+                          title="Manage Barcodes"
+                          className="p-1"
                         >
-                          <QrCodeIcon className="h-5 w-5" />
-                        </button>
-                        <button
+                          <QrCodeIcon className="h-3 w-3" />
+                        </Button>
+                        <Button
                           onClick={() => handleEditOrder(order)}
-                          className="text-primary-600 hover:text-primary-900"
-                          title="Edit order"
+                          variant="tertiary"
+                          size="sm"
+                          title="Edit Order"
+                          className="p-1"
                         >
-                          <PencilIcon className="h-5 w-5" />
-                        </button>
-                        <button
+                          <PencilIcon className="h-3 w-3" />
+                        </Button>
+                        <Button
                           onClick={() => handleDeleteOrder(order.id)}
-                          className="text-red-600 hover:text-red-900"
-                          title="Delete order"
+                          variant={order.status === 'CANCELLED' ? 'secondary' : 'danger'}
+                          size="sm"
+                          title={order.status === 'CANCELLED' ? 'Already Cancelled' : 'Cancel Order'}
+                          className="p-1"
+                          disabled={order.status === 'CANCELLED'}
                         >
-                          <TrashIcon className="h-5 w-5" />
-                        </button>
+                          <TrashIcon className="h-3 w-3" />
+                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -374,6 +447,7 @@ export default function ManufacturingOrders() {
             </tbody>
           </table>
         )}
+        </div>
       </div>
 
       {/* Create Order Modal */}
@@ -381,9 +455,11 @@ export default function ManufacturingOrders() {
         <CreateOrderModal
           isOpen={showCreateModal}
           onClose={() => setShowCreateModal(false)}
-          onOrderCreated={() => {
+          onOrderCreated={async () => {
+            console.log('📋 [ManufacturingOrders] onOrderCreated callback triggered')
             setShowCreateModal(false)
-            loadOrders()
+            await loadOrders() // Refresh the list after creation
+            console.log('✅ [ManufacturingOrders] Order list refreshed')
           }}
         />
       )}
@@ -393,14 +469,13 @@ export default function ManufacturingOrders() {
         <EditOrderModal
           isOpen={showEditModal}
           order={selectedOrder}
-          onClose={() => {
+          onClose={() => setShowEditModal(false)}
+          onOrderUpdated={async () => {
             setShowEditModal(false)
             setSelectedOrder(null)
-          }}
-          onOrderUpdated={() => {
-            setShowEditModal(false)
-            setSelectedOrder(null)
-            loadOrders()
+            
+            // Refresh the list immediately
+            await loadOrders()
           }}
         />
       )}
@@ -423,6 +498,7 @@ export default function ManufacturingOrders() {
           />
         </Modal>
       )}
+      </div>
     </div>
   )
 }
@@ -456,9 +532,11 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    console.log('🚀 [CreateOrderModal] Form submitted')
     const quantity = parseInt(targetQuantity)
     
     if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0) {
+      console.error('❌ [CreateOrderModal] Validation failed:', { orderNumber, panelType, quantity })
       alert('Please fill in all fields correctly')
       return
     }
@@ -467,6 +545,15 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
       setIsCreating(true)
       // Get current year for year_code
       const currentYear = new Date().getFullYear().toString().slice(-2)
+      
+      console.log('📤 [CreateOrderModal] Sending create request:', {
+        order_number: orderNumber,
+        panel_type: panelType,
+        target_quantity: quantity,
+        frame_type: frameType,
+        backsheet_type: backsheetType,
+        year_code: currentYear
+      })
       
       const response = await apiClient.createManufacturingOrder({
         order_number: orderNumber,
@@ -478,11 +565,17 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
         status: 'DRAFT'
       })
       
+      console.log('✅ [CreateOrderModal] Response received:', response)
+      
       if (response.success) {
+        console.log('✅ [CreateOrderModal] Creation successful, calling onOrderCreated')
         onOrderCreated()
+      } else {
+        console.error('❌ [CreateOrderModal] Creation failed:', response)
+        alert(`Failed to create manufacturing order: ${response.message || 'Unknown error'}`)
       }
     } catch (error) {
-      console.error('Failed to create manufacturing order:', error)
+      console.error('❌ [CreateOrderModal] Exception:', error)
       alert('Failed to create manufacturing order')
     } finally {
       setIsCreating(false)
@@ -644,9 +737,10 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
       })
       
       if (response.success) {
+        console.log('✅ Manufacturing order updated successfully:', response.data)
         onOrderUpdated()
       } else {
-        console.error('Update failed:', response)
+        console.error('❌ Update failed:', response)
       }
     } catch (error) {
       console.error('Failed to update manufacturing order:', error)
@@ -750,4 +844,3 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
     </Modal>
   )
 }
-

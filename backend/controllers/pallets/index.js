@@ -6,6 +6,62 @@ import palletDataService from '../../services/palletDataService.js';
 import palletSheetService from '../../services/palletSheetService.js';
 import { manufacturingLogger } from '../../middleware/logger.js';
 
+// Use logger directly in catch blocks to avoid context binding issues
+const logger = manufacturingLogger;
+
+// Verify service import on module load and capture method reference
+let removePanelFromPalletMethod = null;
+
+// Getter function to safely retrieve the method, with lazy initialization if needed
+function getRemovePanelFromPalletMethod() {
+  if (removePanelFromPalletMethod) {
+    return removePanelFromPalletMethod;
+  }
+  
+  // Fallback: try to capture it now if it wasn't captured at module load
+  try {
+    if (palletGenerationService && typeof palletGenerationService?.removePanelFromPallet === 'function') {
+      removePanelFromPalletMethod = palletGenerationService.removePanelFromPallet.bind(palletGenerationService);
+      logger.info('Lazy-captured removePanelFromPallet method reference');
+      return removePanelFromPalletMethod;
+    }
+  } catch (error) {
+    logger.error('Error accessing palletGenerationService.removePanelFromPallet in getter', {
+      error: error.message,
+      serviceExists: !!palletGenerationService,
+      serviceType: typeof palletGenerationService
+    });
+  }
+  
+  return null;
+}
+
+try {
+  if (!palletGenerationService) {
+    logger.error('CRITICAL: palletGenerationService import failed - service is undefined');
+  } else {
+    logger.info('palletGenerationService loaded successfully', {
+      serviceType: typeof palletGenerationService,
+      hasRemoveMethod: typeof palletGenerationService?.removePanelFromPallet === 'function',
+      availableMethods: Object.keys(palletGenerationService).filter(key => typeof palletGenerationService[key] === 'function').slice(0, 10)
+    });
+    if (typeof palletGenerationService?.removePanelFromPallet === 'function') {
+      // Capture method reference at module load time to avoid module reload issues
+      removePanelFromPalletMethod = palletGenerationService.removePanelFromPallet.bind(palletGenerationService);
+      logger.info('Captured removePanelFromPallet method reference at module load');
+    } else {
+      logger.warn('palletGenerationService.removePanelFromPallet method not found on service instance', {
+        availableMethods: Object.keys(palletGenerationService).filter(key => typeof palletGenerationService[key] === 'function')
+      });
+    }
+  }
+} catch (error) {
+  logger.error('Error during module load-time service verification', {
+    error: error.message,
+    stack: error.stack
+  });
+}
+
 class PalletController {
   constructor() {
     this.logger = manufacturingLogger;
@@ -37,7 +93,7 @@ class PalletController {
         offset: parsedOffset
       });
 
-      this.logger.info('Pallets retrieved via API', {
+      logger.info('Pallets retrieved via API', {
         count: pallets.length,
         status,
         moId,
@@ -53,7 +109,7 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get pallets via API', {
+      logger.error('Failed to get pallets via API', {
         error: error.message,
         userId: req.user?.id,
         query: req.query
@@ -62,6 +118,57 @@ class PalletController {
       res.status(500).json({
         success: false,
         message: 'Failed to fetch pallets',
+        error: process.env.NODE_ENV === 'development' ? error.stack : undefined
+      });
+    }
+  }
+
+  /**
+   * Get pallets by manufacturing order ID
+   * GET /api/v1/pallets/mo/:moId
+   */
+  async getPalletsByMoId(req, res) {
+    try {
+      const { moId } = req.params;
+      const moIdNum = parseInt(moId);
+
+      if (isNaN(moIdNum)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid manufacturing order ID'
+        });
+      }
+
+      const pallets = await palletDataService.getPallets({
+        moId: moIdNum,
+        limit: 100,
+        offset: 0
+      });
+
+      logger.info('Pallets retrieved by MO ID via API', {
+        moId: moIdNum,
+        count: pallets.data.length,
+        userId: req.user?.id
+      });
+
+      res.json({
+        success: true,
+        data: {
+          pallets: pallets.data,
+          pagination: pallets.pagination
+        }
+      });
+
+    } catch (error) {
+      logger.error('Failed to get pallets by MO ID via API', {
+        error: error.message,
+        moId: req.params.moId,
+        userId: req.user?.id
+      });
+
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch pallets for manufacturing order',
         error: process.env.NODE_ENV === 'development' ? error.stack : undefined
       });
     }
@@ -92,7 +199,7 @@ class PalletController {
         });
       }
 
-      this.logger.info('Pallet retrieved by ID via API', {
+      logger.info('Pallet retrieved by ID via API', {
         palletId,
         palletNumber: pallet.pallet_number,
         userId: req.user?.id
@@ -104,7 +211,7 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get pallet by ID via API', {
+      logger.error('Failed to get pallet by ID via API', {
         error: error.message,
         palletId: req.params.id,
         userId: req.user?.id
@@ -133,7 +240,7 @@ class PalletController {
         });
       }
 
-      this.logger.info('Current pallet retrieved via API', {
+      logger.info('Current pallet retrieved via API', {
         palletId: currentPallet.id,
         palletNumber: currentPallet.pallet_number,
         userId: req.user?.id
@@ -145,9 +252,10 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get current pallet via API', {
+      logger.error('Failed to get current pallet via API', {
         error: error.message,
-        userId: req.user?.id
+        userId: req.user?.id,
+        stack: error.stack
       });
 
       res.status(500).json({
@@ -164,7 +272,7 @@ class PalletController {
    */
   async createPallet(req, res) {
     try {
-      const { moId, capacity, manual = false } = req.body;
+      const { moId, capacity, quantity, manual = false } = req.body;
 
       if (!moId) {
         return res.status(400).json({
@@ -173,12 +281,38 @@ class PalletController {
         });
       }
 
+      if (!req.user || !req.user.id) {
+        return res.status(401).json({
+          success: false,
+          message: 'Authentication required'
+        });
+      }
+
       let newPallet;
       if (manual) {
         // Manual pallet creation
-        newPallet = await palletGenerationService.createManualPallet({
-          moId: parseInt(moId),
-          capacity: capacity ? parseInt(capacity) : undefined,
+        const capacityNum = capacity ? parseInt(capacity) : undefined;
+        const quantityNum = quantity !== undefined && quantity !== null ? parseInt(quantity) : capacityNum;
+        
+        // Validate capacity is provided for manual pallets
+        if (!capacityNum || isNaN(capacityNum)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Capacity is required for manual pallet creation'
+          });
+        }
+        
+        // Validate quantity doesn't exceed capacity
+        if (quantityNum && capacityNum && quantityNum > capacityNum) {
+          return res.status(400).json({
+            success: false,
+            message: `Quantity (${quantityNum}) cannot exceed capacity (${capacityNum})`
+          });
+        }
+        
+        newPallet = await palletGenerationService.createManualPallet(parseInt(moId), {
+          capacity: capacityNum,
+          quantity: quantityNum,
           createdBy: req.user.id
         });
       } else {
@@ -189,7 +323,7 @@ class PalletController {
         });
       }
 
-      this.logger.info('Pallet created via API', {
+      logger.info('Pallet created via API', {
         palletId: newPallet.palletId,
         palletNumber: newPallet.palletNumber,
         moId: newPallet.moId,
@@ -204,13 +338,14 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to create pallet via API', {
+      logger.error('Failed to create pallet via API', {
         error: error.message,
         userId: req.user?.id,
-        body: req.body
+        body: req.body,
+        stack: error.stack
       });
 
-      const statusCode = error.message.includes('not found') ? 404 : 400;
+      const statusCode = error.message && error.message.includes('not found') ? 404 : 500;
       res.status(statusCode).json({
         success: false,
         message: error.message || 'Failed to create pallet',
@@ -226,7 +361,83 @@ class PalletController {
   async addPanelToPallet(req, res) {
     try {
       const { id } = req.params;
-      const { panelId, position } = req.body;
+      const { panelId, position, panelBarcode, finalGrade } = req.body;
+      const palletId = parseInt(id);
+
+      logger.debug('Add panel to pallet request', {
+        palletId: id,
+        parsedPalletId: palletId,
+        panelId,
+        panelBarcode,
+        finalGrade,
+        body: req.body
+      });
+
+      if (isNaN(palletId)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid pallet ID',
+          details: `Received pallet ID: ${id}`
+        });
+      }
+
+      if (!panelId) {
+        return res.status(400).json({
+          success: false,
+          message: 'Panel ID is required',
+          details: 'panelId field is missing from request body'
+        });
+      }
+
+      const result = await palletGenerationService.addPanelToPallet({
+        palletId,
+        panelId: panelId, // UUID string, not integer
+        position: position ? parseInt(position) : undefined,
+        addedBy: req.user?.id || null
+      });
+
+      logger.info('Panel added to pallet via API', {
+        palletId,
+        panelId: panelId,
+        position: result.position,
+        userId: req.user.id
+      });
+
+      res.json({
+        success: true,
+        message: 'Panel added to pallet successfully',
+        data: result
+      });
+
+    } catch (error) {
+      logger.error('Failed to add panel to pallet via API', {
+        error: error.message,
+        errorCode: error.code,
+        errorDetails: error.details,
+        palletId: req.params.id,
+        panelId: req.body?.panelId,
+        userId: req.user?.id,
+        stack: error.stack
+      });
+
+      const statusCode = error.message.includes('not found') ? 404 : 400;
+      res.status(statusCode).json({
+        success: false,
+        message: error.message || 'Failed to add panel to pallet',
+        code: error.code || 'ADD_PANEL_FAILED',
+        details: error.details || undefined,
+        error: process.env.NODE_ENV === 'development' ? error.stack : undefined
+      });
+    }
+  }
+
+  /**
+   * Remove panel from pallet
+   * DELETE /api/v1/pallets/:id/panels/:panelId
+   */
+  async removePanelFromPallet(req, res) {
+    try {
+      const { id, panelId } = req.params;
       const palletId = parseInt(id);
 
       if (isNaN(palletId)) {
@@ -243,70 +454,76 @@ class PalletController {
         });
       }
 
-      const result = await palletGenerationService.addPanelToPallet({
-        palletId,
-        panelId: parseInt(panelId),
-        position: position ? parseInt(position) : undefined,
-        addedBy: req.user.id
-      });
-
-      this.logger.info('Panel added to pallet via API', {
-        palletId,
-        panelId: parseInt(panelId),
-        position: result.position,
-        userId: req.user.id
-      });
-
-      res.json({
-        success: true,
-        message: 'Panel added to pallet successfully',
-        data: result
-      });
-
-    } catch (error) {
-      this.logger.error('Failed to add panel to pallet via API', {
-        error: error.message,
-        palletId: req.params.id,
-        panelId: req.body.panelId,
-        userId: req.user?.id
-      });
-
-      const statusCode = error.message.includes('not found') ? 404 : 400;
-      res.status(statusCode).json({
-        success: false,
-        message: error.message || 'Failed to add panel to pallet',
-        error: process.env.NODE_ENV === 'development' ? error.stack : undefined
-      });
-    }
-  }
-
-  /**
-   * Remove panel from pallet
-   * DELETE /api/v1/pallets/:id/panels/:panelId
-   */
-  async removePanelFromPallet(req, res) {
-    try {
-      const { id, panelId } = req.params;
-      const palletId = parseInt(id);
-      const panelIdInt = parseInt(panelId);
-
-      if (isNaN(palletId) || isNaN(panelIdInt)) {
-        return res.status(400).json({
+      // Verify service is available (with safe checks to avoid errors)
+      if (typeof palletGenerationService === 'undefined' || palletGenerationService === null) {
+        logger.error('palletGenerationService is undefined', {
+          palletId,
+          panelId,
+          importPath: '../../services/palletGenerationService.js'
+        });
+        return res.status(500).json({
           success: false,
-          message: 'Invalid pallet ID or panel ID'
+          message: 'Pallet generation service is not available. Server may need to be restarted.',
+          code: 'SERVICE_UNAVAILABLE',
+          details: 'The palletGenerationService module failed to load. Please restart the backend server.'
         });
       }
 
-      await palletGenerationService.removePanelFromPallet({
-        palletId,
-        panelId: panelIdInt,
-        removedBy: req.user.id
-      });
+      // Direct service call with comprehensive error handling
+      try {
+        // Try to use captured method reference first
+        const method = getRemovePanelFromPalletMethod();
+        if (method) {
+          await method({
+            palletId,
+            panelId: panelId, // UUID string
+            removedBy: req.user?.id || null
+          });
+        } else {
+          // Fallback: try direct service access with extra safety
+          if (!palletGenerationService) {
+            throw new Error('palletGenerationService is undefined');
+          }
+          
+          // Safely check if method exists
+          let methodExists = false;
+          try {
+            methodExists = typeof palletGenerationService?.removePanelFromPallet === 'function';
+          } catch (checkError) {
+            logger.error('Error checking for removePanelFromPallet method', {
+              error: checkError.message,
+              serviceType: typeof palletGenerationService
+            });
+            throw new Error('Cannot access removePanelFromPallet method on service');
+          }
+          
+          if (!methodExists) {
+            throw new Error('palletGenerationService.removePanelFromPallet is not a function');
+          }
+          
+          await palletGenerationService.removePanelFromPallet({
+            palletId,
+            panelId: panelId, // UUID string
+            removedBy: req.user?.id || null
+          });
+        }
+      } catch (serviceError) {
+        logger.error('Failed to call removePanelFromPallet', {
+          error: serviceError.message,
+          stack: serviceError.stack,
+          palletId,
+          panelId,
+          serviceExists: !!palletGenerationService,
+          serviceType: typeof palletGenerationService,
+          methodReferenceExists: !!removePanelFromPalletMethod
+        });
+        throw serviceError; // Re-throw to be caught by outer try-catch
+      }
 
-      this.logger.info('Panel removed from pallet via API', {
+      logger.info('Panel removed from pallet via API', {
         palletId,
-        panelId: panelIdInt,
-        userId: req.user.id
+        panelId,
+        userId: req.user?.id
       });
 
       res.json({
@@ -315,17 +532,23 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to remove panel from pallet via API', {
+      logger.error('Failed to remove panel from pallet via API', {
         error: error.message,
+        errorCode: error.code,
+        errorDetail: error.details,
         palletId: req.params.id,
         panelId: req.params.panelId,
         userId: req.user?.id
       });
 
-      const statusCode = error.message.includes('not found') ? 404 : 400;
+      const statusCode = error.code === 'PANEL_NOT_ON_PALLET' ? 404 : 
+                        error.code === 'REMOVE_PANEL_FAILED' ? 500 : 400;
+      
       res.status(statusCode).json({
         success: false,
         message: error.message || 'Failed to remove panel from pallet',
+        code: error.code,
+        details: error.details,
         error: process.env.NODE_ENV === 'development' ? error.stack : undefined
       });
     }
@@ -355,7 +578,7 @@ class PalletController {
         });
       }
 
-      const validStatuses = ['OPEN', 'COMPLETE', 'SHIPPED'];
+      const validStatuses = ['OPEN', 'FULL', 'CLOSED', 'SHIPPED'];
       if (!validStatuses.includes(status)) {
         return res.status(400).json({
           success: false,
@@ -370,7 +593,7 @@ class PalletController {
         updatedBy: req.user.id
       });
 
-      this.logger.info('Pallet status updated via API', {
+      logger.info('Pallet status updated via API', {
         palletId,
         oldStatus: updatedPallet.previousStatus,
         newStatus: status,
@@ -384,7 +607,7 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to update pallet status via API', {
+      logger.error('Failed to update pallet status via API', {
         error: error.message,
         palletId: req.params.id,
         status: req.body.status,
@@ -402,12 +625,14 @@ class PalletController {
 
   /**
    * Generate pallet sheet PDF
-   * GET /api/v1/pallets/:id/sheet
+   * POST /api/v1/pallets/:id/generate-sheet - Generate and return metadata
+   * GET /api/v1/pallets/:id/sheet - Download PDF file
    */
   async generatePalletSheet(req, res) {
     try {
       const { id } = req.params;
       const palletId = parseInt(id);
+      const { options = {} } = req.body || {};
 
       if (isNaN(palletId)) {
         return res.status(400).json({
@@ -416,19 +641,39 @@ class PalletController {
         });
       }
 
-      const pdfBuffer = await palletSheetService.generatePalletSheet(palletId);
+      // POST request: Generate and return metadata
+      if (req.method === 'POST') {
+        const result = await palletSheetService.generatePalletSheet(palletId, options);
 
-      this.logger.info('Pallet sheet generated via API', {
+        logger.info('Pallet sheet generated via API', {
+          palletId,
+          userId: req.user?.id
+        });
+
+        return res.status(201).json({
+          success: true,
+          data: result
+        });
+      }
+
+      // GET request: Download PDF file
+      const result = await palletSheetService.generatePalletSheet(palletId, options);
+      
+      // Read the PDF file and send it
+      const fs = await import('fs/promises');
+      const pdfBuffer = await fs.readFile(result.pdfPath);
+
+      logger.info('Pallet sheet downloaded via API', {
         palletId,
-        userId: req.user.id
+        userId: req.user?.id
       });
 
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="pallet-${palletId}-sheet.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="pallet-${result.palletNumber}-sheet.pdf"`);
       res.send(pdfBuffer);
 
     } catch (error) {
-      this.logger.error('Failed to generate pallet sheet via API', {
+      logger.error('Failed to generate pallet sheet via API', {
         error: error.message,
         palletId: req.params.id,
         userId: req.user?.id
@@ -438,6 +683,7 @@ class PalletController {
       res.status(statusCode).json({
         success: false,
         message: error.message || 'Failed to generate pallet sheet',
+        code: error.code || 'PALLET_SHEET_GENERATION_FAILED',
         error: process.env.NODE_ENV === 'development' ? error.stack : undefined
       });
     }
@@ -456,7 +702,7 @@ class PalletController {
         moId: moId ? parseInt(moId) : undefined
       });
 
-      this.logger.info('Pallet statistics retrieved via API', {
+      logger.info('Pallet statistics retrieved via API', {
         dateRange,
         moId,
         userId: req.user?.id
@@ -468,7 +714,7 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get pallet statistics via API', {
+      logger.error('Failed to get pallet statistics via API', {
         error: error.message,
         userId: req.user?.id,
         query: req.query
@@ -503,7 +749,7 @@ class PalletController {
         deletedBy: req.user.id
       });
 
-      this.logger.info('Pallet deleted via API', {
+      logger.info('Pallet deleted via API', {
         palletId,
         userId: req.user.id
       });
@@ -514,7 +760,7 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to delete pallet via API', {
+      logger.error('Failed to delete pallet via API', {
         error: error.message,
         palletId: req.params.id,
         userId: req.user?.id
@@ -555,7 +801,7 @@ class PalletController {
 
       const palletData = await palletDataService.compilePalletData(palletId);
 
-      this.logger.info('Pallet data compiled via API', {
+      logger.info('Pallet data compiled via API', {
         palletId,
         userId: req.user?.id
       });
@@ -566,7 +812,7 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to compile pallet data via API', {
+      logger.error('Failed to compile pallet data via API', {
         error: error.message,
         palletId: req.params.id,
         userId: req.user?.id
@@ -606,7 +852,7 @@ class PalletController {
         });
       }
 
-      this.logger.info('Pallet summary retrieved via API', {
+      logger.info('Pallet summary retrieved via API', {
         palletId,
         userId: req.user?.id
       });
@@ -617,7 +863,7 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to get pallet summary via API', {
+      logger.error('Failed to get pallet summary via API', {
         error: error.message,
         palletId: req.params.id,
         userId: req.user?.id
@@ -641,7 +887,7 @@ class PalletController {
       
       const statistics = await palletGenerationService.getGenerationStatistics();
 
-      this.logger.info('Automatic pallet generation triggered via API', {
+      logger.info('Automatic pallet generation triggered via API', {
         userId: req.user?.id
       });
 
@@ -654,7 +900,7 @@ class PalletController {
       });
 
     } catch (error) {
-      this.logger.error('Failed to trigger automatic pallet generation via API', {
+      logger.error('Failed to trigger automatic pallet generation via API', {
         error: error.message,
         userId: req.user?.id
       });
@@ -672,7 +918,110 @@ class PalletController {
    * DELETE /api/v1/pallets/:id/panels/:panelId
    */
   async removePanelFromPalletById(req, res) {
-    return this.removePanelFromPallet(req, res);
+    // Verify service is available before proceeding
+    if (typeof palletGenerationService === 'undefined' || palletGenerationService === null) {
+      logger.error('palletGenerationService is undefined in removePanelFromPalletById', {
+        palletId: req.params?.id,
+        panelId: req.params?.panelId
+      });
+      return res.status(500).json({
+        success: false,
+        message: 'Pallet generation service is not available. Server may need to be restarted.',
+        code: 'SERVICE_UNAVAILABLE',
+        details: 'The palletGenerationService module failed to load. Please restart the backend server.'
+      });
+    }
+
+    // Use getter function to safely retrieve the method reference
+    const method = getRemovePanelFromPalletMethod();
+    if (!method) {
+      logger.error('removePanelFromPalletMethod not available via getter', {
+        palletId: req.params?.id,
+        panelId: req.params?.panelId,
+        serviceExists: !!palletGenerationService,
+        serviceType: typeof palletGenerationService,
+        methodReferenceExists: !!removePanelFromPalletMethod,
+        hasMethod: palletGenerationService ? typeof palletGenerationService.removePanelFromPallet : 'N/A'
+      });
+      return res.status(500).json({
+        success: false,
+        message: 'Remove panel method not available. Server may need to be restarted to load new method.',
+        code: 'METHOD_UNAVAILABLE',
+        details: 'The removePanelFromPallet method reference could not be retrieved. Please restart the server.'
+      });
+    }
+
+    // Call removePanelFromPallet directly instead of going through this.removePanelFromPallet
+    // to avoid any context issues
+    const { id, panelId } = req.params;
+    const palletId = parseInt(id);
+
+    if (isNaN(palletId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid pallet ID'
+      });
+    }
+
+    if (!panelId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Panel ID is required'
+      });
+    }
+
+    // Use the captured method reference directly
+    const removeMethod = getRemovePanelFromPalletMethod();
+    if (!removeMethod) {
+      logger.error('removePanelFromPalletMethod not available via getter in removePanelFromPalletById', {
+        palletId,
+        panelId,
+        serviceExists: !!palletGenerationService,
+        serviceType: typeof palletGenerationService,
+        methodReferenceExists: !!removePanelFromPalletMethod
+      });
+      return res.status(500).json({
+        success: false,
+        message: 'Remove panel method not available. Server may need to be restarted.',
+        code: 'METHOD_UNAVAILABLE',
+        details: 'The removePanelFromPallet method reference could not be retrieved.'
+      });
+    }
+
+    try {
+      await removeMethod({
+        palletId,
+        panelId: panelId, // UUID string
+        removedBy: req.user?.id || null
+      });
+
+      logger.info('Panel removed from pallet via API', {
+        palletId,
+        panelId,
+        userId: req.user?.id
+      });
+
+      return res.json({
+        success: true,
+        message: 'Panel removed from pallet successfully'
+      });
+    } catch (error) {
+      logger.error('Failed to remove panel from pallet via API', {
+        error: error.message,
+        errorCode: error.code,
+        errorDetail: error.details,
+        palletId,
+        panelId,
+        stack: error.stack
+      });
+
+      return res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to remove panel from pallet',
+        code: error.code || 'REMOVE_PANEL_FAILED',
+        details: error.details
+      });
+    }
   }
 
   /**

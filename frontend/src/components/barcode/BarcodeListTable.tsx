@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { PencilIcon, TrashIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline'
 import BarcodeStatusBadge from '../ui/BarcodeStatusBadge'
+import PanelHistoryModal from './PanelHistoryModal'
 import LoadingSpinner from '../ui/LoadingSpinner'
 import Button from '../ui/Button'
 
@@ -37,6 +38,7 @@ export default function BarcodeListTable({
 }: BarcodeListTableProps) {
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [historyBarcode, setHistoryBarcode] = useState<string | null>(null)
 
   // Filter barcodes
   const filteredBarcodes = barcodes.filter((barcode) => {
@@ -172,7 +174,13 @@ export default function BarcodeListTable({
                       #{barcode.sequenceNumber}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <BarcodeStatusBadge status={barcode.status} size="sm" />
+                      <button
+                        className="inline-flex items-center"
+                        onClick={() => setHistoryBarcode(barcode.barcode)}
+                        title="View scan history"
+                      >
+                        <BarcodeStatusBadge status={barcode.status} size="sm" />
+                      </button>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">
@@ -240,6 +248,14 @@ export default function BarcodeListTable({
           </div>
         )}
       </div>
+      {/* History Modal */}
+      {historyBarcode && (
+        <PanelHistoryModal
+          isOpen={!!historyBarcode}
+          barcode={historyBarcode}
+          onClose={() => setHistoryBarcode(null)}
+        />
+      )}
     </div>
   )
 }

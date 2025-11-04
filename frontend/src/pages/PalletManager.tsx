@@ -11,7 +11,10 @@ import {
   CubeIcon,
   PlusIcon,
   ArrowPathIcon,
-  QrCodeIcon
+  QrCodeIcon,
+  CheckCircleIcon,
+  XMarkIcon,
+  TrashIcon
 } from '@heroicons/react/24/outline';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -41,12 +44,16 @@ interface PalletInfo {
   palletNumber: string;
   moId: number;
   orderNumber: string;
-  panelCount: number;
-  totalWattage: number | null;
+  panelCount?: number;
+  currentPanelCount?: number;
+  capacity?: number;
+  maxCapacity?: number;
+  totalWattage?: number | null;
   averageWattage: number | null;
   qualityPassRate?: number;
   status: 'OPEN' | 'COMPLETE' | 'PROCESSING';
   completedAt?: string;
+  lastPanelAddedAt?: string;
 }
 
 export default function PalletManager() {
@@ -62,12 +69,58 @@ export default function PalletManager() {
   const [lastPalletAction, setLastPalletAction] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [showFinalInspection, setShowFinalInspection] = useState(false);
+  const [showRescanConfirm, setShowRescanConfirm] = useState(false);
+  const [rescanInfo, setRescanInfo] = useState<{
+    panel: { id: string; barcode: string };
+    previousGrade: 'A'|'B'|'F'|null;
+    previousNotes: string;
+    previousReasons: string[];
+    palletNumber: string;
+    previousPalletId: number | null;
+    isSamePallet: boolean;
+  } | null>(null);
+  const [finalPanel, setFinalPanel] = useState<{ id: string; barcode: string } | null>(null);
+  const [finalGrade, setFinalGrade] = useState<'A'|'B'|'F'|null>(null);
+  const [previousGrade, setPreviousGrade] = useState<'A'|'B'|'F'|null>(null);
+  const [finalNotes, setFinalNotes] = useState('');
+  const bCriteria = [
+    'Chipped or broken cells',
+    'Large gaps between cells/strings',
+    'More than 3 ribbons off-center',
+    'Missing or incorrect label'
+  ];
+  const fCriteria = [
+    'Many visual defects',
+    'Wattage outside ±3% labeled output',
+    'Frame damaged',
+    'J-box not installed correctly / potting gel leakage'
+  ];
+  const [selectedReasons, setSelectedReasons] = useState<string[]>([]);
+  
+  // Completed pallets state
+  const [completedPallets, setCompletedPallets] = useState<any[]>([]);
+  const [isLoadingCompletedPallets, setIsLoadingCompletedPallets] = useState(false);
+  const [showClosePalletModal, setShowClosePalletModal] = useState(false);
+  const [palletToClose, setPalletToClose] = useState<PalletInfo | null>(null);
+  const [closeStatus, setCloseStatus] = useState<'FULL' | 'CLOSED'>('FULL');
+  const [closeNotes, setCloseNotes] = useState('');
+  const [removingPanel, setRemovingPanel] = useState<string | null>(null);
+  const [showAddPanelToClosed, setShowAddPanelToClosed] = useState(false);
+  const [palletToEdit, setPalletToEdit] = useState<PalletInfo | null>(null);
 
   // Load current pallet information
   const loadPalletInfo = useCallback(async () => {
     try {
       setIsLoadingPallet(true);
       const token = getAccessToken();
+      
+      if (!token) {
+        console.warn('No access token available for pallet info request');
+        setPalletInfo(null);
+        return;
+      }
+      
       const response = await fetch('/api/v1/pallets/current', {
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -77,12 +130,24 @@ export default function PalletManager() {
       
       if (response.ok) {
         const data = await response.json();
-        setPalletInfo(data.data);
+        // Map backend fields to frontend format
+        const palletData = data.data;
+        setPalletInfo({
+          ...palletData,
+          panelCount: palletData.currentPanelCount || palletData.panelCount || 0,
+          maxCapacity: palletData.capacity || palletData.maxCapacity || 25,
+          lastPanelAddedAt: palletData.lastPanelAddedAt
+        });
       } else if (response.status === 404) {
         setPalletInfo(null); // No current pallet
+      } else if (response.status === 401) {
+        // Token expired or invalid - don't show error, just set to null
+        console.warn('Authentication failed for pallet info request');
+        setPalletInfo(null);
       }
     } catch (error) {
       console.error('Failed to load pallet info:', error);
+      setPalletInfo(null);
     } finally {
       setIsLoadingPallet(false);
     }
@@ -127,8 +192,26 @@ export default function PalletManager() {
         const data = await response.json();
         setLastPalletAction(`Pallet sheet generated: ${data.data.palletNumber}`);
         
-        // Download the sheet
-        window.open(`/api/v1/pallets/${palletId}/sheet/download`, '_blank');
+        // Download the sheet using GET endpoint with authentication
+        const downloadUrl = `/api/v1/pallets/${palletId}/sheet`;
+        const downloadResponse = await fetch(downloadUrl, {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
+        
+        if (downloadResponse.ok) {
+          const blob = await downloadResponse.blob();
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `pallet-${data.data.palletNumber}-sheet.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          window.URL.revokeObjectURL(url);
+          document.body.removeChild(a);
+        }
       }
     } catch (error) {
       console.error('Failed to generate pallet sheet:', error);
@@ -139,7 +222,7 @@ export default function PalletManager() {
   }, []);
 
   // Create manual pallet
-  const createManualPallet = useCallback(async (moId: number, capacity: number) => {
+  const createManualPallet = useCallback(async (moId: number, capacity: number, quantity?: number) => {
     try {
       const token = getAccessToken();
       const response = await fetch('/api/v1/pallets', {
@@ -151,23 +234,33 @@ export default function PalletManager() {
         body: JSON.stringify({
           moId,
           manual: true,
-          capacity
+          capacity,
+          quantity: quantity || capacity
         })
       });
       
+      const data = await response.json();
+      
       if (response.ok) {
-        const data = await response.json();
         setLastPalletAction(`Manual pallet created: ${data.data.palletNumber}`);
         setShowManualPalletModal(false);
         loadPalletInfo(); // Refresh pallet info
+      } else {
+        // Handle error response
+        const errorMessage = data.message || data.error || 'Failed to create manual pallet';
+        console.error('Failed to create manual pallet:', errorMessage, data);
+        setLastPalletAction(`❌ Error: ${errorMessage}`);
+        alert(`Failed to create pallet: ${errorMessage}`);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to create manual pallet:', error);
-      setLastPalletAction('Failed to create manual pallet');
+      const errorMessage = error.message || 'Failed to create manual pallet';
+      setLastPalletAction(`❌ Error: ${errorMessage}`);
+      alert(`Failed to create pallet: ${errorMessage}`);
     }
   }, [loadPalletInfo]);
 
-  // Handle barcode scan - add panel to current pallet
+  // Handle barcode scan - add panel to current pallet (with rescan logic)
   const handlePanelScan = useCallback(async (barcode: string) => {
     if (!palletInfo) {
       setScanError('No active pallet. Please create a pallet first.');
@@ -194,35 +287,109 @@ export default function PalletManager() {
       const panelData = await panelResponse.json();
       const panel = panelData.data;
       
-      // Check if panel status is COMPLETED
-      if (panel.status !== 'COMPLETED') {
+      // Check if panel has completed final inspection
+      const finalCompleted = (
+        panel.status === 'COMPLETED' ||
+        !!panel.station_4_completed_at ||
+        (panel.current_station_id === 4 && !!panel.station_3_completed_at)
+      );
+      if (!finalCompleted) {
         setScanError(`Panel ${barcode} must complete Station 4 inspection first (current status: ${panel.status})`);
         return;
       }
       
-      // Check if panel type matches pallet type
-      // This will be validated by the database trigger, but we can pre-check
+      // RESCAN LOGIC: Check if panel is already on a pallet
+      let isRescan = false;
+      let existingPalletInfo = null;
+      let previousGrade = null;
+      let previousNotes = null;
+      let previousReasons: string[] = [];
       
-      // Add panel to pallet
-      const addResponse = await fetch(`/api/v1/pallets/${palletInfo.id}/panels`, {
-        method: 'POST',
+      try {
+        // Check if panel is already assigned to a pallet
+        const assignmentResponse = await fetch(`/api/v1/panels/${barcode}/assignment`, {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          panelId: panel.id,
-          panelBarcode: barcode
-        })
-      });
-      
-      if (!addResponse.ok) {
-        const errorData = await addResponse.json();
-        throw new Error(errorData.error || 'Failed to add panel to pallet');
+          }
+        });
+        
+        if (assignmentResponse.ok) {
+          const assignmentData = await assignmentResponse.json();
+          existingPalletInfo = assignmentData.data;
+          
+          if (existingPalletInfo) {
+            isRescan = true;
+            
+            // Use camelCase field names from API response
+            const existingPalletId = existingPalletInfo.palletId || existingPalletInfo.pallet_id;
+            const existingPalletNumber = existingPalletInfo.palletNumber || existingPalletInfo.pallet_number;
+            const isSamePallet = existingPalletId === palletInfo.id;
+            
+            // Try to fetch previous final visual inspection data
+            if (token) {
+              try {
+                const auditResponse = await fetch(`/api/v1/panels/final-visual/audit/${barcode}`, {
+                  headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                  }
+                });
+                
+                if (auditResponse.ok) {
+                  const auditData = await auditResponse.json();
+                  if (auditData.data) {
+                    previousGrade = auditData.data.grade;
+                    previousNotes = auditData.data.notes;
+                    previousReasons = auditData.data.reasons || [];
+                  }
+                } else if (auditResponse.status === 404) {
+                  // No previous audit record - that's fine
+                  console.log('No previous final visual inspection record found');
+                } else {
+                  // Other error - log but don't block
+                  console.warn('Failed to fetch audit data:', auditResponse.status);
+                }
+              } catch (auditErr) {
+                // Network error - log but don't block
+                console.warn('Failed to fetch audit data:', auditErr);
+              }
+            }
+            
+            // Show rescan confirmation modal instead of immediately opening inspection
+            setRescanInfo({
+              panel: { id: panel.id, barcode },
+              previousGrade: previousGrade || null,
+              previousNotes: previousNotes || '',
+              previousReasons: previousReasons || [],
+              palletNumber: existingPalletNumber || 'Unknown',
+              previousPalletId: existingPalletId || null,
+              isSamePallet
+            });
+            setShowRescanConfirm(true);
+            setIsScanning(false);
+            return; // Don't proceed to final inspection modal yet
+          }
+        } else if (assignmentResponse.status === 404) {
+          // Panel is not on any pallet - this is fine, proceed normally
+          console.log('Panel not on any pallet, proceeding with fresh inspection');
+        } else {
+          // Other error - log but don't block
+          const errorData = await assignmentResponse.json().catch(() => ({}));
+          console.warn('Assignment check returned non-404 error:', assignmentResponse.status, errorData);
+        }
+      } catch (assignmentErr) {
+        // Network error or other exception - log but proceed normally
+        console.warn('Failed to check panel assignment:', assignmentErr);
       }
       
-      setLastPalletAction(`✅ Panel ${barcode} added to pallet ${palletInfo.palletNumber}`);
-      loadPalletInfo(); // Refresh pallet info to show updated count
+      // No rescan - open Final Inspection modal directly
+      setFinalPanel({ id: panel.id, barcode });
+      setPreviousGrade(null);
+      setFinalGrade(null);
+      setFinalNotes('');
+      setSelectedReasons([]);
+      setShowFinalInspection(true);
     } catch (error: any) {
       console.error('Failed to add panel to pallet:', error);
       setScanError(error.message || 'Failed to add panel to pallet');
@@ -232,10 +399,203 @@ export default function PalletManager() {
     }
   }, [palletInfo, loadPalletInfo]);
 
+  // Load completed pallets for the current MO
+  const loadCompletedPallets = useCallback(async (moId: number) => {
+    try {
+      setIsLoadingCompletedPallets(true);
+      const token = getAccessToken();
+      
+      if (!token) {
+        return;
+      }
+      
+      const response = await fetch(`/api/v1/pallets/mo/${moId}`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        // Filter to show only FULL, CLOSED, or SHIPPED pallets
+        const completed = data.data.pallets.filter((p: any) => 
+          ['FULL', 'CLOSED', 'SHIPPED'].includes(p.status)
+        );
+        setCompletedPallets(completed);
+      }
+    } catch (error) {
+      console.error('Failed to load completed pallets:', error);
+    } finally {
+      setIsLoadingCompletedPallets(false);
+    }
+  }, []);
+
+  // Remove panel from pallet
+  const handleRemovePanel = useCallback(async (panelId: string, panelBarcode: string, palletId: number) => {
+    if (!confirm(`Remove panel ${panelBarcode} from this pallet?`)) {
+      return;
+    }
+    
+    try {
+      setRemovingPanel(panelId);
+      const token = getAccessToken();
+      if (!token) {
+        alert('Authentication required');
+        return;
+      }
+      
+      const response = await fetch(`/api/v1/pallets/${palletId}/panels/${panelId}`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      
+      if (response.ok) {
+        setLastPalletAction(`✅ Panel ${panelBarcode} removed from pallet`);
+        // Reload pallet data
+        await loadPalletData(palletId);
+        if (palletInfo?.id === palletId) {
+          await loadPalletInfo();
+        }
+        if (palletInfo?.moId) {
+          await loadCompletedPallets(palletInfo.moId);
+        }
+      } else {
+        const errorData = await response.json();
+        alert(`Failed to remove panel: ${errorData.message || 'Unknown error'}`);
+      }
+    } catch (error: any) {
+      console.error('Failed to remove panel:', error);
+      alert(`Failed to remove panel: ${error.message}`);
+    } finally {
+      setRemovingPanel(null);
+    }
+  }, [loadPalletData, loadPalletInfo, loadCompletedPallets, palletInfo]);
+
+  // Add panel to closed pallet
+  const handleAddPanelToClosedPallet = useCallback(async (barcode: string) => {
+    if (!palletToEdit) return;
+    
+    try {
+      setIsScanning(true);
+      const token = getAccessToken();
+      if (!token) {
+        alert('Authentication required');
+        return;
+      }
+      
+      // Get panel by barcode
+      const panelResponse = await fetch(`/api/v1/panels/${barcode}`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      
+      if (!panelResponse.ok) {
+        throw new Error('Panel not found');
+      }
+      
+      const panelData = await panelResponse.json();
+      const panel = panelData.data;
+      
+      // Check if panel is ready for pallet
+      if (panel.status !== 'COMPLETED' && !panel.station_4_completed_at) {
+        throw new Error('Panel must be completed at Station 4 before adding to pallet');
+      }
+      
+      // Add panel to pallet
+      const addResponse = await fetch(`/api/v1/pallets/${palletToEdit.id}/panels`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          panelId: panel.id,
+          panelBarcode: barcode,
+          finalGrade: 'A' // Default grade when adding to existing pallet
+        })
+      });
+      
+      if (addResponse.ok) {
+        setLastPalletAction(`✅ Panel ${barcode} added to pallet ${palletToEdit.palletNumber}`);
+        await loadPalletData(palletToEdit.id);
+        if (palletInfo?.id === palletToEdit.id) {
+          await loadPalletInfo();
+        }
+        if (palletInfo?.moId) {
+          await loadCompletedPallets(palletInfo.moId);
+        }
+      } else {
+        const errorData = await addResponse.json();
+        throw new Error(errorData.message || 'Failed to add panel to pallet');
+      }
+    } catch (error: any) {
+      console.error('Failed to add panel to closed pallet:', error);
+      setScanError(error.message || 'Failed to add panel to pallet');
+      setLastPalletAction(`❌ ${error.message || 'Failed to add panel'}`);
+    } finally {
+      setIsScanning(false);
+    }
+  }, [palletToEdit, loadPalletData, loadPalletInfo, loadCompletedPallets, palletInfo]);
+
+  // Close pallet manually
+  const handleClosePallet = useCallback(async () => {
+    if (!palletToClose) return;
+    
+    try {
+      const token = getAccessToken();
+      if (!token) {
+        alert('Authentication required');
+        return;
+      }
+      
+      const response = await fetch(`/api/v1/pallets/${palletToClose.id}/status`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          status: closeStatus,
+          notes: closeNotes
+        })
+      });
+      
+      if (response.ok) {
+        setLastPalletAction(`✅ Pallet ${palletToClose.palletNumber} marked as ${closeStatus}`);
+        setShowClosePalletModal(false);
+        setPalletToClose(null);
+        setCloseNotes('');
+        await loadPalletInfo();
+        if (palletInfo?.moId) {
+          await loadCompletedPallets(palletInfo.moId);
+        }
+      } else {
+        const errorData = await response.json();
+        alert(`Failed to close pallet: ${errorData.message || 'Unknown error'}`);
+      }
+    } catch (error: any) {
+      console.error('Failed to close pallet:', error);
+      alert(`Failed to close pallet: ${error.message}`);
+    }
+  }, [palletToClose, closeStatus, closeNotes, loadPalletInfo, loadCompletedPallets, palletInfo]);
+
   // Load pallet info on component mount
   useEffect(() => {
     loadPalletInfo();
   }, [loadPalletInfo]);
+
+  // Load completed pallets when pallet info changes
+  useEffect(() => {
+    if (palletInfo?.moId) {
+      loadCompletedPallets(palletInfo.moId);
+    }
+  }, [palletInfo?.moId, loadCompletedPallets]);
 
   // Auto-refresh pallet info every 30 seconds
   useEffect(() => {
@@ -294,14 +654,15 @@ export default function PalletManager() {
           
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
             <p className="text-sm text-blue-800">
-              <strong>Active Pallet:</strong> {palletInfo.palletNumber} ({palletInfo.panelCount} / 25-26 panels)
+              <strong>Active Pallet:</strong> {palletInfo.palletNumber} ({palletInfo.panelCount || 0} / {palletInfo.maxCapacity || 25} panels)
             </p>
           </div>
 
           <BarcodeScanner
-            onScan={handlePanelScan}
-            disabled={isScanning}
-            placeholder="Scan panel barcode to add to pallet..."
+            onScanSuccess={handlePanelScan}
+            onManualEntry={handlePanelScan}
+            onScanError={(msg)=> setScanError(msg)}
+            className=""
           />
 
           {scanError && (
@@ -313,9 +674,9 @@ export default function PalletManager() {
       )}
 
       {/* Current Pallet Dashboard */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 gap-6">
         {/* Current Pallet Status */}
-        <Card className="p-6 xl:col-span-2">
+        <Card className="p-6">
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-xl font-semibold text-gray-900">Current Pallet</h2>
             <div className="flex gap-2">
@@ -341,7 +702,7 @@ export default function PalletManager() {
           {palletInfo ? (
             <div className="space-y-6">
               {/* Pallet Overview */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-6">
                 <div className="text-center p-4 bg-gray-50 rounded-lg">
                   <p className="text-xs text-gray-600 uppercase tracking-wide mb-1">Pallet Number</p>
                   <p className="text-lg font-bold text-gray-900">{palletInfo.palletNumber}</p>
@@ -352,13 +713,7 @@ export default function PalletManager() {
                 </div>
                 <div className="text-center p-4 bg-green-50 rounded-lg">
                   <p className="text-xs text-gray-600 uppercase tracking-wide mb-1">Panel Count</p>
-                  <p className="text-lg font-bold text-green-900">{palletInfo.panelCount} / 25-26</p>
-                </div>
-                <div className="text-center p-4 bg-purple-50 rounded-lg">
-                  <p className="text-xs text-gray-600 uppercase tracking-wide mb-1">Total Wattage</p>
-                  <p className="text-lg font-bold text-purple-900">
-                    {palletInfo.totalWattage ? palletInfo.totalWattage.toFixed(1) : '0.0'}W
-                  </p>
+                  <p className="text-lg font-bold text-green-900">{palletInfo.panelCount || 0} / {palletInfo.maxCapacity || 25}</p>
                 </div>
               </div>
               
@@ -381,6 +736,19 @@ export default function PalletManager() {
                   <PrinterIcon className="h-5 w-5 mr-2" />
                   {isGeneratingSheet ? 'Generating...' : 'Generate Pallet Sheet'}
                 </Button>
+                {palletInfo.status === 'OPEN' && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setPalletToClose(palletInfo);
+                      setShowClosePalletModal(true);
+                    }}
+                    className="flex-1 min-w-[180px]"
+                  >
+                    <CheckCircleIcon className="h-5 w-5 mr-2" />
+                    Close Pallet
+                  </Button>
+                )}
               </div>
             </div>
           ) : (
@@ -398,51 +766,96 @@ export default function PalletManager() {
             </div>
           )}
         </Card>
+      </div>
 
-        {/* Pallet Statistics */}
+
+      {/* Completed Pallets Section */}
+      {palletInfo?.moId && (
         <Card className="p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Pallet Statistics</h3>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Status</span>
-              <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                palletInfo?.status === 'COMPLETE' 
+          <div className="flex items-center justify-between mb-6">
+            <h2 className="text-xl font-semibold text-gray-900">Completed Pallets for Order {palletInfo.orderNumber}</h2>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => palletInfo.moId && loadCompletedPallets(palletInfo.moId)}
+              disabled={isLoadingCompletedPallets}
+            >
+              <ArrowPathIcon className={`h-4 w-4 ${isLoadingCompletedPallets ? 'animate-spin' : ''}`} />
+            </Button>
+          </div>
+          
+          {isLoadingCompletedPallets ? (
+            <div className="text-center py-8">
+              <LoadingSpinner />
+            </div>
+          ) : completedPallets.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-sm">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="text-left p-3 font-semibold text-gray-700">Pallet Number</th>
+                    <th className="text-left p-3 font-semibold text-gray-700">Status</th>
+                    <th className="text-left p-3 font-semibold text-gray-700">Panels</th>
+                    <th className="text-left p-3 font-semibold text-gray-700">Total Wattage</th>
+                    <th className="text-left p-3 font-semibold text-gray-700">Completed</th>
+                    <th className="text-left p-3 font-semibold text-gray-700">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {completedPallets.map((pallet: any) => (
+                    <tr key={pallet.id} className="hover:bg-gray-50">
+                      <td className="p-3 font-mono font-medium">{pallet.palletNumber}</td>
+                      <td className="p-3">
+                        <span className={`px-2 py-1 rounded text-xs font-semibold ${
+                          pallet.status === 'FULL' 
                   ? 'bg-green-100 text-green-800' 
-                  : palletInfo?.status === 'OPEN'
+                            : pallet.status === 'CLOSED'
                   ? 'bg-blue-100 text-blue-800'
                   : 'bg-gray-100 text-gray-800'
               }`}>
-                {palletInfo?.status || 'NO PALLET'}
+                          {pallet.status}
               </span>
+                      </td>
+                      <td className="p-3">{pallet.currentPanelCount} / {pallet.maxCapacity}</td>
+                      <td className="p-3">{pallet.totalWattage ? `${Math.round(pallet.totalWattage)}W` : 'N/A'}</td>
+                      <td className="p-3">
+                        {pallet.completedAt 
+                          ? new Date(pallet.completedAt).toLocaleString()
+                          : 'N/A'}
+                      </td>
+                      <td className="p-3">
+                        <div className="flex gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => loadPalletData(pallet.id)}
+                          >
+                            <DocumentTextIcon className="h-4 w-4 mr-1" />
+                            View
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => generatePalletSheet(pallet.id)}
+                            disabled={isGeneratingSheet}
+                          >
+                            <PrinterIcon className="h-4 w-4 mr-1" />
+                            Sheet
+                          </Button>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Panel Count</span>
-              <span className="font-semibold text-lg">{palletInfo?.panelCount || 0}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Average Wattage</span>
-              <span className="font-semibold text-lg">
-                {palletInfo?.averageWattage ? palletInfo.averageWattage.toFixed(1) : 'N/A'}W
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Quality Pass Rate</span>
-              <span className="font-semibold text-lg">
-                {palletInfo?.qualityPassRate ? palletInfo.qualityPassRate.toFixed(1) : 'N/A'}%
-              </span>
-            </div>
-            {palletInfo?.completedAt && (
-              <div className="pt-3 border-t">
-                <span className="text-xs text-gray-600">Completed</span>
-                <p className="text-sm font-medium">
-                  {new Date(palletInfo.completedAt).toLocaleString()}
-                </p>
+          ) : (
+            <div className="text-center py-8 text-gray-500">
+              No completed pallets found for this manufacturing order
               </div>
             )}
-          </div>
         </Card>
-      </div>
-
+      )}
 
       {/* Help Section */}
       <Card className="p-6 bg-blue-50 border-blue-200">
@@ -451,20 +864,173 @@ export default function PalletManager() {
           <div>
             <h3 className="font-semibold text-blue-900 mb-2">About Pallet Management</h3>
             <div className="text-sm text-blue-800 space-y-1">
-              <p>• Pallets are automatically created when panels pass Station 4 inspection</p>
               <p>• You can manually create pallets for specific manufacturing orders</p>
-              <p>• Each pallet holds 25 (72-cell) or 26 (144-cell) panels</p>
+              <p>• Each pallet has a maximum capacity based on panel type</p>
+              <p>• Close pallets manually when ready for shipping (even if not full)</p>
               <p>• Pallet sheets can be generated for shipping documentation</p>
               <p>• Only panels with COMPLETED status can be added to pallets</p>
+              <p>• View all completed pallets for the current manufacturing order below</p>
             </div>
           </div>
         </div>
       </Card>
 
+      {/* Close Pallet Modal */}
+      <Modal
+        isOpen={showClosePalletModal}
+        onClose={() => {
+          setShowClosePalletModal(false);
+          setPalletToClose(null);
+          setCloseNotes('');
+        }}
+        title="Close Pallet"
+        size="md"
+      >
+        {palletToClose && (
+          <div className="space-y-6">
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <p className="text-sm text-blue-800">
+                <strong>Pallet:</strong> {palletToClose.palletNumber}<br />
+                <strong>Current Panels:</strong> {palletToClose.panelCount || 0} / {palletToClose.maxCapacity || 25}
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Status *
+              </label>
+              <div className="space-y-2">
+                <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+                  <input
+                    type="radio"
+                    name="closeStatus"
+                    value="FULL"
+                    checked={closeStatus === 'FULL'}
+                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'CLOSED')}
+                    className="mr-3"
+                  />
+                  <div>
+                    <div className="font-medium">FULL</div>
+                    <div className="text-xs text-gray-500">Pallet is at capacity and ready for shipping</div>
+                  </div>
+                </label>
+                <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+                  <input
+                    type="radio"
+                    name="closeStatus"
+                    value="CLOSED"
+                    checked={closeStatus === 'CLOSED'}
+                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'CLOSED')}
+                    className="mr-3"
+                  />
+                  <div>
+                    <div className="font-medium">CLOSED</div>
+                    <div className="text-xs text-gray-500">Partial pallet - ready for shipping</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Notes (Optional)
+              </label>
+              <textarea
+                value={closeNotes}
+                onChange={(e) => setCloseNotes(e.target.value)}
+                rows={3}
+                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Add any notes about closing this pallet..."
+              />
+            </div>
+
+            <div className="flex gap-3 pt-4 border-t">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShowClosePalletModal(false);
+                  setPalletToClose(null);
+                  setCloseNotes('');
+                }}
+                className="flex-1"
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                onClick={handleClosePallet}
+                className="flex-1"
+              >
+                <CheckCircleIcon className="h-5 w-5 mr-2" />
+                Close Pallet
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Add Panel to Closed Pallet Modal */}
+      <Modal
+        isOpen={showAddPanelToClosed}
+        onClose={() => {
+          setShowAddPanelToClosed(false);
+          setPalletToEdit(null);
+          setScanError(null);
+        }}
+        title={`Add Panel to Pallet ${palletToEdit?.palletNumber}`}
+        size="md"
+      >
+        {palletToEdit && (
+          <div className="space-y-6">
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <p className="text-sm text-blue-800">
+                <strong>Pallet:</strong> {palletToEdit.palletNumber}<br />
+                <strong>Status:</strong> {palletToEdit.status}<br />
+                <strong>Current Panels:</strong> {palletToEdit.panelCount || 0} / {palletToEdit.maxCapacity || 25}
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Scan or Enter Panel Barcode
+              </label>
+              <BarcodeScanner
+                onScanSuccess={handleAddPanelToClosedPallet}
+                onManualEntry={handleAddPanelToClosedPallet}
+                onScanError={(msg) => setScanError(msg)}
+                className=""
+              />
+              {scanError && (
+                <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-lg">
+                  <p className="text-sm text-red-800">⚠️ {scanError}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-3 pt-4 border-t">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShowAddPanelToClosed(false);
+                  setPalletToEdit(null);
+                  setScanError(null);
+                }}
+                className="flex-1"
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Pallet Details Modal */}
       <Modal
         isOpen={showPalletModal}
-        onClose={() => setShowPalletModal(false)}
+        onClose={() => {
+          setShowPalletModal(false);
+          setPalletToEdit(null);
+        }}
         title="Pallet Details"
         size="lg"
       >
@@ -483,24 +1049,53 @@ export default function PalletManager() {
                 <p className="text-sm text-gray-600 mb-1">Total Panels</p>
                 <p className="font-bold text-lg text-blue-900">{palletData.aggregatedData?.totalPanels}</p>
               </div>
-              <div className="p-4 bg-purple-50 rounded-lg">
-                <p className="text-sm text-gray-600 mb-1">Total Wattage</p>
-                <p className="font-bold text-lg text-purple-900">
-                  {palletData.aggregatedData?.wattageStats?.total?.toFixed(1)}W
-                </p>
-              </div>
+
             </div>
             
             <div className="border-t pt-4">
-              <h4 className="font-semibold text-gray-900 mb-3">Panel Data</h4>
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="font-semibold text-gray-900">Panel Data</h4>
+                {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') && 
+                 (palletData.palletInfo?.status !== 'SHIPPED') &&
+                 ((palletData.aggregatedData?.totalPanels || 0) < (palletData.palletInfo?.maxCapacity || 25)) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      // Close the details modal first to avoid z-index issues
+                      setShowPalletModal(false);
+                      setPalletToEdit({
+                        id: palletData.palletInfo.id,
+                        palletNumber: palletData.palletInfo.palletNumber,
+                        moId: palletData.palletInfo.moId,
+                        orderNumber: palletData.palletInfo.orderNumber || '',
+                        panelCount: palletData.aggregatedData?.totalPanels || 0,
+                        maxCapacity: palletData.palletInfo.maxCapacity || 25,
+                        status: palletData.palletInfo.status,
+                        averageWattage: null
+                      });
+                      // Small delay to ensure modal closes before opening new one
+                      setTimeout(() => {
+                        setShowAddPanelToClosed(true);
+                      }, 100);
+                    }}
+                  >
+                    <PlusIcon className="h-4 w-4 mr-1" />
+                    Add Panel
+                  </Button>
+                )}
+              </div>
               <div className="max-h-96 overflow-y-auto border rounded-lg">
                 <table className="min-w-full text-sm">
                   <thead className="bg-gray-50 sticky top-0">
                     <tr className="border-b">
                       <th className="text-left p-3 font-semibold">Position</th>
                       <th className="text-left p-3 font-semibold">Barcode</th>
+                      <th className="text-left p-3 font-semibold">Grade</th>
                       <th className="text-left p-3 font-semibold">Wattage</th>
-                      <th className="text-left p-3 font-semibold">Status</th>
+                      {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') && (
+                        <th className="text-left p-3 font-semibold">Actions</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -508,16 +1103,31 @@ export default function PalletManager() {
                       <tr key={index} className="border-b hover:bg-gray-50">
                         <td className="p-3 font-medium">{panel.position}</td>
                         <td className="p-3 font-mono text-xs">{panel.panel_barcode}</td>
-                        <td className="p-3 font-semibold">{panel.panel_wattage}W</td>
                         <td className="p-3">
                           <span className={`px-2 py-1 rounded text-xs font-semibold ${
-                            panel.quality_status === 'PASSED' 
+                            panel.final_grade === 'A' 
                               ? 'bg-green-100 text-green-800' 
+                              : panel.final_grade === 'B'
+                              ? 'bg-yellow-100 text-yellow-800'
                               : 'bg-red-100 text-red-800'
                           }`}>
-                            {panel.quality_status}
+                            {panel.final_grade || 'A'}
                           </span>
                         </td>
+                        <td className="p-3 font-semibold">{panel.panel_wattage ? `${panel.panel_wattage}W` : 'N/A'}</td>
+                        {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') && (
+                          <td className="p-3">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleRemovePanel(panel.panel_id, panel.panel_barcode, palletData.palletInfo.id)}
+                              disabled={removingPanel === panel.panel_id}
+                              className="text-red-600 hover:text-red-800"
+                            >
+                              <TrashIcon className="h-4 w-4" />
+                            </Button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -528,7 +1138,10 @@ export default function PalletManager() {
             <div className="flex gap-3 pt-4 border-t">
               <Button
                 variant="outline"
-                onClick={() => setShowPalletModal(false)}
+                onClick={() => {
+                  setShowPalletModal(false);
+                  setPalletToEdit(null);
+                }}
                 className="flex-1"
               >
                 Close
@@ -553,6 +1166,356 @@ export default function PalletManager() {
         )}
       </Modal>
 
+      {/* Rescan Confirmation Modal */}
+      <Modal
+        isOpen={showRescanConfirm}
+        onClose={() => {
+          setShowRescanConfirm(false);
+          setRescanInfo(null);
+          setIsScanning(false);
+        }}
+        title="Panel Rescan Confirmation"
+        size="md"
+      >
+        {rescanInfo ? (
+          <div className="space-y-4">
+            <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+              <div className="flex items-start gap-3">
+                <InformationCircleIcon className="h-6 w-6 text-yellow-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="font-semibold text-yellow-900 mb-2">This panel has already been graded</h3>
+                  <p className="text-sm text-yellow-800">
+                    Panel <span className="font-mono font-semibold">{rescanInfo.panel.barcode}</span> is currently on pallet <span className="font-semibold">{rescanInfo.palletNumber}</span>.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {rescanInfo.previousGrade && (
+              <div className="p-3 bg-gray-50 border border-gray-200 rounded">
+                <div className="text-sm">
+                  <span className="font-medium text-gray-700">Previous Grade: </span>
+                  <span className={`font-semibold ${
+                    rescanInfo.previousGrade === 'A' ? 'text-green-600' :
+                    rescanInfo.previousGrade === 'B' ? 'text-yellow-600' :
+                    'text-red-600'
+                  }`}>
+                    {rescanInfo.previousGrade}
+                  </span>
+                  {rescanInfo.previousNotes && (
+                    <div className="mt-2">
+                      <span className="font-medium text-gray-700">Previous Notes: </span>
+                      <p className="text-gray-600 mt-1">{rescanInfo.previousNotes}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded">
+              <p className="text-sm text-blue-800">
+                {rescanInfo.isSamePallet ? (
+                  <>You are about to re-grade this panel for the same pallet. The panel will be removed from the pallet and you can assign a new grade.</>
+                ) : (
+                  <>You are about to remove this panel from pallet <span className="font-semibold">{rescanInfo.palletNumber}</span> and re-grade it for pallet <span className="font-semibold">{palletInfo?.palletNumber}</span>.</>
+                )}
+              </p>
+            </div>
+
+            <div className="flex gap-3 pt-2 border-t">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => {
+                  setShowRescanConfirm(false);
+                  setRescanInfo(null);
+                  setIsScanning(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                className="flex-1"
+                onClick={async () => {
+                  // Proceed to final inspection modal
+                  if (!rescanInfo || !palletInfo) return;
+                  
+                  const token = getAccessToken();
+                  if (!token) {
+                    setScanError('Authentication required');
+                    setShowRescanConfirm(false);
+                    return;
+                  }
+
+                  try {
+                    // If on different pallet, remove it first
+                    if (!rescanInfo.isSamePallet && rescanInfo.previousPalletId) {
+                      try {
+                        const removeResponse = await fetch(`/api/v1/pallets/${rescanInfo.previousPalletId}/panels/${rescanInfo.panel.id}`, {
+                          method: 'DELETE',
+                          headers: {
+                            'Authorization': `Bearer ${token}`,
+                            'Content-Type': 'application/json'
+                          }
+                        });
+                        
+                        if (!removeResponse.ok) {
+                          const errorData = await removeResponse.json().catch(() => ({}));
+                          throw new Error(errorData.error || errorData.message || 'Failed to remove panel from previous pallet');
+                        }
+                        
+                        setLastPalletAction(`ℹ️ Panel ${rescanInfo.panel.barcode} removed from pallet ${rescanInfo.palletNumber}`);
+                      } catch (removeErr: any) {
+                        console.error('Failed to remove from previous pallet:', removeErr);
+                        setScanError(`Failed to remove panel from previous pallet: ${removeErr.message}`);
+                        setShowRescanConfirm(false);
+                        return;
+                      }
+                    }
+                    
+                    // Open final inspection modal
+                    setFinalPanel(rescanInfo.panel);
+                    setPreviousGrade(rescanInfo.previousGrade);
+                    setFinalGrade(rescanInfo.previousGrade);
+                    setFinalNotes(rescanInfo.previousNotes);
+                    setSelectedReasons(rescanInfo.previousReasons);
+                    setShowRescanConfirm(false);
+                    setShowFinalInspection(true);
+                    setRescanInfo(null);
+                  } catch (error: any) {
+                    console.error('Failed to proceed with rescan:', error);
+                    setScanError(error.message || 'Failed to proceed with rescan');
+                    setShowRescanConfirm(false);
+                  }
+                }}
+              >
+                Proceed to Re-grade
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="py-10 text-center">
+            <LoadingSpinner />
+          </div>
+        )}
+      </Modal>
+
+      {/* Final Visual Inspection / Grading Modal */}
+      <Modal
+        isOpen={showFinalInspection}
+        onClose={() => setShowFinalInspection(false)}
+        title="Final Visual Inspection & Grading"
+        size="md"
+      >
+        {finalPanel ? (
+          <div className="space-y-5">
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded">
+              <p className="text-sm text-blue-900">
+                Panel <span className="font-mono font-semibold">{finalPanel.barcode}</span>
+              </p>
+              <p className="text-xs text-blue-800">Verify panel ID and labeling match the unit in hand.</p>
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="font-semibold text-gray-900">Visual Reminders</h4>
+              <ul className="list-disc pl-5 text-sm text-gray-700 space-y-1">
+                <li>Verification of panel ID and labeling</li>
+                <li>Wattage output value verification</li>
+                <li>Cell integrity</li>
+                <li>Frame inspection</li>
+                <li>Glass clean</li>
+                <li>Line/ribbon spacing</li>
+                <li>Busbar/insulation</li>
+                <li>J-box inspection</li>
+                <li>Lamination/backsheet</li>
+              </ul>
+            </div>
+
+            <div className="space-y-3">
+              <h4 className="font-semibold text-gray-900">Grade</h4>
+              <div className="flex items-center gap-4">
+                <label className="inline-flex items-center gap-2 text-sm">
+                  <input type="radio" name="final-grade" value="A" checked={finalGrade==='A'} onChange={() => { setFinalGrade('A'); setSelectedReasons([]); }} />
+                  <span>A — Acceptable, add to pallet</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm">
+                  <input type="radio" name="final-grade" value="B" checked={finalGrade==='B'} onChange={() => { setFinalGrade('B'); setSelectedReasons([]); }} />
+                  <span>B — Minor visual flaws; works</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm">
+                  <input type="radio" name="final-grade" value="F" checked={finalGrade==='F'} onChange={() => { setFinalGrade('F'); setSelectedReasons([]); }} />
+                  <span>F — Not acceptable for sale</span>
+                </label>
+              </div>
+            </div>
+
+            {(finalGrade==='B' || finalGrade==='F') && (
+              <div className="space-y-2">
+                <h4 className="font-semibold text-gray-900">Select reason(s)</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(finalGrade==='B' ? bCriteria : fCriteria).map((label) => (
+                    <label key={label} className="inline-flex items-center gap-2 text-sm bg-gray-50 border rounded px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedReasons.includes(label)}
+                        onChange={(e)=>{
+                          if (e.target.checked) setSelectedReasons([...selectedReasons, label]);
+                          else setSelectedReasons(selectedReasons.filter(r => r !== label));
+                        }}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+                {selectedReasons.length === 0 && (
+                  <p className="text-xs text-red-600">Select at least one reason.</p>
+                )}
+              </div>
+            )}
+
+            {(finalGrade==='B' || finalGrade==='F') && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Notes</label>
+                <textarea
+                  value={finalNotes}
+                  onChange={(e)=>setFinalNotes(e.target.value)}
+                  rows={4}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="Describe the visual defect(s) or reason for downgrade"
+                />
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-2 border-t">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => setShowFinalInspection(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                className="flex-1"
+                disabled={!finalGrade || ((finalGrade==='B'||finalGrade==='F') && (finalNotes.trim().length===0 || selectedReasons.length===0))}
+                onClick={async ()=>{
+                  if (!palletInfo || !finalPanel) return;
+                  const token = getAccessToken();
+                  try {
+                    // Check if panel is already on ANY pallet (for removal before re-grading)
+                    let isRescan = false;
+                    let wasOnPallet = false;
+                    let previousPalletId = null;
+                    
+                    try {
+                      const assignmentCheck = await fetch(`/api/v1/panels/${finalPanel.barcode}/assignment`, {
+                        headers: {
+                          'Authorization': `Bearer ${token}`,
+                          'Content-Type': 'application/json'
+                        }
+                      });
+                      
+                      if (assignmentCheck.ok) {
+                        const assignmentData = await assignmentCheck.json();
+                        const assignmentPalletId = assignmentData.data?.palletId || assignmentData.data?.pallet_id;
+                        if (assignmentData.data && assignmentPalletId) {
+                          wasOnPallet = true;
+                          previousPalletId = assignmentPalletId;
+                          isRescan = assignmentPalletId === palletInfo.id;
+                          
+                          // Always remove from pallet first (will re-add if grade is A)
+                          const removeResponse = await fetch(`/api/v1/pallets/${assignmentPalletId}/panels/${finalPanel.id}`, {
+                            method: 'DELETE',
+                            headers: {
+                              'Authorization': `Bearer ${token}`,
+                              'Content-Type': 'application/json'
+                            }
+                          });
+                          
+                          if (!removeResponse.ok) {
+                            const errorData = await removeResponse.json().catch(() => ({}));
+                            throw new Error(errorData.error || errorData.message || 'Failed to remove panel from pallet for re-grading');
+                          }
+                        }
+                      } else if (assignmentCheck.status === 404) {
+                        // Panel is not on any pallet - this is fine, proceed normally
+                        console.log('Panel not on any pallet, proceeding with fresh add');
+                      } else {
+                        // Other error - log but don't block
+                        const errorData = await assignmentCheck.json().catch(() => ({}));
+                        console.warn('Assignment check returned non-404 error:', assignmentCheck.status, errorData);
+                      }
+                    } catch (checkErr) {
+                      // Network error or other exception - log but proceed normally
+                      console.warn('Failed to check panel assignment:', checkErr);
+                    }
+                    
+                    // Always log the grade to audit table (for all grades: A, B, F)
+                    // This ensures the latest grade is always available when rescann
+                    try {
+                      await fetch('/api/v1/panels/final-visual/audit', {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ 
+                          barcode: finalPanel.barcode, 
+                          grade: finalGrade, 
+                          reasons: finalGrade === 'A' ? [] : selectedReasons, 
+                          notes: finalGrade === 'A' ? '' : finalNotes 
+                        })
+                      });
+                    } catch (auditErr) {
+                      // Log audit error but don't block - this is best effort
+                      console.warn('Failed to log final visual inspection audit:', auditErr);
+                    }
+                    
+                    if (finalGrade === 'A') {
+                      // Grade A: Add to pallet (or re-add if it was removed)
+                      const addResponse = await fetch(`/api/v1/pallets/${palletInfo.id}/panels`, {
+                        method: 'POST',
+                        headers: {
+                          'Authorization': `Bearer ${token}`,
+                          'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ panelId: finalPanel.id, panelBarcode: finalPanel.barcode, finalGrade: 'A' })
+                      });
+                      if (!addResponse.ok) {
+                        const data = await addResponse.json();
+                        throw new Error(data.error || 'Failed to add panel to pallet');
+                      }
+                      setLastPalletAction(isRescan 
+                        ? `✅ Panel ${finalPanel.barcode} re-graded as ${finalGrade}${previousGrade ? ` (was ${previousGrade})` : ''} and added to pallet ${palletInfo.palletNumber}`
+                        : `✅ Panel ${finalPanel.barcode} added to pallet ${palletInfo.palletNumber}`
+                      );
+                      await loadPalletInfo();
+                    } else {
+                      // B or F: do not add to pallet
+                      // Panel was already removed above if it was on a pallet
+                      // Audit was already logged above
+                      setLastPalletAction(wasOnPallet
+                        ? `ℹ️ Panel ${finalPanel.barcode} graded ${finalGrade}${previousGrade ? ` (was ${previousGrade})` : ''} and removed from pallet`
+                        : `ℹ️ Panel ${finalPanel.barcode} graded ${finalGrade}; not added to pallet`
+                      );
+                      // Refresh pallet info to reflect removal
+                      await loadPalletInfo();
+                    }
+                    setShowFinalInspection(false);
+                  } catch (e:any) {
+                    setLastPalletAction(`❌ ${e.message || 'Failed to process final inspection'}`);
+                  }
+                }}
+              >
+                Submit
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="py-10 text-center">
+            <LoadingSpinner />
+          </div>
+        )}
+      </Modal>
+
       {/* Manual Pallet Creation Modal */}
       <ManualPalletModal
         isOpen={showManualPalletModal}
@@ -567,14 +1530,42 @@ export default function PalletManager() {
 interface ManualPalletModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreatePallet: (moId: number, capacity: number) => void;
+  onCreatePallet: (moId: number, capacity: number, quantity: number) => void;
 }
 
 function ManualPalletModal({ isOpen, onClose, onCreatePallet }: ManualPalletModalProps) {
   const [moId, setMoId] = useState<string>('');
   const [capacity, setCapacity] = useState<string>('25');
+  const [quantity, setQuantity] = useState<string>('25');
+  const [isPartialPallet, setIsPartialPallet] = useState<boolean>(false);
   const [manufacturingOrders, setManufacturingOrders] = useState<any[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Update quantity when capacity changes
+  const handleCapacityChange = (newCapacity: string) => {
+    setCapacity(newCapacity);
+    const capacityNum = parseInt(newCapacity);
+    const quantityNum = parseInt(quantity);
+    // If current quantity exceeds new capacity, set it to new capacity
+    if (quantityNum > capacityNum) {
+      setQuantity(newCapacity);
+    }
+    // If partial pallet is enabled, update quantity to match capacity if it was equal to old capacity
+    if (isPartialPallet && quantityNum === parseInt(capacity)) {
+      setQuantity(newCapacity);
+    }
+  };
+
+  // Reset form when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      setMoId('');
+      setCapacity('25');
+      setQuantity('25');
+      setIsPartialPallet(false);
+    }
+  }, [isOpen]);
 
   // Fetch active manufacturing orders when modal opens
   useEffect(() => {
@@ -598,16 +1589,29 @@ function ManualPalletModal({ isOpen, onClose, onCreatePallet }: ManualPalletModa
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    
+    if (isSubmitting) return; // Prevent double submission
+    
     const moIdNum = parseInt(moId);
     const capacityNum = parseInt(capacity);
+    // Use quantity only if partial pallet is checked, otherwise use capacity
+    const quantityNum = isPartialPallet ? parseInt(quantity) : capacityNum;
     
     if (!isNaN(moIdNum) && !isNaN(capacityNum)) {
-      onCreatePallet(moIdNum, capacityNum);
-      // Reset form
-      setMoId('');
-      setCapacity('25');
+      if (isPartialPallet && (isNaN(quantityNum) || quantityNum < 1 || quantityNum > capacityNum)) {
+        alert(`Quantity must be between 1 and ${capacityNum}`);
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        await onCreatePallet(moIdNum, capacityNum, quantityNum);
+      } finally {
+        setIsSubmitting(false);
+      }
+    } else {
+      alert('Please select a manufacturing order and ensure all fields are valid.');
     }
   };
 
@@ -683,14 +1687,80 @@ function ManualPalletModal({ isOpen, onClose, onCreatePallet }: ManualPalletModa
           </label>
           <select
             value={capacity}
-            onChange={(e) => setCapacity(e.target.value)}
+            onChange={(e) => handleCapacityChange(e.target.value)}
             className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           >
             <option value="25">25 panels (72-cell standard)</option>
             <option value="26">26 panels (144-cell large format)</option>
           </select>
           <p className="mt-1 text-xs text-gray-600">
-            Choose capacity based on panel size and manufacturing order specifications
+            Maximum panels this pallet can hold
+          </p>
+        </div>
+        
+        <div className="flex items-center space-x-2 pb-2">
+          <input
+            id="partial-pallet-checkbox"
+            type="checkbox"
+            checked={isPartialPallet}
+            onChange={(e) => {
+              setIsPartialPallet(e.target.checked);
+              // When enabling, set quantity to a reasonable default if empty
+              if (e.target.checked && (!quantity || quantity === capacity)) {
+                setQuantity(Math.max(1, Math.floor(parseInt(capacity) / 2)).toString());
+              }
+            }}
+            className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 focus:ring-2"
+          />
+          <label htmlFor="partial-pallet-checkbox" className="text-sm font-medium text-gray-700 cursor-pointer">
+            Create partial pallet
+          </label>
+        </div>
+        
+        <div>
+          <label htmlFor="pallet-quantity-input" className={`block text-sm font-medium mb-2 ${isPartialPallet ? 'text-gray-700' : 'text-gray-400'}`}>
+            Quantity (panels) {isPartialPallet && <span className="text-red-600">*</span>}
+          </label>
+          <input
+            id="pallet-quantity-input"
+            type="number"
+            min="1"
+            max={parseInt(capacity) || 25}
+            step="1"
+            value={quantity}
+            disabled={!isPartialPallet}
+            onChange={(e) => {
+              const val = e.target.value;
+              const num = parseInt(val);
+              const cap = parseInt(capacity);
+              // Allow empty string for clearing, or valid numbers between 1 and capacity
+              if (val === '' || (!isNaN(num) && num >= 1 && num <= cap)) {
+                setQuantity(val);
+              }
+            }}
+            onBlur={(e) => {
+              if (!isPartialPallet) return;
+              // Ensure value is valid on blur
+              const num = parseInt(e.target.value);
+              const cap = parseInt(capacity);
+              if (isNaN(num) || num < 1) {
+                setQuantity('1');
+              } else if (num > cap) {
+                setQuantity(capacity);
+              }
+            }}
+            className={`w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 ${
+              isPartialPallet
+                ? 'border-gray-300 focus:ring-blue-500 focus:border-blue-500 bg-white text-gray-900'
+                : 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
+            }`}
+            placeholder={isPartialPallet ? `Enter quantity (1-${capacity})` : 'Enable partial pallet to set quantity'}
+            required={isPartialPallet}
+          />
+          <p className={`mt-1 text-xs ${isPartialPallet ? 'text-gray-600' : 'text-gray-400'}`}>
+            {isPartialPallet
+              ? `Number of panels to place on this pallet (for partial pallets). Must be between 1 and ${capacity} panels.`
+              : 'Check the box above to create a partial pallet with a custom quantity.'}
           </p>
         </div>
         
@@ -707,9 +1777,9 @@ function ManualPalletModal({ isOpen, onClose, onCreatePallet }: ManualPalletModa
             type="submit"
             variant="primary"
             className="flex-1"
-            disabled={!moId || manufacturingOrders.length === 0}
+            disabled={!moId || manufacturingOrders.length === 0 || isSubmitting}
           >
-            Create Pallet
+            {isSubmitting ? 'Creating...' : 'Create Pallet'}
           </Button>
         </div>
       </form>

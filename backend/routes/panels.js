@@ -7,6 +7,10 @@ import { successResponse, errorResponse } from '../utils/responseUtils.js';
 import { panelService, PanelServiceError } from '../services/panelService.js';
 import { BarcodeError } from '../utils/barcodeProcessor.js';
 import { createValidationMiddleware } from '../middleware/validation.js';
+import { databaseManager } from '../config/database.js';
+import { ManufacturingLogger } from '../middleware/logger.js';
+
+const logger = new ManufacturingLogger();
 
 const router = express.Router();
 
@@ -162,6 +166,86 @@ router.get('/:barcode/history', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * @route   GET /api/v1/panels/:barcode/assignment
+ * @desc    Get latest pallet assignment info for a panel
+ * @access  Private (All roles)
+ * @param   barcode - Panel barcode
+ */
+router.get('/:barcode/assignment', asyncHandler(async (req, res) => {
+  const { barcode } = req.params;
+
+  try {
+    // Find latest pallet assignment for the panel by barcode
+    const query = `
+      SELECT 
+        pp.pallet_id,
+        p2.pallet_number,
+        pp.assigned_at,
+        pp.position
+      FROM pallet_panels pp
+      JOIN panels p ON pp.panel_id = p.id
+      JOIN pallets p2 ON pp.pallet_id = p2.id
+      WHERE p.barcode = $1
+      ORDER BY pp.assigned_at DESC NULLS LAST, pp.id DESC
+      LIMIT 1
+    `;
+
+    const result = await databaseManager.query(query, [barcode]);
+
+    if (result.rows.length === 0) {
+      // Log 404 as info (expected case when panel isn't on pallet)
+      logger.info('Pallet assignment lookup - panel not found', {
+        barcode,
+        userId: req.user?.id || null,
+        category: 'pallet_assignment',
+        statusCode: 404
+      });
+      
+      return res.status(404).json(errorResponse(
+        'Panel is not assigned to any pallet',
+        'NO_PALLET_ASSIGNMENT',
+        { barcode }
+      ));
+    }
+
+    const row = result.rows[0];
+    
+    // Log successful retrieval
+    logger.info('Pallet assignment retrieved', {
+      barcode,
+      palletId: row.pallet_id,
+      palletNumber: row.pallet_number,
+      userId: req.user?.id || null,
+      category: 'pallet_assignment',
+      statusCode: 200
+    });
+    
+    return res.json(successResponse({
+      palletId: row.pallet_id,
+      palletNumber: row.pallet_number,
+      assignedAt: row.assigned_at,
+      position: row.position
+    }, 'Pallet assignment retrieved'));
+  } catch (error) {
+    // Log error for tracking
+    logger.error('Failed to get pallet assignment', {
+      barcode,
+      error: error.message,
+      errorStack: error.stack,
+      userId: req.user?.id || null,
+      category: 'pallet_assignment',
+      statusCode: 500
+    });
+    
+    return res.status(500).json(errorResponse(
+      'Failed to get pallet assignment',
+      'ASSIGNMENT_LOOKUP_FAILED',
+      { barcode, error: error.message }
+    ));
+  }
+}));
+
+/**
  * @route   POST /api/v1/panels/:barcode/rework
  * @desc    Initiate rework process for failed panel
  * @access  Private (Inspector/Supervisor role)
@@ -301,6 +385,203 @@ router.get('/statistics', asyncHandler(async (req, res) => {
     } else {
       throw error;
     }
+  }
+}));
+
+/**
+ * @route   POST /api/v1/panels/final-visual/audit
+ * @desc    Log final visual inspection audit result (B/F grades that don't get added to pallet)
+ * @access  Private (All roles)
+ * @body    { barcode: string, grade: 'B'|'F', reasons: string[], notes: string }
+ */
+router.post('/final-visual/audit', asyncHandler(async (req, res) => {
+  const { barcode, grade, reasons, notes } = req.body;
+  
+  if (!barcode || !grade || (grade !== 'A' && grade !== 'B' && grade !== 'F')) {
+    return res.status(400).json(errorResponse(
+      'Barcode and valid grade (A, B, or F) are required',
+      'INVALID_REQUEST'
+    ));
+  }
+  
+  // Only B and F grades require notes and reasons
+  if ((grade === 'B' || grade === 'F') && (!notes || !reasons || reasons.length === 0)) {
+    return res.status(400).json(errorResponse(
+      'B and F grades require notes and at least one reason',
+      'MISSING_REQUIRED_FIELDS'
+    ));
+  }
+  
+  // Grade A doesn't require notes or reasons, but we'll store empty values if provided
+  
+  try {
+    // Store audit data in barcode_audit_log
+    const auditData = {
+      grade,
+      reasons: reasons || [],
+      notes: notes || '',
+      timestamp: new Date().toISOString(),
+      userId: req.user?.id || null
+    };
+    
+    // Try to insert into barcode_audit_log
+    const insertQuery = `
+      INSERT INTO barcode_audit_log (
+        barcode, 
+        action, 
+        action_category,
+        notes, 
+        metadata,
+        performed_by,
+        performed_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+      RETURNING id, performed_at
+    `;
+    
+    const result = await databaseManager.query(insertQuery, [
+      barcode,
+      'FINAL_VISUAL_INSPECTION',
+      'QUALITY_CONTROL',
+      notes || '',
+      JSON.stringify(auditData),
+      req.user?.id || null
+    ]);
+    
+    // Log successful audit creation
+    logger.info('Final visual inspection audit logged', {
+      barcode,
+      grade,
+      auditId: result.rows[0].id,
+      userId: req.user?.id || null,
+      category: 'final_visual_inspection',
+      statusCode: 200
+    });
+    
+    res.json(successResponse({
+      auditId: result.rows[0].id,
+      barcode,
+      grade,
+      timestamp: result.rows[0].performed_at
+    }, 'Final visual inspection audit logged'));
+    
+  } catch (error) {
+    // Log error for tracking
+    logger.error('Failed to log final visual inspection audit', {
+      barcode,
+      grade,
+      error: error.message,
+      errorStack: error.stack,
+      userId: req.user?.id || null,
+      category: 'final_visual_inspection',
+      statusCode: 500
+    });
+    
+    return res.status(500).json(errorResponse(
+      'Failed to log final visual inspection audit',
+      'AUDIT_LOG_FAILED',
+      { barcode, error: error.message }
+    ));
+  }
+}));
+
+/**
+ * @route   GET /api/v1/panels/final-visual/audit/:barcode
+ * @desc    Get latest final visual inspection audit result for a panel
+ * @access  Private (All roles)
+ * @param   barcode - Panel barcode
+ */
+router.get('/final-visual/audit/:barcode', asyncHandler(async (req, res) => {
+  const { barcode } = req.params;
+  
+  try {
+    // Query barcode_audit_log for most recent final visual inspection
+    const query = `
+      SELECT 
+        id,
+        barcode,
+        action,
+        notes,
+        metadata,
+        performed_at,
+        performed_by
+      FROM barcode_audit_log
+      WHERE barcode = $1 
+        AND action = 'FINAL_VISUAL_INSPECTION'
+      ORDER BY performed_at DESC
+      LIMIT 1
+    `;
+    
+    const result = await databaseManager.query(query, [barcode]);
+    
+    if (result.rows.length === 0) {
+      // Log 404 as info (expected case when no audit record exists)
+      logger.info('Final visual inspection audit lookup - not found', {
+        barcode,
+        userId: req.user?.id || null,
+        category: 'final_visual_inspection',
+        statusCode: 404
+      });
+      
+      return res.status(404).json(errorResponse(
+        'No final visual inspection audit found for this panel',
+        'AUDIT_NOT_FOUND',
+        { barcode }
+      ));
+    }
+    
+    const row = result.rows[0];
+    let metadata = {};
+    if (row.metadata) {
+      try {
+        metadata = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata;
+      } catch (e) {
+        // Metadata parse failed, use empty object
+        logger.warn('Failed to parse audit metadata', {
+          barcode,
+          auditId: row.id,
+          error: e.message,
+          category: 'final_visual_inspection'
+        });
+      }
+    }
+    
+    // Determine grade from metadata (should always be present, but default to null if not found)
+    const grade = metadata.grade || null;
+    
+    // Log successful retrieval
+    logger.info('Final visual inspection audit retrieved', {
+      barcode,
+      grade,
+      auditId: row.id,
+      userId: req.user?.id || null,
+      category: 'final_visual_inspection',
+      statusCode: 200
+    });
+    
+    res.json(successResponse({
+      grade: grade,
+      reasons: metadata.reasons || [],
+      notes: row.notes || metadata.notes || '',
+      timestamp: row.performed_at,
+      auditId: row.id
+    }, 'Final visual inspection audit retrieved'));
+    
+  } catch (error) {
+    // Log error for tracking
+    logger.error('Failed to get final visual inspection audit', {
+      barcode,
+      error: error.message,
+      errorStack: error.stack,
+      userId: req.user?.id || null,
+      category: 'final_visual_inspection',
+      statusCode: 500
+    });
+    
+    return res.status(500).json(errorResponse(
+      'Failed to get final visual inspection audit',
+      'AUDIT_LOOKUP_FAILED',
+      { barcode, error: error.message }
+    ));
   }
 }));
 

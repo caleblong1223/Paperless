@@ -26,7 +26,7 @@ interface PalletSummary {
   moId: number;
   orderNumber: string;
   panelCount: number;
-  totalWattage: number;
+
   averageWattage: number;
   qualityPassRate: number;
   status: 'OPEN' | 'COMPLETE' | 'PROCESSING';
@@ -61,7 +61,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     completePallets: 0,
     openPallets: 0,
     totalPanels: 0,
-    totalWattage: 0
+
   });
 
   // Load pallets list
@@ -79,9 +79,8 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
           if (pallet.status === 'COMPLETE') acc.completePallets++;
           if (pallet.status === 'OPEN') acc.openPallets++;
           acc.totalPanels += pallet.panelCount;
-          acc.totalWattage += pallet.totalWattage;
           return acc;
-        }, { totalPallets: 0, completePallets: 0, openPallets: 0, totalPanels: 0, totalWattage: 0 });
+                  }, { totalPallets: 0, completePallets: 0, openPallets: 0, totalPanels: 0 });
         
         setStatistics(stats);
       }
@@ -93,12 +92,17 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   }, []);
 
   // Load manufacturing orders for manual pallet creation
+  // Only load ACTIVE manufacturing orders for pallet creation
   const loadManufacturingOrders = useCallback(async () => {
     try {
-      const data = await apiClient.get('/api/v1/manufacturing-orders');
-      if (data) setManufacturingOrders(data.data || []);
+      // Use apiClient which handles authentication automatically
+      const result = await apiClient.getManufacturingOrders({ status: 'ACTIVE' });
+      // Handle response structure: { success: true, data: [...], meta: {...} }
+      const orders = result?.data || [];
+      setManufacturingOrders(Array.isArray(orders) ? orders : []);
     } catch (error) {
       console.error('Failed to load manufacturing orders:', error);
+      setManufacturingOrders([]); // Set empty array on error
     }
   }, []);
 
@@ -117,8 +121,28 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       
       if (response.ok) {
         const data = await response.json();
-        // Download the sheet
-        window.open(`/api/v1/pallets/${palletId}/sheet/download`, '_blank');
+        
+        // Download the sheet using GET endpoint with authentication
+        const token = localStorage.getItem('token');
+        const downloadUrl = `/api/v1/pallets/${palletId}/sheet`;
+        const downloadResponse = await fetch(downloadUrl, {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
+        
+        if (downloadResponse.ok) {
+          const blob = await downloadResponse.blob();
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `pallet-${data.data.palletNumber}-sheet.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          window.URL.revokeObjectURL(url);
+          document.body.removeChild(a);
+        }
       }
     } catch (error) {
       console.error('Failed to generate pallet sheet:', error);
@@ -196,15 +220,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
           </div>
         </Card>
         
-        <Card className="p-4">
-          <div className="flex items-center">
-            <ChartBarIcon className="h-8 w-8 text-purple-600 mr-3" />
-            <div>
-              <p className="text-sm text-gray-600">Total Wattage</p>
-              <p className="text-2xl font-bold text-gray-900">{(statistics.totalWattage / 1000).toFixed(1)}kW</p>
-            </div>
-          </div>
-        </Card>
+
       </div>
 
       {/* Action Bar */}
@@ -258,7 +274,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Pallet Number</th>
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Order</th>
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Panels</th>
-                <th className="text-left py-3 px-4 font-semibold text-gray-900">Total Wattage</th>
+
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Quality</th>
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Status</th>
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Actions</th>
@@ -275,9 +291,6 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                   </td>
                   <td className="py-3 px-4">
                     <div className="text-sm">{pallet.panelCount}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div className="text-sm font-semibold">{pallet.totalWattage.toFixed(1)}W</div>
                   </td>
                   <td className="py-3 px-4">
                     <div className="text-sm">{pallet.qualityPassRate}%</div>
@@ -361,10 +374,6 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                 <p className="font-semibold">{selectedPallet.panelCount}</p>
               </div>
               <div>
-                <p className="text-sm text-gray-600">Total Wattage</p>
-                <p className="font-semibold">{selectedPallet.totalWattage.toFixed(1)}W</p>
-              </div>
-              <div>
                 <p className="text-sm text-gray-600">Average Wattage</p>
                 <p className="font-semibold">{selectedPallet.averageWattage.toFixed(1)}W</p>
               </div>
@@ -445,14 +454,47 @@ function ManualPalletCreationModal({
 }: ManualPalletCreationModalProps) {
   const [selectedMO, setSelectedMO] = useState<string>('');
   const [capacity, setCapacity] = useState<string>('25');
+  const [quantity, setQuantity] = useState<string>('25');
+  const [isPartialPallet, setIsPartialPallet] = useState<boolean>(false);
   const [isCreating, setIsCreating] = useState(false);
+
+  // Update quantity when capacity changes, but don't exceed capacity
+  const handleCapacityChange = (newCapacity: string) => {
+    setCapacity(newCapacity);
+    const capacityNum = parseInt(newCapacity);
+    const quantityNum = parseInt(quantity);
+    // If current quantity exceeds new capacity, set it to new capacity
+    if (quantityNum > capacityNum) {
+      setQuantity(newCapacity);
+    }
+    // If partial pallet is enabled, update quantity to match capacity if it was equal to old capacity
+    if (isPartialPallet && quantityNum === parseInt(capacity)) {
+      setQuantity(newCapacity);
+    }
+  };
+
+  // Reset form when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      setSelectedMO('');
+      setCapacity('25');
+      setQuantity('25');
+      setIsPartialPallet(false);
+    }
+  }, [isOpen]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const moId = parseInt(selectedMO);
     const capacityNum = parseInt(capacity);
+    // Use quantity only if partial pallet is checked, otherwise use capacity
+    const quantityNum = isPartialPallet ? parseInt(quantity) : capacityNum;
     
     if (isNaN(moId) || isNaN(capacityNum)) return;
+    if (isPartialPallet && (isNaN(quantityNum) || quantityNum < 1 || quantityNum > capacityNum)) {
+      alert(`Quantity must be between 1 and ${capacityNum}`);
+      return;
+    }
 
     try {
       setIsCreating(true);
@@ -465,18 +507,26 @@ function ManualPalletCreationModal({
         body: JSON.stringify({
           moId,
           manual: true,
-          capacity: capacityNum
+          capacity: capacityNum,
+          quantity: quantityNum
         })
       });
+      
+      const data = await response.json();
       
       if (response.ok) {
         onPalletCreated();
         onClose();
-        setSelectedMO('');
-        setCapacity('25');
+      } else {
+        // Handle error response
+        const errorMessage = data.message || data.error || 'Failed to create manual pallet';
+        console.error('Failed to create manual pallet:', errorMessage, data);
+        alert(`Failed to create pallet: ${errorMessage}`);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to create manual pallet:', error);
+      const errorMessage = error.message || 'Failed to create manual pallet';
+      alert(`Failed to create pallet: ${errorMessage}`);
     } finally {
       setIsCreating(false);
     }
@@ -515,12 +565,79 @@ function ManualPalletCreationModal({
           </label>
           <select
             value={capacity}
-            onChange={(e) => setCapacity(e.target.value)}
+            onChange={(e) => handleCapacityChange(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="25">25 panels (72-cell)</option>
             <option value="26">26 panels (144-cell)</option>
           </select>
+          <p className="mt-1 text-xs text-gray-500">Maximum panels this pallet can hold</p>
+        </div>
+        
+        <div className="flex items-center space-x-2 pb-2">
+          <input
+            id="partial-pallet-checkbox"
+            type="checkbox"
+            checked={isPartialPallet}
+            onChange={(e) => {
+              setIsPartialPallet(e.target.checked);
+              // When enabling, set quantity to a reasonable default if empty
+              if (e.target.checked && (!quantity || quantity === capacity)) {
+                setQuantity(Math.max(1, Math.floor(parseInt(capacity) / 2)).toString());
+              }
+            }}
+            className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 focus:ring-2"
+          />
+          <label htmlFor="partial-pallet-checkbox" className="text-sm font-medium text-gray-700 cursor-pointer">
+            Create partial pallet
+          </label>
+        </div>
+        
+        <div>
+          <label htmlFor="pallet-quantity" className={`block text-sm font-medium mb-1 ${isPartialPallet ? 'text-gray-700' : 'text-gray-400'}`}>
+            Quantity (panels) {isPartialPallet && <span className="text-red-500">*</span>}
+          </label>
+          <input
+            id="pallet-quantity"
+            type="number"
+            min="1"
+            max={parseInt(capacity) || 25}
+            step="1"
+            value={quantity}
+            disabled={!isPartialPallet}
+            onChange={(e) => {
+              const val = e.target.value;
+              const num = parseInt(val);
+              const cap = parseInt(capacity);
+              // Allow empty string for clearing, or valid numbers between 1 and capacity
+              if (val === '' || (!isNaN(num) && num >= 1 && num <= cap)) {
+                setQuantity(val);
+              }
+            }}
+            onBlur={(e) => {
+              if (!isPartialPallet) return;
+              // Ensure value is valid on blur
+              const num = parseInt(e.target.value);
+              const cap = parseInt(capacity);
+              if (isNaN(num) || num < 1) {
+                setQuantity('1');
+              } else if (num > cap) {
+                setQuantity(capacity);
+              }
+            }}
+            className={`w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 ${
+              isPartialPallet
+                ? 'border-gray-300 focus:ring-blue-500 focus:border-blue-500 bg-white text-gray-900'
+                : 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
+            }`}
+            placeholder={isPartialPallet ? `Enter quantity (1-${capacity})` : 'Enable partial pallet to set quantity'}
+            required={isPartialPallet}
+          />
+          <p className={`mt-1 text-xs ${isPartialPallet ? 'text-gray-500' : 'text-gray-400'}`}>
+            {isPartialPallet
+              ? `Number of panels to place on this pallet (for partial pallets). Must be between 1 and ${capacity} panels.`
+              : 'Check the box above to create a partial pallet with a custom quantity.'}
+          </p>
         </div>
         
         <div className="flex space-x-3 pt-4">

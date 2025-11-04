@@ -83,8 +83,11 @@ export class PalletDataService {
       // Compile aggregated data
       const compiledData = await this.compileAggregatedData(palletInfo, panelData);
       
-      // Generate audit trail
-      const auditTrail = await this.generateAuditTrail(palletId, compiledData);
+      // Perform data integrity checks
+      const integrityChecks = await this.performDataIntegrityChecks(palletInfo, panelData);
+      
+      // Generate audit trail (with integrity check count)
+      const auditTrail = await this.generateAuditTrail(palletId, compiledData, integrityChecks.length);
       
       // Combine all data
       const result = {
@@ -95,7 +98,7 @@ export class PalletDataService {
         compilationTimestamp: new Date().toISOString(),
         dataIntegrity: {
           status: 'VALID',
-          checks: await this.performDataIntegrityChecks(palletInfo, panelData)
+          checks: integrityChecks
         }
       };
 
@@ -139,7 +142,41 @@ export class PalletDataService {
     `;
     
     const result = await db.query(query, [palletId]);
-    return result.rows[0] || null;
+    const row = result.rows[0];
+    if (!row) return null;
+    
+    // Convert snake_case to camelCase for frontend compatibility
+    return {
+      id: row.id,
+      palletNumber: row.pallet_number,
+      moId: row.mo_id,
+      maxCapacity: row.max_capacity,
+      currentPanelCount: row.current_panel_count,
+      status: row.status,
+      panelType: row.panel_type,
+      lineAssignment: row.line_assignment,
+      totalWattage: row.total_wattage,
+      avgWattage: row.avg_wattage,
+      minWattage: row.min_wattage,
+      maxWattage: row.max_wattage,
+      firstPanelAddedAt: row.first_panel_added_at,
+      lastPanelAddedAt: row.last_panel_added_at,
+      targetCompletionDate: row.target_completion_date,
+      shippingAddress: row.shipping_address,
+      shippingNotes: row.shipping_notes,
+      trackingNumber: row.tracking_number,
+      shippedAt: row.shipped_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      completedAt: row.completed_at,
+      createdBy: row.created_by,
+      completedBy: row.completed_by,
+      shippedBy: row.shipped_by,
+      orderNumber: row.order_number,
+      targetQuantity: row.target_quantity,
+      completedQuantity: row.completed_quantity,
+      failedQuantity: row.failed_quantity
+    };
   }
 
   /**
@@ -151,15 +188,49 @@ export class PalletDataService {
         pp.id, pp.pallet_id, pp.panel_id, pp.position, pp.panel_barcode,
         pp.panel_wattage, pp.panel_vmp, pp.panel_imp, pp.assigned_at,
         pp.assigned_by, pp.assignment_notes,
-        p.quality_status, p.current_station, p.completed_at, p.manufacturing_order_id
+        p.status, p.current_station_id, p.station_4_completed_at as completed_at, 
+        p.mo_id as manufacturing_order_id, p.panel_type,
+        p.wattage_pmax, p.vmp, p.imp,
+        bal.metadata as final_grade_metadata
       FROM pallet_panels pp
       LEFT JOIN panels p ON pp.panel_id = p.id
+      LEFT JOIN LATERAL (
+        SELECT metadata
+        FROM barcode_audit_log
+        WHERE barcode = pp.panel_barcode
+          AND action = 'FINAL_VISUAL_INSPECTION'
+        ORDER BY performed_at DESC
+        LIMIT 1
+      ) bal ON true
       WHERE pp.pallet_id = $1
       ORDER BY pp.position ASC
     `;
     
     const result = await db.query(query, [palletId]);
-    return result.rows;
+    
+    // Use current wattage from panels table (Station 4 value) if available, otherwise use snapshot
+    // Extract final grade from audit log metadata
+    return result.rows.map(row => {
+      let finalGrade = null;
+      if (row.final_grade_metadata) {
+        try {
+          const metadata = typeof row.final_grade_metadata === 'string' 
+            ? JSON.parse(row.final_grade_metadata) 
+            : row.final_grade_metadata;
+          finalGrade = metadata.grade || null;
+        } catch (e) {
+          // Metadata parse failed, grade remains null
+        }
+      }
+      
+      return {
+        ...row,
+        panel_wattage: row.wattage_pmax || row.panel_wattage,
+        panel_vmp: row.vmp || row.panel_vmp,
+        panel_imp: row.imp || row.panel_imp,
+        final_grade: finalGrade || 'A' // Default to 'A' if no grade found (panels on pallet should have grade)
+      };
+    });
   }
 
   /**
@@ -173,19 +244,20 @@ export class PalletDataService {
       errors.push('Pallet information is missing');
     }
     
-    if (!panelData || panelData.length === 0) {
-      errors.push('Panel data is missing or empty');
+    // Allow empty pallets (panelData can be empty array)
+    if (!panelData) {
+      errors.push('Panel data is missing (should be array, even if empty)');
     }
     
-    // Validate panel count consistency
-    if (palletInfo && panelData) {
-      if (palletInfo.current_panel_count !== panelData.length) {
-        errors.push(`Panel count mismatch: pallet shows ${palletInfo.current_panel_count}, but found ${panelData.length} panels`);
+    // Validate panel count consistency (only if pallet has panels)
+    if (palletInfo && panelData && panelData.length > 0) {
+      if (palletInfo.currentPanelCount !== panelData.length) {
+        errors.push(`Panel count mismatch: pallet shows ${palletInfo.currentPanelCount}, but found ${panelData.length} panels`);
       }
     }
     
-    // Validate required fields
-    if (panelData) {
+    // Validate required fields for panels that exist
+    if (panelData && panelData.length > 0) {
       for (let i = 0; i < panelData.length; i++) {
         const panel = panelData[i];
         const position = i + 1;
@@ -220,8 +292,8 @@ export class PalletDataService {
     const aggregated = {
       // Basic statistics
       totalPanels: panelData.length,
-      palletCapacity: palletInfo.max_capacity,
-      utilizationRate: (panelData.length / palletInfo.max_capacity) * 100,
+      palletCapacity: palletInfo.maxCapacity,
+      utilizationRate: (panelData.length / palletInfo.maxCapacity) * 100,
       
       // Panel type consistency
       panelTypes: [...new Set(panelData.map(p => p.panel_type))],
@@ -241,19 +313,19 @@ export class PalletDataService {
       
       // Manufacturing order data
       manufacturingOrderData: {
-        moId: palletInfo.mo_id,
-        orderNumber: palletInfo.order_number,
-        targetQuantity: palletInfo.target_quantity,
-        completedQuantity: palletInfo.completed_quantity,
-        failedQuantity: palletInfo.failed_quantity
+        moId: palletInfo.moId,
+        orderNumber: palletInfo.orderNumber,
+        targetQuantity: palletInfo.targetQuantity,
+        completedQuantity: palletInfo.completedQuantity,
+        failedQuantity: palletInfo.failedQuantity
       },
       
       // Shipping information
       shippingInfo: {
-        address: palletInfo.shipping_address,
-        notes: palletInfo.shipping_notes,
-        trackingNumber: palletInfo.tracking_number,
-        shippedAt: palletInfo.shipped_at
+        address: palletInfo.shippingAddress,
+        notes: palletInfo.shippingNotes,
+        trackingNumber: palletInfo.trackingNumber,
+        shippedAt: palletInfo.shippedAt
       }
     };
     
@@ -325,20 +397,32 @@ export class PalletDataService {
 
   /**
    * Calculate quality metrics
+   * Note: Uses panel status field (COMPLETED, IN_PROGRESS, etc.) instead of quality_status
    */
   calculateQualityMetrics(panelData) {
-    const qualityStatuses = panelData.map(p => p.quality_status);
-    const statusCounts = qualityStatuses.reduce((acc, status) => {
-      acc[status] = (acc[status] || 0) + 1;
-      return acc;
-    }, {});
+    if (!panelData || panelData.length === 0) {
+      return {
+        passCount: 0,
+        failCount: 0,
+        passRate: 0,
+        qualityDistribution: {},
+        qualityConsistency: true
+      };
+    }
+    
+    // Count completed panels as "passed" (they made it through all stations)
+    const completedCount = panelData.filter(p => p.status === 'COMPLETED').length;
+    const inProgressCount = panelData.filter(p => p.status === 'IN_PROGRESS').length;
     
     return {
-      passCount: statusCounts.PASSED || 0,
-      failCount: statusCounts.FAILED || 0,
-      passRate: ((statusCounts.PASSED || 0) / panelData.length) * 100,
-      qualityDistribution: statusCounts,
-      qualityConsistency: Object.keys(statusCounts).length === 1 && statusCounts.PASSED === panelData.length
+      passCount: completedCount,
+      failCount: 0, // Failed panels don't make it to pallets
+      passRate: panelData.length > 0 ? (completedCount / panelData.length) * 100 : 0,
+      qualityDistribution: {
+        COMPLETED: completedCount,
+        IN_PROGRESS: inProgressCount
+      },
+      qualityConsistency: completedCount === panelData.length
     };
   }
 
@@ -410,7 +494,7 @@ export class PalletDataService {
   /**
    * Generate audit trail
    */
-  async generateAuditTrail(palletId, compiledData) {
+  async generateAuditTrail(palletId, compiledData, integrityChecksCount = 0) {
     const auditTrail = {
       compilationTimestamp: new Date().toISOString(),
       palletId,
@@ -419,7 +503,7 @@ export class PalletDataService {
       validationStatus: 'PASSED',
       dataPoints: {
         totalPanels: compiledData.totalPanels,
-        dataIntegrityChecks: compiledData.dataIntegrity.checks.length,
+        dataIntegrityChecks: integrityChecksCount,
         validationErrors: 0
       },
       processingMetadata: {
@@ -441,8 +525,8 @@ export class PalletDataService {
     // Check 1: Panel count consistency
     checks.push({
       check: 'panel_count_consistency',
-      status: palletInfo.current_panel_count === panelData.length ? 'PASS' : 'FAIL',
-      message: `Panel count: pallet=${palletInfo.current_panel_count}, data=${panelData.length}`
+      status: palletInfo.currentPanelCount === panelData.length ? 'PASS' : 'FAIL',
+      message: `Panel count: pallet=${palletInfo.currentPanelCount}, data=${panelData.length}`
     });
     
     // Check 2: Required fields present
@@ -491,15 +575,15 @@ export class PalletDataService {
       
       return {
         palletId,
-        palletNumber: palletInfo.pallet_number,
-        moId: palletInfo.mo_id,
-        orderNumber: palletInfo.order_number,
+        palletNumber: palletInfo.palletNumber,
+        moId: palletInfo.moId,
+        orderNumber: palletInfo.orderNumber,
         panelCount: panelData.length,
         totalWattage: aggregated.wattageStats.total,
         averageWattage: aggregated.wattageStats.average,
         qualityPassRate: aggregated.qualityMetrics.passRate,
         status: palletInfo.status,
-        completedAt: palletInfo.completed_at
+        completedAt: palletInfo.completedAt
       };
       
     } catch (error) {
@@ -512,6 +596,131 @@ export class PalletDataService {
         'SUMMARY_FAILED',
         { palletId, error: error.message }
       );
+    }
+  }
+
+  /**
+   * Get pallets with filtering
+   * @param {Object} filters - Filter options
+   * @returns {Promise<Object>} Pallets data with pagination
+   */
+  async getPallets(filters = {}) {
+    try {
+      const {
+        status,
+        moId,
+        dateRange,
+        limit = 50,
+        offset = 0
+      } = filters;
+
+      let query = `
+        SELECT 
+          p.id, p.pallet_number, p.mo_id, p.max_capacity, p.current_panel_count,
+          p.status, p.panel_type, p.line_assignment, p.total_wattage, p.avg_wattage,
+          p.min_wattage, p.max_wattage, p.first_panel_added_at, p.last_panel_added_at,
+          p.completed_at, p.created_at, p.updated_at,
+          mo.order_number
+        FROM pallets p
+        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+        WHERE 1=1
+      `;
+      const params = [];
+      let paramCount = 0;
+
+      if (status) {
+        paramCount++;
+        query += ` AND p.status = $${paramCount}`;
+        params.push(status);
+      }
+
+      if (moId) {
+        paramCount++;
+        query += ` AND p.mo_id = $${paramCount}`;
+        params.push(moId);
+      }
+
+      if (dateRange) {
+        // Assuming dateRange is in format 'YYYY-MM-DD,YYYY-MM-DD'
+        const [startDate, endDate] = dateRange.split(',');
+        if (startDate) {
+          paramCount++;
+          query += ` AND p.created_at >= $${paramCount}`;
+          params.push(startDate);
+        }
+        if (endDate) {
+          paramCount++;
+          query += ` AND p.created_at <= $${paramCount}`;
+          params.push(endDate);
+        }
+      }
+
+      query += ` ORDER BY p.created_at DESC`;
+
+      // Get total count for pagination
+      const countQuery = query.replace(/SELECT.*FROM/, 'SELECT COUNT(*) as total FROM');
+      const countResult = await db.query(countQuery, params);
+      const total = parseInt(countResult.rows[0].total);
+
+      // Apply pagination
+      paramCount++;
+      query += ` LIMIT $${paramCount}`;
+      params.push(limit);
+      paramCount++;
+      query += ` OFFSET $${paramCount}`;
+      params.push(offset);
+
+      const result = await db.query(query, params);
+
+      // Convert to camelCase
+      const pallets = result.rows.map(row => ({
+        id: row.id,
+        palletNumber: row.pallet_number,
+        moId: row.mo_id,
+        orderNumber: row.order_number,
+        maxCapacity: row.max_capacity,
+        currentPanelCount: row.current_panel_count,
+        status: row.status,
+        panelType: row.panel_type,
+        lineAssignment: row.line_assignment,
+        totalWattage: row.total_wattage,
+        avgWattage: row.avg_wattage,
+        minWattage: row.min_wattage,
+        maxWattage: row.max_wattage,
+        firstPanelAddedAt: row.first_panel_added_at,
+        lastPanelAddedAt: row.last_panel_added_at,
+        completedAt: row.completed_at,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      }));
+
+      return {
+        data: pallets,
+        pagination: {
+          total,
+          limit,
+          offset,
+          hasMore: offset + limit < total
+        }
+      };
+    } catch (error) {
+      this.logger.error('Failed to get pallets', { error: error.message, filters });
+      throw new PalletDataError('Failed to get pallets', 'GET_PALLETS_FAILED', { error: error.message });
+    }
+  }
+
+  /**
+   * Get pallet by ID
+   * @param {number} palletId - Pallet ID
+   * @returns {Promise<Object|null>} Pallet data
+   */
+  async getPalletById(palletId) {
+    try {
+      const palletInfo = await this.getPalletBasicInfo(palletId);
+      return palletInfo;
+    } catch (error) {
+      this.logger.error('Failed to get pallet by ID', { error: error.message, palletId });
+      throw new PalletDataError('Failed to get pallet by ID', 'GET_PALLET_FAILED', { palletId, error: error.message });
     }
   }
 

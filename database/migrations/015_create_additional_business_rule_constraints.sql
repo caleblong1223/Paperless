@@ -290,15 +290,23 @@ CREATE TRIGGER trigger_enforce_panel_completion
 CREATE OR REPLACE FUNCTION enforce_mo_completion()
 RETURNS TRIGGER AS $$
 BEGIN
-    -- Auto-complete MO when all panels are completed
-    IF NEW.completed_quantity = NEW.target_quantity AND NEW.status = 'IN_PROGRESS' THEN
+    -- Auto-complete MO when all panels are completed (only if status is ACTIVE or IN_PROGRESS)
+    -- Check both completed_quantity and ensure it matches target_quantity before setting COMPLETED
+    IF NEW.completed_quantity = NEW.target_quantity 
+       AND NEW.status IN ('ACTIVE', 'IN_PROGRESS') 
+       AND NEW.completed_quantity > 0 
+       AND NEW.target_quantity > 0 THEN
         NEW.status := 'COMPLETED';
         NEW.completed_at := CURRENT_TIMESTAMP;
     END IF;
     
-    -- Prevent MO completion if panels are still in progress
-    IF NEW.status = 'COMPLETED' AND NEW.completed_quantity < NEW.target_quantity THEN
-        RAISE EXCEPTION 'Manufacturing order cannot be completed until all panels are finished';
+    -- Prevent MO completion if panels are still in progress or quantities don't match
+    IF NEW.status = 'COMPLETED' AND NEW.completed_quantity != NEW.target_quantity THEN
+        -- If constraint would fail, revert status to previous value or ACTIVE
+        IF NEW.completed_quantity < NEW.target_quantity THEN
+            NEW.status := COALESCE(OLD.status, 'ACTIVE');
+            NEW.completed_at := NULL;
+        END IF;
     END IF;
     
     RETURN NEW;

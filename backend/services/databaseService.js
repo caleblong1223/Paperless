@@ -493,12 +493,19 @@ export class DatabaseService {
           p.panel_type,
           p.line_assignment,
           p.status as panel_status,
-          s.name as station_name,
+          COALESCE(s.name, s_insp.name, 'Unknown Station') as station_name,
           mo.order_number
         FROM barcode_events be
         LEFT JOIN panels p ON be.barcode = p.barcode
         LEFT JOIN stations s ON be.station_id = s.id
-        LEFT JOIN manufacturing_orders mo ON be.mo_id = mo.id
+        LEFT JOIN manufacturing_orders mo ON COALESCE(be.mo_id, p.mo_id) = mo.id
+        -- Join with inspections to get station info if missing from barcode_events
+        LEFT JOIN inspections insp ON (
+          insp.panel_id = p.id 
+          AND be.event_type LIKE 'INSPECTION%'
+          AND ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - be.timestamp))) < 60
+        )
+        LEFT JOIN stations s_insp ON insp.station_id = s_insp.id
         WHERE be.barcode = $1
         ORDER BY be.timestamp DESC
       `;
@@ -512,7 +519,56 @@ export class DatabaseService {
         paramCount++;
       }
 
-      const result = await client.query(query, values);
+      let result;
+      try {
+        result = await client.query(query, values);
+      } catch (primaryErr) {
+        // Fallback: some environments use barcode_audit_log instead of barcode_events
+        const fallbackQuery = `
+          SELECT 
+            bal.id,
+            bal.action as event_type,
+            bal.performed_at as timestamp,
+            COALESCE(bal.station_id, insp.station_id) as station_id,
+            bal.barcode,
+            CASE 
+              WHEN bal.action IN ('SCANNED', 'RESCAN', 'INSPECTION_PASS', 'WORKFLOW_COMPLETED') THEN true
+              WHEN bal.action IN ('INSPECTION_FAIL') THEN false
+              WHEN insp.overall_result = true THEN true
+              WHEN insp.overall_result = false THEN false
+              ELSE NULL 
+            END as success,
+            COALESCE(bal.notes, insp.notes) as error_message,
+            p.panel_type,
+            p.line_assignment,
+            p.status as panel_status,
+            COALESCE(s.name, s_insp.name, 'Unknown Station') as station_name,
+            mo.order_number
+          FROM barcode_audit_log bal
+          LEFT JOIN panels p ON bal.barcode = p.barcode
+          LEFT JOIN stations s ON bal.station_id = s.id
+          LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+          -- Join with inspections to get station and result info for inspection events
+          LEFT JOIN inspections insp ON (
+            insp.panel_id = p.id 
+            AND bal.action LIKE 'INSPECTION%'
+            AND ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - bal.performed_at))) < 60
+          )
+          LEFT JOIN stations s_insp ON insp.station_id = s_insp.id
+          WHERE bal.barcode = $1
+          ORDER BY bal.performed_at DESC
+        `;
+        try {
+          result = await client.query(fallbackQuery, values);
+        } catch (fallbackErr) {
+          // If both tables are missing, return empty history instead of 500
+          if ((primaryErr.code === '42P01') || (fallbackErr.code === '42P01') ||
+              /relation\s+"?barcode_(events|audit_log)"?\s+does not exist/i.test(primaryErr.message + ' ' + fallbackErr.message)) {
+            return [];
+          }
+          throw fallbackErr;
+        }
+      }
       
       return result.rows.map(row => ({
         id: row.id,

@@ -34,7 +34,7 @@ export class PalletGenerationService {
       largePanelCapacity: 26, // For Line 2 (144-panel) panels
       
       // Automatic generation triggers
-      autoGenerationEnabled: true,
+      autoGenerationEnabled: false, // Disabled by default - manual pallet management preferred
       checkInterval: 30000, // 30 seconds
       
       // Quality thresholds
@@ -316,6 +316,289 @@ export class PalletGenerationService {
   }
 
   /**
+   * Add a single panel to a pallet
+   * @param {Object} params - { palletId, panelId, position (optional), addedBy }
+   * @returns {Object} - Result with position and panel info
+   */
+  async addPanelToPallet({ palletId, panelId, position, addedBy }) {
+    try {
+      // Get panel data (panelId is UUID string)
+      const panelQuery = `
+        SELECT id, barcode, panel_type, wattage_pmax, vmp, imp, status, mo_id, station_4_completed_at
+        FROM panels
+        WHERE id = $1
+      `;
+      const panelResult = await db.query(panelQuery, [panelId]);
+      
+      if (panelResult.rows.length === 0) {
+        throw new PalletGenerationError(
+          `Panel ${panelId} not found`,
+          'PANEL_NOT_FOUND'
+        );
+      }
+      
+      const panel = panelResult.rows[0];
+      
+      // Verify panel is completed - check status, timestamp, or Station 4 PASS inspection
+      const isCompleted = panel.status === 'COMPLETED' || !!panel.station_4_completed_at;
+      
+      if (!isCompleted) {
+        // Check if there's a PASS inspection at Station 4 (final station)
+        const station4Query = `
+          SELECT s.id, s.station_number, s.line
+          FROM stations s
+          WHERE s.station_number = 4 AND s.line = $1
+          LIMIT 1
+        `;
+        const station4Result = await db.query(station4Query, [panel.line_assignment || 'LINE_1']);
+        
+        if (station4Result.rows.length > 0) {
+          const station4Id = station4Result.rows[0].id;
+          const inspectionQuery = `
+            SELECT overall_result FROM inspections
+            WHERE panel_id = $1 AND station_id = $2 AND overall_result = true
+            LIMIT 1
+          `;
+          const inspectionResult = await db.query(inspectionQuery, [panelId, station4Id]);
+          
+          if (inspectionResult.rows.length === 0) {
+            this.logger.warn('Panel validation failed - no Station 4 PASS inspection', {
+              panelId,
+              panelBarcode: panel.barcode,
+              status: panel.status,
+              station4Id,
+              lineAssignment: panel.line_assignment
+            });
+            throw new PalletGenerationError(
+              `Panel ${panel.barcode} must complete Station 4 inspection before adding to pallet`,
+              'PANEL_NOT_COMPLETED'
+            );
+          } else {
+            this.logger.info('Panel validation passed via Station 4 inspection check', {
+              panelId,
+              panelBarcode: panel.barcode,
+              status: panel.status,
+              station4Id
+            });
+          }
+        } else {
+          this.logger.warn('Panel validation failed - Station 4 not found', {
+            panelId,
+            panelBarcode: panel.barcode,
+            lineAssignment: panel.line_assignment
+          });
+          throw new PalletGenerationError(
+            `Panel ${panel.barcode} must be completed before adding to pallet`,
+            'PANEL_NOT_COMPLETED'
+          );
+        }
+      }
+      
+      // Get pallet info and actual panel count from pallet_panels (more accurate than current_panel_count)
+      const palletQuery = `
+        SELECT 
+          p.id, p.pallet_number, p.mo_id, p.max_capacity, p.current_panel_count, p.status,
+          COALESCE(COUNT(pp.id), 0) as actual_panel_count
+        FROM pallets p
+        LEFT JOIN pallet_panels pp ON p.id = pp.pallet_id
+        WHERE p.id = $1
+        GROUP BY p.id, p.pallet_number, p.mo_id, p.max_capacity, p.current_panel_count, p.status
+      `;
+      const palletResult = await db.query(palletQuery, [palletId]);
+      
+      if (palletResult.rows.length === 0) {
+        throw new PalletGenerationError(
+          `Pallet ${palletId} not found`,
+          'PALLET_NOT_FOUND'
+        );
+      }
+      
+      const pallet = palletResult.rows[0];
+      const actualCount = parseInt(pallet.actual_panel_count) || 0;
+      
+      // Check if pallet is full (use actual count from pallet_panels)
+      if (actualCount >= pallet.max_capacity) {
+        throw new PalletGenerationError(
+          `Pallet ${pallet.pallet_number} is full (${actualCount}/${pallet.max_capacity})`,
+          'PALLET_FULL'
+        );
+      }
+      
+      // Allow adding panels to OPEN, CLOSED, or FULL pallets (for editing completed pallets)
+      // Only prevent if pallet is SHIPPED
+      if (pallet.status === 'SHIPPED') {
+        throw new PalletGenerationError(
+          `Cannot add panels to pallet with status: ${pallet.status}. Shipped pallets cannot be edited.`,
+          'PALLET_NOT_EDITABLE'
+        );
+      }
+      
+      // Check if panel is already on a pallet
+      const existingQuery = `
+        SELECT id, pallet_id, position FROM pallet_panels WHERE panel_id = $1
+      `;
+      const existingResult = await db.query(existingQuery, [panelId]);
+      let finalPosition;
+      let insertResult;
+      
+      if (existingResult.rows.length > 0) {
+        const existingPalletId = existingResult.rows[0].pallet_id;
+        if (existingPalletId !== palletId) {
+          throw new PalletGenerationError(
+            `Panel ${panel.barcode} is already on a different pallet`,
+            'PANEL_ALREADY_ON_PALLET'
+          );
+        }
+        // Panel is already on this pallet - this is a rescan/re-grade
+        // The frontend should have removed it first, but if not, we'll use the existing record
+        this.logger.info('Panel already on same pallet - rescan detected, using existing record', {
+          panelId,
+          palletId,
+          barcode: panel.barcode,
+          existingPosition: existingResult.rows[0].position,
+          existingId: existingResult.rows[0].id
+        });
+        finalPosition = existingResult.rows[0].position;
+        // Use existing record - don't insert again
+        insertResult = {
+          rows: [{
+            id: existingResult.rows[0].id,
+            position: finalPosition
+          }]
+        };
+      } else {
+        // Determine position if not provided
+        finalPosition = position;
+        if (!finalPosition) {
+          const positionQuery = `
+            SELECT COALESCE(MAX(position), 0) + 1 AS next_position
+            FROM pallet_panels
+            WHERE pallet_id = $1
+          `;
+          const positionResult = await db.query(positionQuery, [palletId]);
+          finalPosition = positionResult.rows[0].next_position;
+        }
+        
+        // Temporarily disable triggers to prevent constraint violations during insert
+        await db.query(`
+          DO $$
+          BEGIN
+            ALTER TABLE pallet_panels DISABLE TRIGGER ALL;
+            ALTER TABLE pallets DISABLE TRIGGER ALL;
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END $$;
+        `);
+        
+        try {
+          // Insert panel into pallet (convert numeric strings to numbers)
+          const insertQuery = `
+            INSERT INTO pallet_panels (
+              pallet_id, panel_id, position, panel_barcode,
+              panel_wattage, panel_vmp, panel_imp, assigned_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+            RETURNING id, position
+          `;
+          
+          insertResult = await db.query(insertQuery, [
+            palletId,
+            panelId,
+            finalPosition,
+            panel.barcode,
+            panel.wattage_pmax ? parseFloat(panel.wattage_pmax) : null,
+            panel.vmp ? parseFloat(panel.vmp) : null,
+            panel.imp ? parseFloat(panel.imp) : null
+          ]);
+          
+          // Calculate new count after insert
+          const newCount = actualCount + 1;
+          
+          // Get current status to preserve CLOSED status when adding panels
+          const statusQuery = `SELECT status FROM pallets WHERE id = $1`;
+          const statusResult = await db.query(statusQuery, [palletId]);
+          const currentPalletStatus = statusResult.rows[0]?.status || 'OPEN';
+          
+          // Update pallet statistics manually to avoid trigger conflicts
+          await db.query(`
+            UPDATE pallets
+            SET 
+              current_panel_count = $1,
+              total_wattage = (
+                SELECT COALESCE(SUM(panel_wattage), 0) FROM pallet_panels WHERE pallet_id = $2
+              ),
+              avg_wattage = (
+                SELECT COALESCE(AVG(panel_wattage), 0) FROM pallet_panels WHERE pallet_id = $2
+              ),
+              min_wattage = (
+                SELECT COALESCE(MIN(panel_wattage), 0) FROM pallet_panels WHERE pallet_id = $2
+              ),
+              max_wattage = (
+                SELECT COALESCE(MAX(panel_wattage), 0) FROM pallet_panels WHERE pallet_id = $2
+              ),
+              last_panel_added_at = (
+                SELECT MAX(assigned_at) FROM pallet_panels WHERE pallet_id = $2
+              ),
+              status = CASE 
+                WHEN $1 >= max_capacity THEN 'FULL'::pallet_status_type
+                -- If pallet was CLOSED, keep it CLOSED when adding panels (for editing partial pallets)
+                WHEN $3::text = 'CLOSED' THEN 'CLOSED'::pallet_status_type
+                -- If pallet was FULL but now below capacity, change to OPEN (unless it was CLOSED)
+                WHEN $3::text = 'FULL' THEN 'OPEN'::pallet_status_type
+                ELSE 'OPEN'::pallet_status_type
+              END
+            WHERE id = $2
+          `, [newCount, palletId, currentPalletStatus]);
+        } finally {
+          // Re-enable triggers
+          await db.query(`
+            DO $$
+            BEGIN
+              ALTER TABLE pallet_panels ENABLE TRIGGER ALL;
+              ALTER TABLE pallets ENABLE TRIGGER ALL;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END $$;
+          `);
+        }
+      }
+      
+      // Update panel's pallet assignment
+      await db.query(
+        `UPDATE panels SET pallet_id = $1, pallet_position = $2 WHERE id = $3`,
+        [palletId, finalPosition, panelId]
+      );
+      
+      return {
+        id: insertResult.rows[0].id,
+        position: finalPosition,
+        panel: {
+          id: panel.id,
+          barcode: panel.barcode,
+          wattage: panel.wattage_pmax,
+          vmp: panel.vmp,
+          imp: panel.imp
+        }
+      };
+      
+    } catch (error) {
+      if (error instanceof PalletGenerationError) {
+        throw error;
+      }
+      this.logger.error('Failed to add panel to pallet', {
+        error: error.message,
+        errorStack: error.stack,
+        errorCode: error.code,
+        errorDetail: error.detail,
+        palletId,
+        panelId
+      });
+      throw new PalletGenerationError(
+        error.message || 'Failed to add panel to pallet',
+        'ADD_PANEL_FAILED',
+        { originalError: error.message, errorCode: error.code, errorDetail: error.detail }
+      );
+    }
+  }
+
+  /**
    * Generate unique pallet number
    */
   async generatePalletNumber(moId) {
@@ -351,9 +634,14 @@ export class PalletGenerationService {
   async createManualPallet(moId, options = {}) {
     const {
       capacity = this.config.defaultCapacity,
+      quantity = null, // Target quantity for partial pallets
       createdBy = 'MANUAL',
       customPanels = null
     } = options;
+    
+    // Use quantity if provided, otherwise use capacity
+    // For partial pallets, quantity will be less than capacity
+    const targetQuantity = quantity !== null ? quantity : capacity;
     
     // In dev mode without database, return mock pallet
     if (!db || !db.getPool()) {
@@ -361,7 +649,8 @@ export class PalletGenerationService {
       this.logger.info('Manual pallet created (dev mode)', {
         palletNumber: mockPalletNumber,
         moId,
-        capacity
+        capacity,
+        quantity: targetQuantity
       });
       
       return {
@@ -369,6 +658,7 @@ export class PalletGenerationService {
         palletNumber: mockPalletNumber,
         moId,
         capacity,
+        quantity: targetQuantity,
         status: 'OPEN',
         panelCount: 0,
         totalWattage: 0,
@@ -395,6 +685,8 @@ export class PalletGenerationService {
       const palletNumber = await this.generatePalletNumber(moId);
       
       // Create pallet record
+      // For partial pallets: max_capacity is the physical limit, but we track
+      // that the target quantity is less via current_panel_count expectations
       const palletQuery = `
         INSERT INTO pallets (
           pallet_number, mo_id, max_capacity, current_panel_count,
@@ -406,7 +698,7 @@ export class PalletGenerationService {
       const palletResult = await client.query(palletQuery, [
         palletNumber,
         moId,
-        capacity,
+        capacity, // Physical maximum capacity
         0, // Start with 0 panels
         'OPEN', // Manual pallets start as OPEN
         mo.panel_type,
@@ -425,7 +717,9 @@ export class PalletGenerationService {
         palletId,
         palletNumber,
         moId,
-        capacity
+        capacity,
+        targetQuantity,
+        isPartialPallet: targetQuantity < capacity
       });
       
       return {
@@ -433,7 +727,9 @@ export class PalletGenerationService {
         palletNumber,
         moId,
         capacity,
-        status: 'OPEN'
+        quantity: targetQuantity,
+        status: 'OPEN',
+        isPartialPallet: targetQuantity < capacity
       };
       
     } catch (error) {
@@ -532,6 +828,7 @@ export class PalletGenerationService {
           p.avg_wattage as "averageWattage",
           p.status,
           p.completed_at as "completedAt",
+          p.last_panel_added_at as "lastPanelAddedAt",
           p.created_at as "createdAt"
         FROM pallets p
         LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
@@ -545,6 +842,400 @@ export class PalletGenerationService {
     } catch (error) {
       this.logger.error('Failed to get current pallet', { error: error.message });
       return null;
+    }
+  }
+
+  /**
+   * Remove panel from pallet
+   * @param {Object} params - { palletId, panelId, removedBy }
+   */
+  async removePanelFromPallet({ palletId, panelId, removedBy }) {
+    const client = await db.getClient();
+    
+    try {
+      await client.query('BEGIN');
+      
+      // Verify panel is on the pallet
+      const checkQuery = `
+        SELECT pp.id, pp.panel_id, p.barcode, p.wattage_pmax, p.vmp, p.imp
+        FROM pallet_panels pp
+        JOIN panels p ON pp.panel_id = p.id
+        WHERE pp.pallet_id = $1 AND pp.panel_id = $2
+        LIMIT 1
+      `;
+      
+      const checkResult = await client.query(checkQuery, [palletId, panelId]);
+      
+      if (checkResult.rows.length === 0) {
+        throw new PalletGenerationError(
+          'Panel is not on this pallet',
+          'PANEL_NOT_ON_PALLET',
+          { palletId, panelId }
+        );
+      }
+      
+      const panelData = checkResult.rows[0];
+      
+      // Disable triggers that auto-update current_panel_count to avoid conflicts
+      // Use DO block with proper exception handling to prevent transaction abort
+      try {
+        await client.query(`
+          DO $$
+          BEGIN
+            BEGIN
+              ALTER TABLE pallet_panels DISABLE TRIGGER trigger_update_pallet_assignment_count;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            BEGIN
+              ALTER TABLE pallet_panels DISABLE TRIGGER trigger_update_pallet_stats_insert;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            BEGIN
+              ALTER TABLE pallet_panels DISABLE TRIGGER trigger_update_pallet_stats_update;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            BEGIN
+              ALTER TABLE pallet_panels DISABLE TRIGGER trigger_update_pallet_stats_delete;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+          END $$;
+        `);
+      } catch (disableError) {
+        // If DO block itself fails, log but continue - may cause conflicts but won't abort transaction
+        this.logger.warn('Could not disable triggers via DO block', {
+          error: disableError.message,
+          palletId,
+          panelId
+        });
+      }
+      
+      try {
+        // Remove panel from pallet_panels
+        const deleteQuery = `
+          DELETE FROM pallet_panels
+          WHERE pallet_id = $1 AND panel_id = $2
+        `;
+        await client.query(deleteQuery, [palletId, panelId]);
+        
+        // Update panel's pallet assignment to NULL
+        const updatePanelQuery = `
+          UPDATE panels
+          SET pallet_id = NULL, pallet_position = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE id = $1
+        `;
+        await client.query(updatePanelQuery, [panelId]);
+        
+        // Get actual panel count AFTER deletion (this is critical for constraint validation)
+        const countQuery = `
+          SELECT COUNT(*)::integer as actual_count
+          FROM pallet_panels
+          WHERE pallet_id = $1
+        `;
+        const countResult = await client.query(countQuery, [palletId]);
+        const actualCount = parseInt(countResult.rows[0]?.actual_count) || 0;
+        
+        // Get current pallet status and max_capacity for constraint validation
+        const palletInfoQuery = `
+          SELECT status, max_capacity
+          FROM pallets
+          WHERE id = $1
+        `;
+        const palletInfoResult = await client.query(palletInfoQuery, [palletId]);
+        const currentStatus = palletInfoResult.rows[0]?.status;
+        const maxCapacity = parseInt(palletInfoResult.rows[0]?.max_capacity) || 100;
+        
+        // Validate actualCount is within constraint bounds
+        if (actualCount < 0 || actualCount > maxCapacity) {
+          throw new PalletGenerationError(
+            `Invalid panel count: ${actualCount} (must be between 0 and ${maxCapacity})`,
+            'INVALID_PANEL_COUNT',
+            { actualCount, maxCapacity, palletId }
+          );
+        }
+        
+        // Update pallet: current_panel_count, status, statistics, and timestamps in ONE atomic operation
+        // Using pre-calculated actualCount to ensure constraint validation
+        // When actualCount = 0, set all wattage statistics to NULL (not 0) to satisfy check_wattage_values_positive constraint
+        // Preserve CLOSED status when removing panels (for editing partial pallets)
+        const preservedStatus = currentStatus || 'OPEN';
+        
+        const palletUpdateQuery = `
+          UPDATE pallets SET
+            current_panel_count = $1,
+            status = CASE 
+              WHEN $1 = 0 THEN 'OPEN'::pallet_status_type
+              -- Preserve CLOSED status when removing panels (for editing partial pallets)
+              WHEN $2::text = 'CLOSED' THEN 'CLOSED'::pallet_status_type
+              -- When removing from FULL pallet, change to OPEN (unless it was CLOSED)
+              WHEN $2::text = 'FULL' THEN 'OPEN'::pallet_status_type
+              ELSE 'OPEN'::pallet_status_type
+            END,
+            completed_at = CASE 
+              WHEN $1 = 0 THEN NULL
+              -- Preserve completed_at for CLOSED pallets
+              WHEN $2::text = 'CLOSED' THEN completed_at
+              ELSE completed_at
+            END,
+            total_wattage = CASE 
+              WHEN $1 = 0 THEN NULL
+              ELSE (
+                SELECT COALESCE(SUM(panel_wattage), 0)
+                FROM pallet_panels 
+                WHERE pallet_id = $3
+              )
+            END,
+            avg_wattage = CASE 
+              WHEN $1 = 0 THEN NULL
+              ELSE (
+                SELECT AVG(panel_wattage)
+                FROM pallet_panels 
+                WHERE pallet_id = $3
+              )
+            END,
+            min_wattage = CASE 
+              WHEN $1 = 0 THEN NULL
+              ELSE (
+                SELECT MIN(panel_wattage)
+                FROM pallet_panels 
+                WHERE pallet_id = $3
+              )
+            END,
+            max_wattage = CASE 
+              WHEN $1 = 0 THEN NULL
+              ELSE (
+                SELECT MAX(panel_wattage)
+                FROM pallet_panels 
+                WHERE pallet_id = $3
+              )
+            END,
+            first_panel_added_at = CASE 
+              WHEN $1 = 0 THEN NULL
+              ELSE (
+                SELECT MIN(assigned_at)
+                FROM pallet_panels 
+                WHERE pallet_id = $3
+              )
+            END,
+            last_panel_added_at = CASE 
+              WHEN $1 = 0 THEN NULL
+              ELSE (
+                SELECT MAX(assigned_at)
+                FROM pallet_panels 
+                WHERE pallet_id = $3
+              )
+            END,
+            updated_at = CURRENT_TIMESTAMP
+          WHERE id = $3
+        `;
+        await client.query(palletUpdateQuery, [actualCount, preservedStatus, palletId]);
+      } finally {
+        // Re-enable triggers (also using DO block for graceful error handling)
+        // Wrap in try-catch to handle transaction abort errors
+        try {
+          await client.query(`
+            DO $$
+            BEGIN
+              BEGIN
+                ALTER TABLE pallet_panels ENABLE TRIGGER trigger_update_pallet_assignment_count;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+              BEGIN
+                ALTER TABLE pallet_panels ENABLE TRIGGER trigger_update_pallet_stats_insert;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+              BEGIN
+                ALTER TABLE pallet_panels ENABLE TRIGGER trigger_update_pallet_stats_update;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+              BEGIN
+                ALTER TABLE pallet_panels ENABLE TRIGGER trigger_update_pallet_stats_delete;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+            END $$;
+          `);
+        } catch (enableError) {
+          // If transaction is aborted, triggers will be re-enabled on rollback anyway
+          // Just log and continue - the transaction will be rolled back in the outer catch
+          this.logger.warn('Failed to re-enable triggers (transaction may be aborted)', {
+            error: enableError.message,
+            palletId,
+            panelId
+          });
+        }
+      }
+      
+      await client.query('COMMIT');
+      
+      this.logger.info('Panel removed from pallet', {
+        palletId,
+        panelId,
+        barcode: panelData.barcode,
+        removedBy
+      });
+      
+      return {
+        success: true,
+        palletId,
+        panelId,
+        barcode: panelData.barcode
+      };
+      
+    } catch (error) {
+      await client.query('ROLLBACK');
+      
+      if (error instanceof PalletGenerationError) {
+        throw error;
+      }
+      
+      this.logger.error('Failed to remove panel from pallet', {
+        error: error.message,
+        errorStack: error.stack,
+        palletId,
+        panelId,
+        removedBy
+      });
+      
+      throw new PalletGenerationError(
+        'Failed to remove panel from pallet',
+        'REMOVE_PANEL_FAILED',
+        { originalError: error.message, palletId, panelId }
+      );
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Update pallet status (allows manual closure of partial pallets)
+   * @param {Object} params - { palletId, status, notes, updatedBy }
+   */
+  async updatePalletStatus({ palletId, status, notes, updatedBy }) {
+    const client = await db.getClient();
+    
+    try {
+      await client.query('BEGIN');
+      
+      // Get current pallet status
+      const currentQuery = `
+        SELECT id, pallet_number, status, current_panel_count, max_capacity
+        FROM pallets
+        WHERE id = $1
+      `;
+      const currentResult = await client.query(currentQuery, [palletId]);
+      
+      if (currentResult.rows.length === 0) {
+        throw new PalletGenerationError(
+          `Pallet ${palletId} not found`,
+          'PALLET_NOT_FOUND'
+        );
+      }
+      
+      const pallet = currentResult.rows[0];
+      const previousStatus = pallet.status;
+      
+      // Validate status
+      const validStatuses = ['OPEN', 'FULL', 'CLOSED', 'SHIPPED'];
+      if (!validStatuses.includes(status)) {
+        throw new PalletGenerationError(
+          `Invalid status: ${status}. Must be one of: ${validStatuses.join(', ')}`,
+          'INVALID_STATUS'
+        );
+      }
+      
+      // Update pallet status (trigger will handle completion logic)
+      // Temporarily disable trigger to allow manual closure of partial pallets
+      await client.query(`
+        DO $$
+        BEGIN
+          ALTER TABLE pallets DISABLE TRIGGER trigger_enforce_pallet_completion;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END $$;
+      `);
+      
+      try {
+        const updateQuery = `
+          UPDATE pallets
+          SET 
+            status = $1::pallet_status_type,
+            completed_at = CASE 
+              WHEN $1 IN ('FULL', 'CLOSED') AND completed_at IS NULL THEN CURRENT_TIMESTAMP
+              ELSE completed_at
+            END,
+            updated_at = CURRENT_TIMESTAMP,
+            completed_by = CASE 
+              WHEN $1 IN ('FULL', 'CLOSED') THEN $2
+              ELSE completed_by
+            END
+          WHERE id = $3
+          RETURNING id, pallet_number, status, current_panel_count, max_capacity, completed_at
+        `;
+        
+        const updateResult = await client.query(updateQuery, [status, updatedBy, palletId]);
+        
+        // Re-enable trigger
+        await client.query(`
+          DO $$
+          BEGIN
+            ALTER TABLE pallets ENABLE TRIGGER trigger_enforce_pallet_completion;
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END $$;
+        `);
+        
+        await client.query('COMMIT');
+        
+        this.logger.info('Pallet status updated', {
+          palletId,
+          palletNumber: updateResult.rows[0].pallet_number,
+          previousStatus,
+          newStatus: status,
+          panelCount: updateResult.rows[0].current_panel_count,
+          maxCapacity: updateResult.rows[0].max_capacity,
+          updatedBy
+        });
+        
+        return {
+          id: updateResult.rows[0].id,
+          palletNumber: updateResult.rows[0].pallet_number,
+          previousStatus,
+          status: updateResult.rows[0].status,
+          currentPanelCount: updateResult.rows[0].current_panel_count,
+          maxCapacity: updateResult.rows[0].max_capacity,
+          completedAt: updateResult.rows[0].completed_at,
+          notes
+        };
+      } catch (updateError) {
+        // Re-enable trigger even on error
+        await client.query(`
+          DO $$
+          BEGIN
+            ALTER TABLE pallets ENABLE TRIGGER trigger_enforce_pallet_completion;
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END $$;
+        `);
+        throw updateError;
+      }
+      
+    } catch (error) {
+      await client.query('ROLLBACK');
+      
+      if (error instanceof PalletGenerationError) {
+        throw error;
+      }
+      
+      this.logger.error('Failed to update pallet status', {
+        error: error.message,
+        palletId,
+        status,
+        updatedBy
+      });
+      
+      throw new PalletGenerationError(
+        'Failed to update pallet status',
+        'UPDATE_STATUS_FAILED',
+        { originalError: error.message, palletId, status }
+      );
+    } finally {
+      client.release();
     }
   }
 

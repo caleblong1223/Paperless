@@ -233,8 +233,10 @@ export class PalletSheetService {
           }
         });
         
-        // Pipe to file
-        doc.pipe(await fs.open(pdfPath, 'w'));
+        // Create write stream and pipe PDF to file
+        const writeStream = (await import('fs')).createWriteStream(pdfPath);
+        
+        doc.pipe(writeStream);
         
         // Generate PDF content
         await this.generatePDFContent(doc, palletData, qrCodeDataURL, options);
@@ -243,8 +245,16 @@ export class PalletSheetService {
         doc.end();
         
         // Wait for PDF to be written
-        doc.on('end', () => {
+        writeStream.on('finish', () => {
           resolve(pdfPath);
+        });
+        
+        writeStream.on('error', (error) => {
+          reject(new PalletSheetError(
+            'PDF file write failed',
+            'PDF_WRITE_FAILED',
+            { error: error.message }
+          ));
         });
         
         doc.on('error', (error) => {
@@ -338,16 +348,23 @@ export class PalletSheetService {
        .fillColor(this.config.pdf.colors.primary)
        .text('SUMMARY', 200, yPosition);
     
+    // Helper function to safely convert to number and format
+    const safeToFixed = (value, decimals) => {
+      if (value == null || isNaN(value)) return 'N/A';
+      const num = typeof value === 'number' ? value : parseFloat(value);
+      return isNaN(num) ? 'N/A' : num.toFixed(decimals);
+    };
+    
     doc.fontSize(this.config.pdf.fontSize.body)
        .fillColor(this.config.pdf.colors.primary)
        .text(`Total Panels: ${aggregatedData.totalPanels}`, 200, yPosition + 25)
-       .text(`Total Wattage: ${aggregatedData.wattageStats.total.toFixed(3)} W`, 200, yPosition + 40)
-       .text(`Average Wattage: ${aggregatedData.wattageStats.average.toFixed(3)} W`, 200, yPosition + 55)
-       .text(`Quality Pass Rate: ${aggregatedData.qualityMetrics.passRate.toFixed(1)}%`, 200, yPosition + 70)
-       .text(`Utilization: ${aggregatedData.utilizationRate.toFixed(1)}%`, 200, yPosition + 85);
+       .text(`Total Wattage: ${safeToFixed(aggregatedData.wattageStats.total, 3)} W`, 200, yPosition + 40)
+       .text(`Average Wattage: ${safeToFixed(aggregatedData.wattageStats.average, 3)} W`, 200, yPosition + 55)
+       .text(`Quality Pass Rate: ${safeToFixed(aggregatedData.qualityMetrics.passRate, 1)}%`, 200, yPosition + 70)
+       .text(`Utilization: ${safeToFixed(aggregatedData.utilizationRate, 1)}%`, 200, yPosition + 85);
     
     // Wattage range
-    doc.text(`Wattage Range: ${aggregatedData.wattageStats.minimum.toFixed(3)} - ${aggregatedData.wattageStats.maximum.toFixed(3)} W`, 200, yPosition + 100);
+    doc.text(`Wattage Range: ${safeToFixed(aggregatedData.wattageStats.minimum, 3)} - ${safeToFixed(aggregatedData.wattageStats.maximum, 3)} W`, 200, yPosition + 100);
   }
 
   /**
@@ -382,12 +399,12 @@ export class PalletSheetService {
       
       doc.fontSize(this.config.pdf.fontSize.small)
          .fillColor(this.config.pdf.colors.primary)
-         .text(panel.position.toString(), 50, yPosition)
-         .text(panel.panel_barcode, 100, yPosition)
-         .text(panel.panel_wattage ? panel.panel_wattage.toFixed(3) : 'N/A', 250, yPosition)
-         .text(panel.panel_vmp ? panel.panel_vmp.toFixed(2) : 'N/A', 320, yPosition)
-         .text(panel.panel_imp ? panel.panel_imp.toFixed(2) : 'N/A', 380, yPosition)
-         .text(panel.quality_status || 'N/A', 440, yPosition);
+        .text(panel.position.toString(), 50, yPosition)
+        .text(panel.panel_barcode, 100, yPosition)
+        .text(panel.panel_wattage ? (typeof panel.panel_wattage === 'number' ? panel.panel_wattage : parseFloat(panel.panel_wattage)).toFixed(3) : 'N/A', 250, yPosition)
+        .text(panel.panel_vmp ? (typeof panel.panel_vmp === 'number' ? panel.panel_vmp : parseFloat(panel.panel_vmp)).toFixed(2) : 'N/A', 320, yPosition)
+        .text(panel.panel_imp ? (typeof panel.panel_imp === 'number' ? panel.panel_imp : parseFloat(panel.panel_imp)).toFixed(2) : 'N/A', 380, yPosition)
+        .text(panel.quality_status || 'N/A', 440, yPosition);
       
       yPosition += 15;
     }

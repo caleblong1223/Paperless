@@ -27,6 +27,14 @@ router.get('/', asyncHandler(palletController.getPallets));
 router.get('/current', asyncHandler(palletController.getCurrentPallet));
 
 /**
+ * @route   GET /api/v1/pallets/mo/:moId
+ * @desc    Get all pallets for a manufacturing order
+ * @access  Private (All roles)
+ * @param   moId - Manufacturing order ID
+ */
+router.get('/mo/:moId', asyncHandler(palletController.getPalletsByMoId));
+
+/**
  * @route   POST /api/v1/pallets
  * @desc    Create new pallet (automatic or manual)
  * @access  Private (Inspector/Supervisor roles)
@@ -63,6 +71,14 @@ router.get('/:id/summary', asyncHandler(palletController.getPalletSummary));
  * @access  Private (All roles)
  * @param   palletId - Pallet ID (numeric)
  * @body    { options?: object } - Optional generation options
+ */
+router.post('/:id/generate-sheet', asyncHandler(palletController.generatePalletSheet));
+
+/**
+ * @route   GET /api/v1/pallets/:palletId/sheet
+ * @desc    Get pallet sheet PDF (download)
+ * @access  Private (All roles)
+ * @param   palletId - Pallet ID (numeric)
  */
 router.get('/:id/sheet', asyncHandler(palletController.generatePalletSheet));
 

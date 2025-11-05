@@ -17,6 +17,10 @@ interface HistoryEvent {
   stationName?: string
   success?: boolean
   errorMessage?: string
+  finalGrade?: string
+  palletNumber?: string
+  palletId?: number
+  palletizedAt?: string
 }
 
 export default function PanelHistoryModal({ isOpen, barcode, onClose }: PanelHistoryModalProps) {
@@ -44,7 +48,11 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose }: PanelHis
         timestamp: e.timestamp,
         stationName: e.stationName || e.station_name,
         success: typeof e.success === 'boolean' ? e.success : undefined,
-        errorMessage: e.errorMessage || e.error_message
+        errorMessage: e.errorMessage || e.error_message,
+        finalGrade: e.finalGrade || e.final_grade,
+        palletNumber: e.palletNumber || e.pallet_number,
+        palletId: e.palletId || e.pallet_id,
+        palletizedAt: e.palletizedAt || e.palletized_at
       })))
 
       setPanelInfo(panelRes.data || panelRes)
@@ -151,6 +159,7 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose }: PanelHis
                       <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Station</th>
                       <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Event</th>
                       <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Result</th>
+                      <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Grade</th>
                       <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fail Reason</th>
                     </tr>
                   </thead>
@@ -165,7 +174,22 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose }: PanelHis
                           {ev.success === false && <span className="px-2 py-0.5 rounded-full text-xs bg-red-100 text-red-800">Failed</span>}
                           {typeof ev.success !== 'boolean' && <span className="text-gray-500 text-xs">-</span>}
                         </td>
-                        <td className="px-4 py-2 text-sm text-red-700">{ev.errorMessage || ''}</td>
+                        <td className="px-4 py-2 text-sm">
+                          {ev.finalGrade && (
+                            <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                              ev.finalGrade === 'A' ? 'bg-green-100 text-green-800' :
+                              ev.finalGrade === 'B' ? 'bg-yellow-100 text-yellow-800' :
+                              ev.finalGrade === 'F' ? 'bg-red-100 text-red-800' :
+                              'bg-gray-100 text-gray-800'
+                            }`}>
+                              Grade {ev.finalGrade}
+                            </span>
+                          )}
+                          {!ev.finalGrade && <span className="text-gray-500 text-xs">-</span>}
+                        </td>
+                        <td className="px-4 py-2 text-sm text-red-700">
+                          {ev.success === false ? (ev.errorMessage || '') : ''}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

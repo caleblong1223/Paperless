@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
-import { QrCodeIcon, CameraIcon, XMarkIcon, ArrowRightIcon } from '@heroicons/react/24/outline';
+import { QrCodeIcon, CameraIcon, XMarkIcon, ArrowRightIcon, PhotoIcon } from '@heroicons/react/24/outline';
+import { createWorker } from 'tesseract.js';
 import audioFeedbackService from '../services/audioFeedbackService';
 import barcodeScanningService from '../services/barcodeScanningService';
 import { barcodePerformanceService } from '../services/barcodePerformanceService';
@@ -38,46 +38,137 @@ export default function BarcodeScanner({
   const [retryCount, setRetryCount] = useState(0);
   const [maxRetries] = useState(3);
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [isProcessingImage, setIsProcessingImage] = useState(false);
+  const [capturedImage, setCapturedImage] = useState<string | null>(null);
   
-  const scannerRef = useRef<Html5Qrcode | null>(null);
   const videoContainerRef = useRef<HTMLDivElement>(null);
-  const scannerElementIdRef = useRef<string>(`barcode-scanner-video-${Math.random().toString(36).slice(2)}`);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const ocrWorkerRef = useRef<any>(null);
 
-  // Initialize audio feedback service
+  // Initialize audio feedback service and OCR worker
   useEffect(() => {
     audioFeedbackService.initialize();
+    
+    // Initialize Tesseract OCR worker
+    const initOCR = async () => {
+      try {
+        const worker = await createWorker('eng');
+        await worker.setParameters({
+          tessedit_char_whitelist: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+        });
+        ocrWorkerRef.current = worker;
+        console.log('[BarcodeScanner] OCR worker initialized');
+      } catch (error) {
+        console.error('[BarcodeScanner] Failed to initialize OCR:', error);
+      }
+    };
+    
+    initOCR();
+    
     return () => {
       audioFeedbackService.dispose();
+      if (ocrWorkerRef.current) {
+        ocrWorkerRef.current.terminate();
+      }
     };
   }, []);
 
-  // Initialize camera devices
+  // Check camera availability and enumerate devices
+  // Note: enumerateDevices() can be called without permission, but labels won't be available until permission is granted
+  const enumerateCameras = useCallback(async (updateLabels = false) => {
+    try {
+      // First check if mediaDevices is available
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+        throw new Error('Camera API not supported in this browser');
+      }
+
+      // Check if we're on HTTPS (required for camera access, except localhost)
+      const isSecure = window.location.protocol === 'https:' || 
+                      window.location.hostname === 'localhost' || 
+                      window.location.hostname === '127.0.0.1';
+      
+      if (!isSecure) {
+        throw new Error('Camera requires HTTPS connection. Please use HTTPS or localhost.');
+      }
+
+      // Enumerate devices - works without permission, but labels may be empty until permission granted
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoDevices = devices
+        .filter(device => device.kind === 'videoinput')
+        .map(device => ({
+          id: device.deviceId,
+          label: device.label || (device.deviceId ? `Camera ${device.deviceId.substring(0, 8)}...` : 'Unknown Camera')
+        }));
+
+      // Only update if we have devices, or if we're updating labels after permission
+      if (videoDevices.length > 0 || updateLabels) {
+        setCameras(videoDevices);
+        
+        // Set selected camera if we don't have one yet
+        if (videoDevices.length > 0 && !selectedCamera) {
+          setSelectedCamera(videoDevices[0].id);
+        }
+      }
+      
+      return videoDevices;
+    } catch (error: any) {
+      console.error('Failed to enumerate cameras:', error);
+      // Don't throw - just log, so we can still try to use camera
+      return [];
+    }
+  }, [selectedCamera]);
+
+  // Initialize cameras on mount (without permission, labels may be empty)
   useEffect(() => {
     const initializeCameras = async () => {
       try {
-        if (videoContainerRef.current) {
-          const html5QrCode = new Html5Qrcode(scannerElementIdRef.current);
-          scannerRef.current = html5QrCode;
-          
-          const devices = await (Html5Qrcode as any).getCameras();
-          setCameras(devices);
-          
-          if (devices.length > 0) {
-            setSelectedCamera(devices[0].id);
-          }
+        console.log('[BarcodeScanner] Initializing cameras on mount...');
+        
+        // Check if mediaDevices is available
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+          console.warn('[BarcodeScanner] Camera API not available');
+          setErrorMessage('Camera API not supported in this browser');
+          return;
         }
-      } catch (error) {
-        console.error('Failed to initialize cameras:', error);
-        setErrorMessage('Failed to access camera. Please check permissions.');
-        audioFeedbackService.playError();
+
+        console.log('[BarcodeScanner] Enumerating devices...');
+        // Enumerate devices - works without permission, but labels may be empty
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        console.log('[BarcodeScanner] All devices:', devices);
+        
+        const videoDevices = devices
+          .filter(device => device.kind === 'videoinput')
+          .map(device => ({
+            id: device.deviceId,
+            label: device.label || (device.deviceId ? `Camera ${device.deviceId.substring(0, 8)}...` : 'Unknown Camera')
+          }));
+
+        console.log('[BarcodeScanner] Video devices found:', videoDevices.length, videoDevices);
+
+        if (videoDevices.length > 0) {
+          setCameras(videoDevices);
+          setSelectedCamera(videoDevices[0].id);
+          console.log('[BarcodeScanner] ✅ Cameras initialized, selected:', videoDevices[0].id);
+        } else {
+          console.warn('[BarcodeScanner] ⚠️ No cameras found. User will need to grant permission first.');
+          setErrorMessage('No cameras detected. Click "Start Camera" to grant permission.');
+        }
+      } catch (error: any) {
+        console.error('[BarcodeScanner] ❌ Failed to initialize cameras:', error);
+        setErrorMessage(`Failed to detect cameras: ${error.message}`);
       }
     };
 
     initializeCameras();
+  }, []); // Only run once on mount
 
+  // Cleanup on unmount
+  useEffect(() => {
     return () => {
-      if (scannerRef.current && isScanning) {
-        scannerRef.current.stop().catch(console.error);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
       }
       setIsCameraActive(false);
     };
@@ -90,159 +181,7 @@ export default function BarcodeScanner({
     }
   }, [autoStart, selectedCamera, isScanning, cameras.length]);
 
-  // Start scanning
-  const startScanning = useCallback(async () => {
-    if (!scannerRef.current || !selectedCamera) {
-      setErrorMessage('No camera selected or scanner not initialized');
-      audioFeedbackService.playError();
-      return;
-    }
-
-    const scanStartTime = performance.now();
-    let cameraInitTime = 0;
-    let barcodeDetectionTime = 0;
-    let validationTime = 0;
-
-    try {
-      setIsScanning(true);
-      setScanStatus('scanning');
-      setErrorMessage('');
-      setIsCameraActive(false);
-      
-      // Play scan start sound
-      audioFeedbackService.playScan();
-
-      const cameraInitStart = performance.now();
-      try {
-        await scannerRef.current.start(
-          { deviceId: { exact: selectedCamera } } as any,
-          {
-            fps: 10,
-            qrbox: { width: 250, height: 250 },
-            aspectRatio: 1.0,
-            disableFlip: false
-          },
-          (decodedText: string) => {
-            const detectionStart = performance.now();
-            barcodeDetectionTime = detectionStart - scanStartTime;
-            
-            // Accept ANY barcode - let backend validate
-            const validationStart = performance.now();
-            const validationEnd = performance.now();
-            validationTime = validationEnd - validationStart;
-            
-            setScanStatus('success');
-            audioFeedbackService.playSuccess();
-            
-            // Record successful scan metrics
-            const totalTime = performance.now() - scanStartTime;
-            barcodePerformanceService.recordScanMetrics({
-              scanTime: totalTime,
-              cameraInitTime,
-              barcodeDetectionTime,
-              validationTime,
-              totalProcessingTime: totalTime,
-              scanMode: 'camera',
-              success: true,
-              timestamp: Date.now()
-            });
-            
-            onScanSuccess(decodedText);
-            stopScanning();
-          },
-          (error: any) => {
-            console.log('Scan error:', error);
-            handleScanError(error);
-            
-            // Record error metrics
-            const totalTime = performance.now() - scanStartTime;
-            barcodePerformanceService.recordScanMetrics({
-              scanTime: totalTime,
-              cameraInitTime,
-              barcodeDetectionTime,
-              validationTime,
-              totalProcessingTime: totalTime,
-              scanMode: 'camera',
-              success: false,
-              errorType: error.name || 'scan_error',
-              timestamp: Date.now()
-            });
-          }
-        );
-        setIsCameraActive(true);
-      } catch (primaryErr) {
-        // Fallback to rear camera by facingMode
-        console.warn('Primary camera start failed, falling back to facingMode: environment', primaryErr);
-        await scannerRef.current.start(
-          { facingMode: { exact: 'environment' } } as any,
-          {
-            fps: 10,
-            qrbox: { width: 250, height: 250 },
-            aspectRatio: 1.0,
-            disableFlip: false
-          },
-          (decodedText: string) => {
-            const detectionStart = performance.now();
-            barcodeDetectionTime = detectionStart - scanStartTime;
-            
-            // Accept ANY barcode - let backend validate
-            const validationStart = performance.now();
-            const validationEnd = performance.now();
-            validationTime = validationEnd - validationStart;
-            
-            setScanStatus('success');
-            audioFeedbackService.playSuccess();
-            const totalTime = performance.now() - scanStartTime;
-            barcodePerformanceService.recordScanMetrics({
-              scanTime: totalTime,
-              cameraInitTime,
-              barcodeDetectionTime,
-              validationTime,
-              totalProcessingTime: totalTime,
-              scanMode: 'camera',
-              success: true,
-              timestamp: Date.now()
-            });
-            onScanSuccess(decodedText);
-            stopScanning();
-          },
-          (error: any) => {
-            console.log('Scan error (fallback):', error);
-            handleScanError(error);
-          }
-        );
-        setIsCameraActive(true);
-      }
-      
-      cameraInitTime = performance.now() - cameraInitStart;
-    } catch (err: any) {
-      console.error('Failed to start scanning:', err);
-      setErrorMessage(err?.message || 'Failed to start camera');
-      setIsCameraActive(false);
-      setIsScanning(false);
-    }
-  }, [selectedCamera]);
-
-  const stopScanning = useCallback(async () => {
-    if (!scannerRef.current) return;
-    try {
-      await scannerRef.current.stop();
-      setIsScanning(false);
-      setScanStatus('idle');
-      setIsCameraActive(false);
-    } catch (error) {
-      console.error('Failed to stop scanning:', error);
-    }
-  }, []);
-
-  const resetErrorState = useCallback(() => {
-    setErrorMessage('');
-    setErrorCount(0);
-    setRetryCount(0);
-  }, []);
-
-
-  // Enhanced error handling
+  // Enhanced error handling - used for camera initialization errors
   const handleScanError = useCallback((error: any) => {
     const newErrorCount = errorCount + 1;
     setErrorCount(newErrorCount);
@@ -253,12 +192,6 @@ export default function BarcodeScanner({
       setErrorMessage('Camera scanning failed multiple times. Please use manual entry.');
       audioFeedbackService.playError();
       onScanError('Camera scanning failed. Please use manual entry.');
-      return;
-    }
-    
-    // Don't show every scan error to user, only critical ones
-    if (error.name === 'NotFoundException') {
-      // This is normal - no barcode found in frame
       return;
     }
     
@@ -273,8 +206,355 @@ export default function BarcodeScanner({
       setErrorMessage('Camera not supported. Please use manual entry.');
       audioFeedbackService.playError();
       setScanMode('manual');
+    } else {
+      setErrorMessage(error.message || 'Camera error occurred');
+      audioFeedbackService.playError();
     }
   }, [errorCount, maxErrors, onScanError]);
+
+  // Start camera preview (for click-to-capture mode)
+  const startScanning = useCallback(async () => {
+    console.log('[BarcodeScanner] startScanning called', { 
+      hasVideoRef: !!videoRef.current, 
+      selectedCamera, 
+      camerasCount: cameras.length 
+    });
+
+    if (!videoRef.current) {
+      const errorMsg = 'Video element not available';
+      console.error('[BarcodeScanner]', errorMsg);
+      setErrorMessage(errorMsg);
+      audioFeedbackService.playError();
+      return;
+    }
+
+    try {
+      setIsScanning(true);
+      setScanStatus('scanning');
+      setErrorMessage('');
+      setIsCameraActive(false);
+      setCapturedImage(null);
+      
+      // Play scan start sound
+      audioFeedbackService.playScan();
+
+      // Check if mediaDevices is available
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Camera API not supported in this browser. Please use a modern browser.');
+      }
+
+      // Check HTTPS requirement (except localhost)
+      const isSecure = window.location.protocol === 'https:' || 
+                      window.location.hostname === 'localhost' || 
+                      window.location.hostname === '127.0.0.1';
+      
+      if (!isSecure) {
+        throw new Error('Camera requires HTTPS connection. Please access this page via HTTPS or localhost.');
+      }
+
+      let cameraToUse = selectedCamera;
+      
+      // If no cameras enumerated yet, try to enumerate them first
+      if (cameras.length === 0 || !selectedCamera) {
+        console.log('[BarcodeScanner] No cameras in list or no selection, attempting to enumerate...');
+        try {
+          // First try to enumerate without permission
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoDevices = devices
+            .filter(device => device.kind === 'videoinput')
+            .map(device => ({
+              id: device.deviceId,
+              label: device.label || (device.deviceId ? `Camera ${device.deviceId.substring(0, 8)}...` : 'Unknown Camera')
+            }));
+          
+          if (videoDevices.length > 0) {
+            setCameras(videoDevices);
+            cameraToUse = videoDevices[0].id;
+            setSelectedCamera(videoDevices[0].id);
+            console.log('[BarcodeScanner] ✅ Cameras enumerated:', videoDevices);
+          }
+        } catch (enumError) {
+          console.warn('[BarcodeScanner] Enumeration failed, will request permission:', enumError);
+        }
+      }
+      
+      // If still no cameras, try requesting permission first to get device labels
+      if (cameras.length === 0 || !cameraToUse) {
+        try {
+          console.log('[BarcodeScanner] Requesting temporary permission to enumerate cameras...');
+          // Request permission with a basic constraint first
+          const tempStream = await navigator.mediaDevices.getUserMedia({ 
+            video: { facingMode: 'environment' } 
+          });
+          // Stop the temporary stream immediately
+          tempStream.getTracks().forEach(track => track.stop());
+          
+          // Now enumerate devices with labels
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoDevices = devices
+            .filter(device => device.kind === 'videoinput')
+            .map(device => ({
+              id: device.deviceId,
+              label: device.label || (device.deviceId ? `Camera ${device.deviceId.substring(0, 8)}...` : 'Unknown Camera')
+            }));
+          
+          if (videoDevices.length > 0) {
+            setCameras(videoDevices);
+            cameraToUse = videoDevices[0].id;
+            setSelectedCamera(videoDevices[0].id);
+            console.log('[BarcodeScanner] ✅ Cameras enumerated after permission:', videoDevices);
+          }
+        } catch (permError: any) {
+          console.error('[BarcodeScanner] Camera permission denied:', permError);
+          if (permError.name === 'NotAllowedError' || permError.name === 'PermissionDeniedError') {
+            throw new Error('Camera permission denied. Please click "Allow" when prompted, or check your browser settings to allow camera access for this site.');
+          }
+          throw permError;
+        }
+      }
+
+      // Request camera stream with selected camera or default
+      const constraints: MediaStreamConstraints = {
+        video: cameraToUse ? {
+          deviceId: { exact: cameraToUse },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 }
+        } : {
+          facingMode: 'environment',
+          width: { ideal: 1920 },
+          height: { ideal: 1080 }
+        }
+      };
+
+      console.log('[BarcodeScanner] Requesting camera access with constraints:', constraints, 'cameraToUse:', cameraToUse);
+      
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (constraintError: any) {
+        // If deviceId constraint fails, try with just facingMode
+        if (constraintError.name === 'OverconstrainedError' && cameraToUse) {
+          console.warn('[BarcodeScanner] DeviceId constraint failed, trying with facingMode only');
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'environment' }
+          });
+        } else {
+          throw constraintError;
+        }
+      }
+      streamRef.current = stream;
+      
+      // Update camera list with labels after permission granted
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoDevices = devices
+        .filter(device => device.kind === 'videoinput')
+        .map(device => ({
+          id: device.deviceId,
+          label: device.label || (device.deviceId ? `Camera ${device.deviceId.substring(0, 8)}...` : 'Unknown Camera')
+        }));
+      
+      if (videoDevices.length > 0) {
+        setCameras(videoDevices);
+        const finalCameraId = cameraToUse || videoDevices[0].id;
+        setSelectedCamera(finalCameraId);
+        console.log('[BarcodeScanner] ✅ Updated camera list with labels:', videoDevices, 'Using:', finalCameraId);
+      }
+      
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        setIsCameraActive(true);
+        setScanStatus('idle'); // Ready for capture
+        console.log('[BarcodeScanner] Camera started successfully');
+      }
+    } catch (err: any) {
+      console.error('Failed to start camera:', err);
+      
+      // Provide more specific error messages
+      let errorMsg = err.message || 'Failed to start camera';
+      
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        errorMsg = 'Camera permission denied. Please click "Allow" when prompted, or check your browser settings to allow camera access for this site.';
+      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+        errorMsg = 'No camera found on this device. Please connect a camera and try again.';
+      } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+        errorMsg = 'Camera is already in use by another application. Please close other apps using the camera and try again.';
+      } else if (err.name === 'OverconstrainedError' || err.name === 'ConstraintNotSatisfiedError') {
+        errorMsg = 'Camera does not support the requested settings. Trying with default settings...';
+        // Try again with simpler constraints
+        try {
+          const fallbackStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'environment' }
+          });
+          streamRef.current = fallbackStream;
+          if (videoRef.current) {
+            videoRef.current.srcObject = fallbackStream;
+            await videoRef.current.play();
+            setIsCameraActive(true);
+            setScanStatus('idle');
+            return; // Success with fallback
+          }
+        } catch (fallbackErr: any) {
+          errorMsg = 'Failed to access camera. Please check your camera permissions and try again.';
+        }
+      } else if (err.message.includes('HTTPS')) {
+        errorMsg = err.message;
+      }
+      
+      setErrorMessage(errorMsg);
+      handleScanError(err);
+      setIsCameraActive(false);
+      setIsScanning(false);
+    }
+  }, [selectedCamera, handleScanError, cameras, enumerateCameras]);
+
+  // Capture image from video and process with OCR
+  const captureAndProcessImage = useCallback(async () => {
+    if (!videoRef.current || !canvasRef.current || !ocrWorkerRef.current || isProcessingImage) {
+      return;
+    }
+
+    try {
+      setIsProcessingImage(true);
+      setErrorMessage('');
+      setScanStatus('scanning');
+      
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d');
+      
+      if (!ctx) {
+        throw new Error('Could not get canvas context');
+      }
+
+      // Set canvas dimensions to match video
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+
+      // Draw current video frame to canvas
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      // Convert canvas to image data URL for preview
+      const imageDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      setCapturedImage(imageDataUrl);
+
+      // Process with OCR
+      const scanStartTime = performance.now();
+      const { data: { text } } = await ocrWorkerRef.current.recognize(canvas);
+      
+      console.log('[BarcodeScanner] OCR text extracted:', text);
+
+      // Extract barcode from OCR text
+      // Look for CRS pattern (CRSYYFBPP##### or similar)
+      const barcodePatterns = [
+        /CRS\d{2}[WB][TWB](?:36|40|60|72|144)\d{5}/, // Standard format
+        /CRS\d{2}[WB][TWB]\d{2,3}\d{5}/, // Flexible format
+        /CRS\d{8,13}/ // General CRS pattern
+      ];
+
+      let extractedBarcode: string | null = null;
+      for (const pattern of barcodePatterns) {
+        const match = text.match(pattern);
+        if (match) {
+          extractedBarcode = match[0];
+          break;
+        }
+      }
+
+      // If no pattern match, try to find any alphanumeric string that looks like a barcode
+      if (!extractedBarcode) {
+        // Look for lines that contain CRS followed by numbers
+        const lines = text.split('\n');
+        for (const line of lines) {
+          const cleaned = line.trim().replace(/\s+/g, '');
+          if (cleaned.includes('CRS') && cleaned.length >= 10 && cleaned.length <= 20) {
+            // Extract CRS and following alphanumeric characters
+            const crsMatch = cleaned.match(/CRS[A-Z0-9]{8,15}/);
+            if (crsMatch) {
+              extractedBarcode = crsMatch[0];
+              break;
+            }
+          }
+        }
+      }
+
+      const processingTime = performance.now() - scanStartTime;
+
+      if (extractedBarcode) {
+        console.log('[BarcodeScanner] ✅ Barcode extracted:', extractedBarcode);
+        setScanStatus('success');
+        audioFeedbackService.playSuccess();
+        
+        // Record successful scan metrics
+        barcodePerformanceService.recordScanMetrics({
+          scanTime: processingTime,
+          cameraInitTime: 0,
+          barcodeDetectionTime: processingTime,
+          validationTime: 0,
+          totalProcessingTime: processingTime,
+          scanMode: 'camera',
+          success: true,
+          timestamp: Date.now()
+        });
+        
+        onScanSuccess(extractedBarcode);
+        stopScanning();
+      } else {
+        console.warn('[BarcodeScanner] No barcode found in OCR text');
+        setScanStatus('error');
+        setErrorMessage('Could not find barcode in image. Please ensure the barcode is clearly visible and try again.');
+        audioFeedbackService.playError();
+        
+        // Record failed scan metrics
+        barcodePerformanceService.recordScanMetrics({
+          scanTime: processingTime,
+          cameraInitTime: 0,
+          barcodeDetectionTime: processingTime,
+          validationTime: 0,
+          totalProcessingTime: processingTime,
+          scanMode: 'camera',
+          success: false,
+          errorType: 'ocr_no_barcode_found',
+          timestamp: Date.now()
+        });
+      }
+    } catch (error: any) {
+      console.error('[BarcodeScanner] Error processing image:', error);
+      setScanStatus('error');
+      setErrorMessage(error?.message || 'Failed to process image. Please try again.');
+      audioFeedbackService.playError();
+    } finally {
+      setIsProcessingImage(false);
+    }
+  }, [isProcessingImage, onScanSuccess]);
+
+  const stopScanning = useCallback(async () => {
+    try {
+      // Stop video stream
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
+      }
+      
+      // Clear video element
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
+      
+      setIsScanning(false);
+      setScanStatus('idle');
+      setIsCameraActive(false);
+      setCapturedImage(null);
+    } catch (error) {
+      console.error('Failed to stop scanning:', error);
+    }
+  }, []);
+
+  const resetErrorState = useCallback(() => {
+    setErrorMessage('');
+    setErrorCount(0);
+    setRetryCount(0);
+  }, []);
 
   // Retry mechanism
   const retryScanning = useCallback(async () => {
@@ -292,7 +572,7 @@ export default function BarcodeScanner({
     setTimeout(() => {
       startScanning();
     }, 1000);
-  }, [retryCount, maxRetries]);
+  }, [retryCount, maxRetries, startScanning]);
 
   // Handle manual/USB barcode submission
   const handleManualSubmit = () => {
@@ -427,18 +707,36 @@ export default function BarcodeScanner({
         </div>
       )}
 
-      {/* Video Container */}
+      {/* Video Container - Click to Capture Mode */}
       {scanMode === 'camera' && (
         <div className="card">
         <div className="text-center">
           <div 
             ref={videoContainerRef}
             className="mx-auto bg-gray-100 rounded-lg overflow-hidden mb-4 relative"
-            style={{ width: '320px', height: '240px' }}
+            style={{ width: '100%', maxWidth: '640px', aspectRatio: '16/9' }}
           >
-            <div id={scannerElementIdRef.current} className="w-full h-full" />
-            {/* Overlay (sibling), not inside scanner element */}
-            {!isCameraActive && (
+            {/* Video element for camera preview */}
+            <video
+              ref={videoRef}
+              className="w-full h-full object-cover"
+              playsInline
+              muted
+              autoPlay
+              style={{ display: isCameraActive ? 'block' : 'none' }}
+            />
+            
+            {/* Captured image preview */}
+            {capturedImage && (
+              <img
+                src={capturedImage}
+                alt="Captured barcode"
+                className="w-full h-full object-contain"
+              />
+            )}
+            
+            {/* Overlay messages */}
+            {!isCameraActive && !capturedImage && (
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="text-center">
                   <CameraIcon className="h-16 w-16 text-gray-400 mx-auto mb-2" />
@@ -446,7 +744,8 @@ export default function BarcodeScanner({
                 </div>
               </div>
             )}
-            {isScanning && !isCameraActive && (
+            
+            {isScanning && !isCameraActive && !capturedImage && (
               <div className="absolute inset-0 bg-gray-900/60 rounded flex items-center justify-center">
                 <div className="text-white text-center">
                   <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto mb-2"></div>
@@ -454,18 +753,38 @@ export default function BarcodeScanner({
                 </div>
               </div>
             )}
+            
+            {isProcessingImage && (
+              <div className="absolute inset-0 bg-gray-900/80 rounded flex items-center justify-center">
+                <div className="text-white text-center">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto mb-2"></div>
+                  <p className="text-sm">Processing image with OCR...</p>
+                </div>
+              </div>
+            )}
           </div>
           
+          {/* Hidden canvas for image processing */}
+          <canvas ref={canvasRef} style={{ display: 'none' }} />
+          
           <div className="space-y-3">
-            <div className="flex items-center">
+            <div className="flex items-center justify-center">
               <h3 className="text-lg font-medium text-gray-900">
-                {scanStatus === 'scanning' ? 'Scanning...' : 'Ready to Scan'}
+                {isProcessingImage 
+                  ? 'Processing Image...' 
+                  : scanStatus === 'scanning' && isCameraActive
+                  ? 'Click to Capture Barcode' 
+                  : scanStatus === 'success'
+                  ? 'Barcode Scanned Successfully!'
+                  : scanStatus === 'error'
+                  ? 'Scan Failed'
+                  : 'Ready to Scan'}
               </h3>
             </div>
             
-            {scanStatus === 'scanning' && (
+            {isCameraActive && !isProcessingImage && (
               <p className="text-gray-600">
-                Position the barcode within the scanning area
+                Position the barcode in the frame and click the capture button below
               </p>
             )}
             
@@ -489,30 +808,42 @@ export default function BarcodeScanner({
             )}
           </div>
 
-          <div className="mt-6 space-x-3">
+          <div className="mt-6 space-x-3 flex justify-center">
             {scanMode === 'camera' && (
               <>
                 {!isScanning ? (
                   <button
                     onClick={startScanning}
-                    disabled={!selectedCamera}
                     className="touch-button btn-primary"
+                    title={!selectedCamera ? 'Click to request camera permission' : 'Start camera'}
                   >
-                    <QrCodeIcon className="h-5 w-5 mr-2" />
-                    Start Scanning
+                    <CameraIcon className="h-5 w-5 mr-2" />
+                    {!selectedCamera ? 'Request Camera Access' : 'Start Camera'}
                   </button>
                 ) : (
-                  <button
-                    onClick={stopScanning}
-                    className="touch-button btn-secondary"
-                  >
-                    <XMarkIcon className="h-5 w-5 mr-2" />
-                    Stop Scanning
-                  </button>
+                  <>
+                    {!isProcessingImage && (
+                      <button
+                        onClick={captureAndProcessImage}
+                        disabled={!isCameraActive}
+                        className="touch-button btn-primary"
+                      >
+                        <PhotoIcon className="h-5 w-5 mr-2" />
+                        Capture & Process
+                      </button>
+                    )}
+                    <button
+                      onClick={stopScanning}
+                      className="touch-button btn-secondary"
+                    >
+                      <XMarkIcon className="h-5 w-5 mr-2" />
+                      Stop Camera
+                    </button>
+                  </>
                 )}
                 
                 {/* Retry button for errors */}
-                {scanStatus === 'error' && retryCount < maxRetries && (
+                {scanStatus === 'error' && retryCount < maxRetries && !isProcessingImage && (
                   <button
                     onClick={retryScanning}
                     className="touch-button btn-secondary"
@@ -523,7 +854,7 @@ export default function BarcodeScanner({
                 )}
                 
                 {/* Reset button */}
-                {errorCount > 0 && (
+                {errorCount > 0 && !isProcessingImage && (
                   <button
                     onClick={resetErrorState}
                     className="touch-button btn-secondary"

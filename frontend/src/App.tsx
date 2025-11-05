@@ -8,7 +8,6 @@ import { AuthProvider } from './contexts/AuthContext'
 import { HighContrastProvider } from './contexts/HighContrastContext';
 import { SessionProvider } from './hooks/useSession';
 import { NotificationsProvider } from './hooks/useNotifications';
-import HighContrastToggle from './components/ui/HighContrastToggle';
 
 // Lazy load page components for code splitting
 // Station Panel Pages
@@ -75,7 +74,6 @@ function App() {
         <div className="min-h-screen bg-gray-50">
           <div className="flex items-center justify-between px-4 pt-2">
             <OfflineIndicator isOnline={isOnline} />
-            <HighContrastToggle />
           </div>
           <PWAInstallPrompt />
           <Layout>

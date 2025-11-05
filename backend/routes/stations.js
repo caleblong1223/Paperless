@@ -640,11 +640,17 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
 
   // CRITICAL FIX: Initialize workflow in routing service and add to queue
   try {
+    // Convert panelType from enum (TYPE_144) to numeric (144) for workflow routing
+    let panelTypeForRouting = panelData.panelType;
+    if (panelTypeForRouting && panelTypeForRouting.startsWith('TYPE_')) {
+      panelTypeForRouting = panelTypeForRouting.replace('TYPE_', '');
+    }
+    
     // Initialize workflow routing
     workflowRoutingService.initializeWorkflow(
       panelData.id,
       barcode,
-      panelData.panelType,
+      panelTypeForRouting,
       req.user?.id || 'system'
     );
 
@@ -658,8 +664,21 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     );
 
     // Update panel status to IN_PROGRESS to reflect it's in the queue
-    await db.query('UPDATE panels SET status = $1, current_station_id = $2 WHERE id = $3', 
-      ['IN_PROGRESS', station.id, panelData.id]);
+    // Use numeric station ID from database, not the string station.id
+    const stationIdRow = await db.query(
+      'SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1',
+      [Number(stationId) || 1, line === 'LINE_2' ? 2 : 1]
+    );
+    const numericStationDbId = stationIdRow.rows[0]?.id || null;
+    
+    if (numericStationDbId) {
+      await db.query('UPDATE panels SET status = $1, current_station_id = $2 WHERE id = $3', 
+        ['IN_PROGRESS', numericStationDbId, panelData.id]);
+    } else {
+      // Fallback: just update status without station_id
+      await db.query('UPDATE panels SET status = $1 WHERE id = $2', 
+        ['IN_PROGRESS', panelData.id]);
+    }
 
     console.log(`[SCAN] Panel ${panelData.id} added to ${station.id} queue`);
   } catch (workflowError) {
@@ -775,11 +794,17 @@ router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
     // Check if workflow already exists
     const existingWorkflow = workflowRoutingService.activeWorkflows?.get(panelData.id);
     if (!existingWorkflow) {
+      // Convert panelType from enum (TYPE_144) to numeric (144) for workflow routing
+      let panelTypeForRouting = panelData.panelType;
+      if (panelTypeForRouting && panelTypeForRouting.startsWith('TYPE_')) {
+        panelTypeForRouting = panelTypeForRouting.replace('TYPE_', '');
+      }
+      
       // Initialize workflow routing
       workflowRoutingService.initializeWorkflow(
         panelData.id,
         barcode,
-        panelData.panelType,
+        panelTypeForRouting,
         req.user?.id || 'system'
       );
     }
@@ -1090,6 +1115,28 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         }
       }
 
+      // Verify panel exists and has correct status before creating inspection
+      const panelCheck = await db.query(
+        'SELECT id, status FROM panels WHERE id = $1',
+        [panelId]
+      );
+      
+      if (panelCheck.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: 'Panel not found',
+          code: 'PANEL_NOT_FOUND',
+          details: { panelId }
+        });
+      }
+      
+      const panelStatus = panelCheck.rows[0].status;
+      if (panelStatus !== 'IN_PROGRESS' && panelStatus !== 'COMPLETED') {
+        // Update panel status to IN_PROGRESS if it's not already set correctly
+        await db.query('UPDATE panels SET status = $1 WHERE id = $2', ['IN_PROGRESS', panelId]);
+        logger.warn('Panel status updated to IN_PROGRESS before inspection', { panelId, previousStatus: panelStatus });
+      }
+      
       // Get station type for later use (must be before inspectionQuery definition)
       const stationType = station?.stationType || '';
       

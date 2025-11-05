@@ -440,16 +440,18 @@ export default function BarcodeScanner({
 
       // Process with OCR
       const scanStartTime = performance.now();
-      const { data: { text } } = await ocrWorkerRef.current.recognize(canvas);
+      const { data: { text, words } } = await ocrWorkerRef.current.recognize(canvas);
       
       console.log('[BarcodeScanner] OCR text extracted:', text);
+      console.log('[BarcodeScanner] OCR words:', words?.slice(0, 10)); // First 10 words for debugging
 
       // Extract barcode from OCR text
-      // Look for CRS pattern (CRSYYFBPP##### or similar)
+      // Support formats like: CRS256BT144A00339, CRS25BT144A00224, CRSYYFBPP#####
       const barcodePatterns = [
-        /CRS\d{2}[WB][TWB](?:36|40|60|72|144)\d{5}/, // Standard format
-        /CRS\d{2}[WB][TWB]\d{2,3}\d{5}/, // Flexible format
-        /CRS\d{8,13}/ // General CRS pattern
+        /CRS\d{2,3}[WB][TWB](?:36|40|60|72|144)[A-Z0-9]{4,6}/, // Standard format with 2-3 digit year
+        /CRS\d{2,3}[WB][TWB]\d{2,3}[A-Z0-9]{4,6}/, // Flexible format with alphanumeric sequence
+        /CRS\d{2,3}[WB][TWB](?:36|40|60|72|144)\d{4,6}/, // Numeric sequence only
+        /CRS[A-Z0-9]{10,18}/, // General CRS pattern (alphanumeric, 10-18 chars after CRS)
       ];
 
       let extractedBarcode: string | null = null;
@@ -457,24 +459,49 @@ export default function BarcodeScanner({
         const match = text.match(pattern);
         if (match) {
           extractedBarcode = match[0];
+          console.log('[BarcodeScanner] Matched pattern:', pattern, '→', extractedBarcode);
           break;
         }
       }
 
       // If no pattern match, try to find any alphanumeric string that looks like a barcode
       if (!extractedBarcode) {
-        // Look for lines that contain CRS followed by numbers
+        console.log('[BarcodeScanner] No pattern match, trying fallback extraction...');
+        // Look for lines that contain CRS followed by numbers/letters
         const lines = text.split('\n');
         for (const line of lines) {
           const cleaned = line.trim().replace(/\s+/g, '');
           if (cleaned.includes('CRS') && cleaned.length >= 10 && cleaned.length <= 20) {
-            // Extract CRS and following alphanumeric characters
-            const crsMatch = cleaned.match(/CRS[A-Z0-9]{8,15}/);
+            // Extract CRS and following alphanumeric characters (more flexible)
+            const crsMatch = cleaned.match(/CRS[A-Z0-9]{7,17}/);
             if (crsMatch) {
               extractedBarcode = crsMatch[0];
+              console.log('[BarcodeScanner] Fallback match found:', extractedBarcode);
               break;
             }
           }
+        }
+      }
+      
+      // Additional fallback: search entire text for CRS patterns (more flexible)
+      if (!extractedBarcode) {
+        // Try to find any CRS followed by alphanumeric characters
+        const fullTextMatch = text.match(/CRS[A-Z0-9]{7,17}/);
+        if (fullTextMatch) {
+          extractedBarcode = fullTextMatch[0];
+          console.log('[BarcodeScanner] Full text match found:', extractedBarcode);
+        }
+      }
+      
+      // Final fallback: if we see "CRS" in the text, try to extract it manually
+      if (!extractedBarcode && text.includes('CRS')) {
+        console.log('[BarcodeScanner] CRS found in text but no pattern match, trying manual extraction...');
+        // Remove all non-alphanumeric characters and find CRS pattern
+        const cleaned = text.replace(/[^A-Z0-9]/g, '');
+        const manualMatch = cleaned.match(/CRS[A-Z0-9]{7,17}/);
+        if (manualMatch) {
+          extractedBarcode = manualMatch[0];
+          console.log('[BarcodeScanner] Manual extraction found:', extractedBarcode);
         }
       }
 

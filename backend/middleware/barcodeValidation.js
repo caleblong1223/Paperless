@@ -50,30 +50,45 @@ export const barcodeFormatValidation = (req, res, next) => {
       });
     }
 
-    // Validate barcode format using regex - Updated to support 4-6 character sequences
-    const barcodeRegex = /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/;
+    // Validate barcode format using regex - Updated to support:
+    // - 2-3 digit year codes (YY or YYY)
+    // - 4-6 character alphanumeric sequences
+    const barcodeRegex = /^CRS(\d{2,3})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/;
     if (!barcodeRegex.test(barcode)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid barcode format',
-        code: 'BARCODE_INVALID_FORMAT',
-        details: {
-          expected: 'CRSYYFBPP##### (4-6 character sequence, alphanumeric)',
-          actual: barcode,
-          explanation: 'CRS=Crossroads Solar, YY=Year, F=Frame type, B=Backsheet type, PP=Panel type, #####=Sequence (4-6 chars)'
-        },
-        timestamp: new Date().toISOString()
-      });
+      // Try more flexible pattern for validation
+      const flexibleRegex = /^CRS(\d{2,3})([WB])([TWB])(\d{2,3})([A-Z0-9]{4,6})$/;
+      if (!flexibleRegex.test(barcode)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid barcode format',
+          code: 'BARCODE_INVALID_FORMAT',
+          details: {
+            expected: 'CRSYYFBPP##### (YY=2-3 digit year, F=Frame type, B=Backsheet type, PP=Panel type, #####=Sequence 4-6 chars)',
+            actual: barcode,
+            explanation: 'CRS=Crossroads Solar, YY=Year (2-3 digits), F=Frame type, B=Backsheet type, PP=Panel type, #####=Sequence (4-6 alphanumeric chars)'
+          },
+          timestamp: new Date().toISOString()
+        });
+      }
     }
 
     // Extract and validate components using dynamic parsing
+    // Support both 2-digit and 3-digit year codes
     const company = barcode.substring(0, 3); // CRS
-    const year = barcode.substring(3, 5); // YY
-    const frameType = barcode.substring(5, 6); // F
-    const backsheetType = barcode.substring(6, 7); // B
+    
+    // Determine year length by checking if position 5 is a digit (3-digit year) or letter (2-digit year)
+    let yearStart = 3;
+    let yearEnd = 5;
+    if (barcode.length >= 6 && /^\d$/.test(barcode[5])) {
+      // 3-digit year (e.g., CRS256...)
+      yearEnd = 6;
+    }
+    const year = barcode.substring(yearStart, yearEnd);
+    const frameType = barcode.substring(yearEnd, yearEnd + 1); // F
+    const backsheetType = barcode.substring(yearEnd + 1, yearEnd + 2); // B
     
     // Extract variable-length components (panel type + sequence)
-    const remainingPart = barcode.substring(7); // Everything after CRSYYFB
+    const remainingPart = barcode.substring(yearEnd + 2); // Everything after CRSYY(Y)FB
     
     // Find panel type by matching against valid types (longest first)
     let panelType = '';

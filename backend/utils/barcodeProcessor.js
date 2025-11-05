@@ -18,9 +18,9 @@ import { databaseManager } from '../config/database.js';
 
 // Barcode format constants
 export const BARCODE_CONFIG = {
-  // Total length including all components (variable: 13-16 depending on panel type and sequence)
+  // Total length including all components (variable: 13-17 depending on year length (2-3 digits), panel type and sequence)
   MIN_LENGTH: 13,
-  MAX_LENGTH: 16,
+  MAX_LENGTH: 17,
   
   // Component positions and lengths
   COMPANY_PREFIX: { start: 0, length: 3, value: 'CRS' },
@@ -89,13 +89,22 @@ export function parseBarcode(barcodeString) {
   }
 
   // Extract fixed components
+  // Support both 2-digit and 3-digit year codes
   const companyPrefix = cleanBarcode.substring(0, 3); // CRS
-  const year = cleanBarcode.substring(3, 5); // YY
-  const frameType = cleanBarcode.substring(5, 6); // F
-  const backsheetType = cleanBarcode.substring(6, 7); // B
+  
+  // Determine year length by checking if position 5 is a digit (3-digit year) or letter (2-digit year)
+  let yearStart = 3;
+  let yearEnd = 5;
+  if (cleanBarcode.length >= 6 && /^\d$/.test(cleanBarcode[5])) {
+    // 3-digit year (e.g., CRS256...)
+    yearEnd = 6;
+  }
+  const year = cleanBarcode.substring(yearStart, yearEnd);
+  const frameType = cleanBarcode.substring(yearEnd, yearEnd + 1); // F
+  const backsheetType = cleanBarcode.substring(yearEnd + 1, yearEnd + 2); // B
   
   // Extract variable-length components (panel type + sequence)
-  const remainingPart = cleanBarcode.substring(7); // Everything after CRSYYFB
+  const remainingPart = cleanBarcode.substring(yearEnd + 2); // Everything after CRSYY(Y)FB
   
   // Find panel type by matching against valid types (longest first to match 144 before 14)
   let panelType = '';

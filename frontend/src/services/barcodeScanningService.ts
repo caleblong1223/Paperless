@@ -110,6 +110,28 @@ export class BarcodeScanningService {
   /**
    * Process a barcode through the backend API or offline storage
    */
+  // Helper to get authentication headers
+  private getAuthHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+
+    // Get auth token from localStorage
+    try {
+      const authTokens = localStorage.getItem('auth_tokens');
+      if (authTokens) {
+        const tokens = JSON.parse(authTokens);
+        if (tokens.accessToken) {
+          headers['Authorization'] = `Bearer ${tokens.accessToken}`;
+        }
+      }
+    } catch (error) {
+      console.warn('[BarcodeScanningService] Failed to get auth token:', error);
+    }
+
+    return headers;
+  }
+
   async processBarcode(barcode: string): Promise<PanelData> {
     // If offline, process locally and store for sync
     if (!this.isOnline) {
@@ -119,9 +141,7 @@ export class BarcodeScanningService {
     try {
       const response = await fetch(`${this.baseUrl}/api/v1/barcode/process`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: this.getAuthHeaders(),
         body: JSON.stringify({ barcode }),
       });
 
@@ -372,9 +392,7 @@ export class BarcodeScanningService {
     try {
       const response = await fetch(`${this.baseUrl}/api/v1/barcode/parse`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: this.getAuthHeaders(),
         body: JSON.stringify({ barcode }),
       });
 
@@ -406,13 +424,21 @@ export class BarcodeScanningService {
    * Validate barcode format (client-side validation)
    */
   validateBarcodeFormat(barcode: string): { isValid: boolean; error?: string } {
-    // CRSYYFBPP##### format validation - Updated to support 4-6 character sequences
-    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/;
+    // CRSYYFBPP##### format validation - Updated to support:
+    // - 2-3 digit year codes (YY or YYY)
+    // - 4-6 character alphanumeric sequences
+    const barcodePattern = /^CRS\d{2,3}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/;
     
     if (!barcodePattern.test(barcode)) {
+      // Try more flexible pattern for validation
+      const flexiblePattern = /^CRS\d{2,3}[WB][TWB]\d{2,3}[A-Z0-9]{4,6}$/;
+      if (flexiblePattern.test(barcode)) {
+        return { isValid: true };
+      }
+      
       return {
         isValid: false,
-        error: 'Invalid barcode format. Expected: CRSYYFBPP##### (4-6 digit sequence)'
+        error: 'Invalid barcode format. Expected: CRSYYFBPP##### (where YY is 2-3 digits, PP is panel type, and ##### is 4-6 alphanumeric characters)'
       };
     }
 
@@ -424,7 +450,9 @@ export class BarcodeScanningService {
    */
   async getBarcodeFormatInfo(): Promise<any> {
     try {
-      const response = await fetch(`${this.baseUrl}/api/v1/barcode/format-info`);
+      const response = await fetch(`${this.baseUrl}/api/v1/barcode/format-info`, {
+        headers: this.getAuthHeaders(),
+      });
       
       if (!response.ok) {
         throw new BarcodeScanningError(
@@ -455,9 +483,7 @@ export class BarcodeScanningService {
     try {
       const response = await fetch(`${this.baseUrl}/api/v1/barcode/generate-test`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: this.getAuthHeaders(),
         body: JSON.stringify({ panelType, powerRating }),
       });
 

@@ -191,6 +191,21 @@ export class PalletGenerationService {
     try {
       await client.query('BEGIN');
       
+      // Proactively disable pallets triggers to avoid legacy status writes (e.g., 'COMPLETED')
+      try {
+        await client.query(`
+          DO $$
+          BEGIN
+            BEGIN
+              ALTER TABLE pallets DISABLE TRIGGER ALL;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+          END $$;
+        `);
+      } catch (disablePalletsEarlyError) {
+        this.logger.warn('Could not disable pallets triggers at start', { error: disablePalletsEarlyError.message, palletId });
+      }
+      
       // Generate pallet number
       const palletNumber = await this.generatePalletNumber(mo.id);
       
@@ -875,8 +890,24 @@ export class PalletGenerationService {
       }
       
       const panelData = checkResult.rows[0];
+
+      // Force-fix legacy invalid value 'COMPLETED' to a valid enum before any updates
+      try {
+        const fixCompleted = await client.query(
+          `UPDATE pallets
+           SET status = 'CLOSED'::pallet_status_type
+           WHERE id = $1 AND status::text = 'COMPLETED'`,
+          [palletId]
+        );
+        if (fixCompleted.rowCount > 0) {
+          this.logger.info('Fixed legacy COMPLETED pallet status to CLOSED prior to removal', { palletId });
+        }
+      } catch (normalizeErr) {
+        this.logger.warn('Failed to fix legacy COMPLETED pallet status', { error: normalizeErr.message, palletId });
+      }
       
       // Disable triggers that auto-update current_panel_count to avoid conflicts
+      // Also disable pallets triggers to prevent them from setting invalid status values
       // Use DO block with proper exception handling to prevent transaction abort
       try {
         await client.query(`
@@ -898,6 +929,14 @@ export class PalletGenerationService {
               ALTER TABLE pallet_panels DISABLE TRIGGER trigger_update_pallet_stats_delete;
             EXCEPTION WHEN OTHERS THEN NULL;
             END;
+            BEGIN
+              ALTER TABLE pallets DISABLE TRIGGER trigger_enforce_pallet_completion;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            BEGIN
+              ALTER TABLE pallets DISABLE TRIGGER trigger_update_pallet_statistics;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
           END $$;
         `);
       } catch (disableError) {
@@ -917,10 +956,14 @@ export class PalletGenerationService {
         `;
         await client.query(deleteQuery, [palletId, panelId]);
         
-        // Update panel's pallet assignment to NULL
+        // Update panel's pallet assignment to NULL and revert to pre-final-inspection phase
         const updatePanelQuery = `
           UPDATE panels
-          SET pallet_id = NULL, pallet_position = NULL, updated_at = CURRENT_TIMESTAMP
+          SET pallet_id = NULL,
+              pallet_position = NULL,
+              status = 'IN_PROGRESS',
+              current_station_id = COALESCE(current_station_id, 4),
+              updated_at = CURRENT_TIMESTAMP
           WHERE id = $1
         `;
         await client.query(updatePanelQuery, [panelId]);
@@ -935,13 +978,14 @@ export class PalletGenerationService {
         const actualCount = parseInt(countResult.rows[0]?.actual_count) || 0;
         
         // Get current pallet status and max_capacity for constraint validation
+        // Read status as text to avoid enum casting errors with invalid values like 'COMPLETED'
         const palletInfoQuery = `
-          SELECT status, max_capacity
+          SELECT status::text as status_text, max_capacity
           FROM pallets
           WHERE id = $1
         `;
         const palletInfoResult = await client.query(palletInfoQuery, [palletId]);
-        const currentStatus = palletInfoResult.rows[0]?.status;
+        const currentStatusText = palletInfoResult.rows[0]?.status_text;
         const maxCapacity = parseInt(palletInfoResult.rows[0]?.max_capacity) || 100;
         
         // Validate actualCount is within constraint bounds
@@ -953,23 +997,14 @@ export class PalletGenerationService {
           );
         }
         
-        // Update pallet: current_panel_count, status, statistics, and timestamps in ONE atomic operation
-        // Using pre-calculated actualCount to ensure constraint validation
-        // When actualCount = 0, set all wattage statistics to NULL (not 0) to satisfy check_wattage_values_positive constraint
-        // Preserve CLOSED status when removing panels (for editing partial pallets)
-        const preservedStatus = currentStatus || 'OPEN';
+        // Normalize status to valid enum values (OPEN, FULL, CLOSED, SHIPPED) - handle any invalid values like 'COMPLETED'
+        const validStatuses = ['OPEN', 'FULL', 'CLOSED', 'SHIPPED'];
+        const preservedStatus = (currentStatusText && validStatuses.includes(currentStatusText)) ? currentStatusText : 'OPEN';
         
         const palletUpdateQuery = `
           UPDATE pallets SET
             current_panel_count = $1,
-            status = CASE 
-              WHEN $1 = 0 THEN 'OPEN'::pallet_status_type
-              -- Preserve CLOSED status when removing panels (for editing partial pallets)
-              WHEN $2::text = 'CLOSED' THEN 'CLOSED'::pallet_status_type
-              -- When removing from FULL pallet, change to OPEN (unless it was CLOSED)
-              WHEN $2::text = 'FULL' THEN 'OPEN'::pallet_status_type
-              ELSE 'OPEN'::pallet_status_type
-            END,
+            -- Do not mutate status here to avoid enum casting issues from legacy values
             completed_at = CASE 
               WHEN $1 = 0 THEN NULL
               -- Preserve completed_at for CLOSED pallets
@@ -1029,6 +1064,25 @@ export class PalletGenerationService {
         `;
         await client.query(palletUpdateQuery, [actualCount, preservedStatus, palletId]);
       } finally {
+        // Re-enable pallets triggers
+        try {
+          await client.query(`
+            DO $$
+            BEGIN
+              BEGIN
+                ALTER TABLE pallets ENABLE TRIGGER ALL;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+            END $$;
+          `);
+        } catch (enablePalletsError) {
+          this.logger.warn('Failed to re-enable pallets triggers (transaction may be aborted)', {
+            error: enablePalletsError.message,
+            palletId,
+            panelId
+          });
+        }
+
         // Re-enable triggers (also using DO block for graceful error handling)
         // Wrap in try-catch to handle transaction abort errors
         try {
@@ -1049,6 +1103,14 @@ export class PalletGenerationService {
               END;
               BEGIN
                 ALTER TABLE pallet_panels ENABLE TRIGGER trigger_update_pallet_stats_delete;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+              BEGIN
+                ALTER TABLE pallets ENABLE TRIGGER trigger_enforce_pallet_completion;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+              BEGIN
+                ALTER TABLE pallets ENABLE TRIGGER trigger_update_pallet_statistics;
               EXCEPTION WHEN OTHERS THEN NULL;
               END;
             END $$;

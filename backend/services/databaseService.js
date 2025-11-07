@@ -489,7 +489,27 @@ export class DatabaseService {
       
       let query = `
         SELECT 
-          be.*,
+          be.id,
+          be.event_type,
+          be.timestamp,
+          be.station_id,
+          be.barcode,
+          -- Only set success for inspection events, NULL for scans
+          CASE 
+            WHEN be.event_type LIKE 'INSPECTION%' THEN be.success
+            ELSE NULL
+          END as success,
+          -- Only set error_message for failed inspections
+          CASE 
+            WHEN be.event_type LIKE 'INSPECTION%' AND be.success = false THEN be.error_message
+            ELSE NULL
+          END as error_message,
+          -- Get final visual inspection grade (from barcode_audit_log)
+          fvi.metadata->>'grade' as final_grade,
+          -- Get pallet information
+          pal.pallet_number,
+          pal.id as pallet_id,
+          pp.assigned_at as palletized_at,
           p.panel_type,
           p.line_assignment,
           p.status as panel_status,
@@ -499,13 +519,30 @@ export class DatabaseService {
         LEFT JOIN panels p ON be.barcode = p.barcode
         LEFT JOIN stations s ON be.station_id = s.id
         LEFT JOIN manufacturing_orders mo ON COALESCE(be.mo_id, p.mo_id) = mo.id
-        -- Join with inspections to get station info if missing from barcode_events
-        LEFT JOIN inspections insp ON (
-          insp.panel_id = p.id 
-          AND be.event_type LIKE 'INSPECTION%'
-          AND ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - be.timestamp))) < 60
-        )
+        -- Join with inspections to get station info if missing from barcode_events (LATERAL prevents duplicates)
+        LEFT JOIN LATERAL (
+          SELECT insp.station_id, insp.inspection_completed_at
+          FROM inspections insp
+          WHERE insp.panel_id = p.id 
+            AND be.event_type LIKE 'INSPECTION%'
+            AND ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - be.timestamp))) < 60
+          ORDER BY ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - be.timestamp)))
+          LIMIT 1
+        ) insp ON true
         LEFT JOIN stations s_insp ON insp.station_id = s_insp.id
+        -- Join with final visual inspection audit log (for any event that occurred around final inspection time)
+        LEFT JOIN LATERAL (
+          SELECT bal.metadata, bal.performed_at
+          FROM barcode_audit_log bal
+          WHERE bal.barcode = be.barcode
+            AND bal.action = 'FINAL_VISUAL_INSPECTION'
+            AND ABS(EXTRACT(EPOCH FROM (bal.performed_at - be.timestamp))) < 300
+          ORDER BY ABS(EXTRACT(EPOCH FROM (bal.performed_at - be.timestamp)))
+          LIMIT 1
+        ) fvi ON true
+        -- Join with pallet information
+        LEFT JOIN pallet_panels pp ON pp.panel_id = p.id
+        LEFT JOIN pallets pal ON pal.id = pp.pallet_id
         WHERE be.barcode = $1
         ORDER BY be.timestamp DESC
       `;
@@ -531,14 +568,29 @@ export class DatabaseService {
             bal.performed_at as timestamp,
             COALESCE(bal.station_id, insp.station_id) as station_id,
             bal.barcode,
+            -- Only set success for inspection events, NULL for scans
             CASE 
-              WHEN bal.action IN ('SCANNED', 'RESCAN', 'INSPECTION_PASS', 'WORKFLOW_COMPLETED') THEN true
+              WHEN bal.action IN ('INSPECTION_PASS') THEN true
               WHEN bal.action IN ('INSPECTION_FAIL') THEN false
-              WHEN insp.overall_result = true THEN true
-              WHEN insp.overall_result = false THEN false
+              WHEN bal.action LIKE 'INSPECTION%' AND insp.overall_result = true THEN true
+              WHEN bal.action LIKE 'INSPECTION%' AND insp.overall_result = false THEN false
               ELSE NULL 
             END as success,
-            COALESCE(bal.notes, insp.notes) as error_message,
+            -- Only set error_message for failed inspections
+            CASE 
+              WHEN bal.action = 'INSPECTION_FAIL' THEN COALESCE(bal.notes, insp.notes, 'Failed inspection')
+              WHEN bal.action LIKE 'INSPECTION%' AND insp.overall_result = false THEN COALESCE(bal.notes, insp.notes, 'Failed inspection')
+              ELSE NULL
+            END as error_message,
+            -- Get final visual inspection grade from metadata
+            CASE 
+              WHEN bal.action = 'FINAL_VISUAL_INSPECTION' THEN bal.metadata->>'grade'
+              ELSE NULL
+            END as final_grade,
+            -- Get pallet information
+            pal.pallet_number,
+            pal.id as pallet_id,
+            pp.assigned_at as palletized_at,
             p.panel_type,
             p.line_assignment,
             p.status as panel_status,
@@ -548,13 +600,20 @@ export class DatabaseService {
           LEFT JOIN panels p ON bal.barcode = p.barcode
           LEFT JOIN stations s ON bal.station_id = s.id
           LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
-          -- Join with inspections to get station and result info for inspection events
-          LEFT JOIN inspections insp ON (
-            insp.panel_id = p.id 
-            AND bal.action LIKE 'INSPECTION%'
-            AND ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - bal.performed_at))) < 60
-          )
+          -- Join with inspections to get station and result info for inspection events (LATERAL prevents duplicates)
+          LEFT JOIN LATERAL (
+            SELECT insp.station_id, insp.overall_result, insp.notes, insp.inspection_completed_at
+            FROM inspections insp
+            WHERE insp.panel_id = p.id 
+              AND bal.action LIKE 'INSPECTION%'
+              AND ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - bal.performed_at))) < 60
+            ORDER BY ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - bal.performed_at)))
+            LIMIT 1
+          ) insp ON true
           LEFT JOIN stations s_insp ON insp.station_id = s_insp.id
+          -- Join with pallet information
+          LEFT JOIN pallet_panels pp ON pp.panel_id = p.id
+          LEFT JOIN pallets pal ON pal.id = pp.pallet_id
           WHERE bal.barcode = $1
           ORDER BY bal.performed_at DESC
         `;
@@ -581,7 +640,11 @@ export class DatabaseService {
         orderNumber: row.order_number,
         eventData: row.event_data,
         success: row.success,
-        errorMessage: row.error_message
+        errorMessage: row.error_message,
+        finalGrade: row.final_grade,
+        palletNumber: row.pallet_number,
+        palletId: row.pallet_id,
+        palletizedAt: row.palletized_at
       }));
 
     } catch (error) {

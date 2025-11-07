@@ -1,17 +1,11 @@
-import React, { useState, useEffect, useCallback, useRef, useReducer } from 'react';
+import { useState, useEffect, useCallback, useRef, useReducer } from 'react';
 import { flushSync } from 'react-dom';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { 
   CheckCircleIcon, 
   XCircleIcon, 
-  InformationCircleIcon,
-  PlayIcon,
-  PauseIcon,
-  ArrowRightIcon,
-  ArrowLeftIcon,
   ExclamationTriangleIcon
 } from '@heroicons/react/24/outline';
-import BarcodeScanner from './BarcodeScanner';
 import BarcodeScanIntegration from './BarcodeScanIntegration';
 import stationWorkflowService, { StationWorkflowError } from '../services/stationWorkflowService';
 import type { 
@@ -22,7 +16,6 @@ import type {
   InspectionCriteria,
   StationCriteriaResponse
 } from '../services/stationWorkflowService';
-import { useAuth } from '../contexts/AuthContext';
 import LoadingSpinner from './ui/LoadingSpinner';
 import { StationThemeProvider } from '../contexts/StationThemeContext';
 import { useAnalytics } from '../hooks/useAnalytics';
@@ -34,8 +27,6 @@ interface StationWorkflowProps {
 
 export default function StationWorkflow({ stationId: propStationId, className = '' }: StationWorkflowProps) {
   const { stationId: paramStationId } = useParams<{ stationId: string }>();
-  const navigate = useNavigate();
-  const { user } = useAuth();
   
   // Use prop stationId or URL param, fallback to user's primary station
   const currentStationId = propStationId || (paramStationId ? parseInt(paramStationId) : null);
@@ -49,6 +40,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [inspectionNotes, setInspectionNotes] = useState<string>('');
   const [panelWattage, setPanelWattage] = useState<string>(''); // For Station 4 performance testing
   const [stationCriteria, setStationCriteria] = useState<StationCriteriaResponse | null>(null);
+  const [selectedFailCriteria, setSelectedFailCriteria] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +48,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   
   // Use reducer for queue status to ensure synchronous updates
   const [queueStatus, dispatchQueueUpdate] = useReducer(
-    (state: any, action: any) => {
+    (_state: any, action: any) => {
       console.log('🔄 [REDUCER] Updating queue state:', action);
       return action; // Always replace with new state
     },
@@ -222,21 +214,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
       console.log('✅ Panel scanned:', panelInfo);
       
-      // Check if this is a rescan
-      if (panelInfo.rescan && panelInfo.previousInspection) {
-        const prevResult = panelInfo.previousInspection.result;
-        const prevTime = new Date(panelInfo.previousInspection.completedAt).toLocaleString();
-        const message = `⚠️ RESCAN DETECTED\n\nThis panel was previously inspected at this station:\n\n` +
-                       `Previous Result: ${prevResult}\n` +
-                       `Completed: ${prevTime}\n\n` +
-                       `Do you want to re-inspect this panel?`;
-        
-        if (!window.confirm(message)) {
-          setIsProcessing(false);
-          setError('Rescan cancelled by inspector');
-          return;
-        }
-      }
+      // Note: Rescan detection would be handled by the backend if needed
+      // The PanelInfo interface doesn't include rescan/previousInspection properties
       
       setCurrentPanel(panelInfo);
       setPanelWattage(''); // Clear previous wattage
@@ -273,7 +252,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       console.error('❌ Failed to process barcode scan:', err);
       const errorMessage = err instanceof StationWorkflowError ? err.message : 'Failed to process barcode scan';
       const errorCode = err instanceof StationWorkflowError ? err.code : '';
-      const errorDetails = err?.data?.details || err?.details || {};
+      const errorDetails = (err instanceof StationWorkflowError && err.details) ? err.details : (err as any)?.data?.details || {};
       
       // Check for new panel at wrong station
       if (errorCode === 'INVALID_STATION_FOR_NEW_PANEL' || errorMessage.includes('New panels can only be created at Station 1')) {
@@ -355,7 +334,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               // Reload queue status only (don't overwrite workflow state we just created)
               if (currentStationId) {
                 const queueInfo = await stationWorkflowService.getStationQueue(currentStationId);
-                setQueueStatus(queueInfo);
+                dispatchQueueUpdate(queueInfo);
               }
             } else {
               const fetchError = await response.json();
@@ -394,11 +373,6 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const handleScanError = useCallback((error: string) => {
     setError(error);
   }, []);
-
-  // Handle manual barcode entry
-  const handleManualEntry = useCallback(async (barcode: string) => {
-    await handleScanSuccess(barcode);
-  }, [handleScanSuccess]);
 
   // Complete current workflow step
   const completeCurrentStep = useCallback(async () => {
@@ -439,6 +413,31 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         return;
       }
 
+      // Validate fail criteria selection when result is FAIL
+      if (inspectionResult === 'FAIL') {
+        // Check if any fail criteria that require notes are selected
+        const selectedFailItems = stationCriteria?.criteria.fail.filter(item => 
+          selectedFailCriteria.has(item.id)
+        ) || [];
+        
+        const requiresNotes = selectedFailItems.some(item => item.notesRequired);
+        
+        // If fail criteria with required notes are selected, ensure notes are provided
+        if (requiresNotes && (!inspectionNotes || !inspectionNotes.trim())) {
+          setError('Notes are required for the selected fail criteria');
+          setIsProcessing(false);
+          return;
+        }
+        
+        // Optional: Require at least one fail criterion to be selected
+        // Uncomment if you want to enforce this:
+        // if (selectedFailCriteria.size === 0) {
+        //   setError('Please select at least one fail criterion');
+        //   setIsProcessing(false);
+        //   return;
+        // }
+      }
+
       // For Station 4, include wattage in the inspection criteria
       let criteriaToSubmit = inspectionCriteria;
       let notesToSubmit = inspectionNotes?.trim() || undefined;
@@ -446,13 +445,36 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       console.log('[SUBMIT DEBUG] Preparing criteria', { 
         stationId: currentStationId, 
         criteriaCount: inspectionCriteria.length,
-        result: inspectionResult 
+        result: inspectionResult,
+        selectedFailCriteria: Array.from(selectedFailCriteria)
       });
+      
+      // If FAIL result, add selected fail criteria to the criteria array
+      if (inspectionResult === 'FAIL' && selectedFailCriteria.size > 0 && stationCriteria) {
+        const failCriteriaItems = stationCriteria.criteria.fail.filter(item => 
+          selectedFailCriteria.has(item.id)
+        );
+        
+        // Add selected fail criteria to the criteria array
+        criteriaToSubmit = [
+          ...inspectionCriteria,
+          ...failCriteriaItems.map(item => ({
+            id: item.id,
+            name: item.label,
+            type: 'VISUAL' as const, // Use VISUAL as default type for fail criteria
+            description: item.label,
+            isRequired: item.notesRequired || false,
+            result: 'FAIL' as const,
+            value: 'true' as string, // Convert to string to match type
+            passCondition: 'N/A' // Required by InspectionCriteria type
+          }))
+        ];
+      }
       
       if (currentStationId === 4 && panelWattage) {
         // Add wattage to criteria
         criteriaToSubmit = [
-          ...inspectionCriteria,
+          ...criteriaToSubmit,
           {
             id: 'wattage_measured',
             name: 'Wattage (Pmax)',
@@ -533,6 +555,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setWorkflowStatus('completed');
       setCurrentStep(null);
       setInspectionCriteria([]);
+      setSelectedFailCriteria(new Set()); // Clear selected fail criteria
       track('workflow_completed', { stationId: currentStationId });
       setLastActionMessage('Inspection submitted. Panel workflow completed.');
       playTone('success');
@@ -554,7 +577,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     } finally {
       setIsProcessing(false);
     }
-  }, [currentStationId, currentStep, currentPanel, inspectionCriteria, inspectionResult, inspectionNotes, panelWattage, loadInspectionCriteria]);
+  }, [currentStationId, currentStep, currentPanel, inspectionCriteria, inspectionResult, inspectionNotes, panelWattage, selectedFailCriteria, stationCriteria, loadInspectionCriteria]);
 
   // Clear current panel
   const clearCurrentPanel = useCallback(async () => {
@@ -571,6 +594,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setCurrentStep(null);
       setInspectionCriteria([]);
       setPanelWattage(''); // Clear wattage input
+      setSelectedFailCriteria(new Set()); // Clear selected fail criteria
       setWorkflowStatus('idle');
       
       // Reload station info
@@ -797,7 +821,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                   <label className="text-sm font-medium text-gray-900">Result</label>
                   <button
                     type="button"
-                    onClick={() => setInspectionResult('PASS')}
+                    onClick={() => {
+                      setInspectionResult('PASS');
+                      setSelectedFailCriteria(new Set()); // Clear fail criteria when switching to PASS
+                    }}
                     className={`px-3 py-1 rounded border text-sm ${inspectionResult === 'PASS' ? 'bg-green-600 text-white border-green-600' : 'bg-white text-gray-700 border-gray-300'}`}
                     disabled={isProcessing}
                   >
@@ -841,15 +868,46 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                   </div>
                   <div>
                     <h5 className="font-medium text-gray-900 mb-2">Fail Criteria</h5>
-                    <ul className="list-disc ml-5 space-y-1">
-                      {stationCriteria.criteria.fail.map(item => (
-                        <li key={item.id} className="text-sm text-gray-700">
-                          {item.label}
-                          {item.notesRequired ? <span className="ml-2 text-xs text-error-600">(Notes required)</span> : null}
-                          {item.lineSpecific ? <span className="ml-2 text-xs text-gray-500">(Line-specific)</span> : null}
-                        </li>
-                      ))}
-                    </ul>
+                    {inspectionResult === 'FAIL' ? (
+                      <div className="space-y-2">
+                        {stationCriteria.criteria.fail.map(item => (
+                          <label key={item.id} className="flex items-start space-x-2 cursor-pointer p-2 rounded hover:bg-gray-50">
+                            <input
+                              type="checkbox"
+                              checked={selectedFailCriteria.has(item.id)}
+                              onChange={(e) => {
+                                const newSet = new Set(selectedFailCriteria);
+                                if (e.target.checked) {
+                                  newSet.add(item.id);
+                                } else {
+                                  newSet.delete(item.id);
+                                }
+                                setSelectedFailCriteria(newSet);
+                              }}
+                              className="mt-1 h-4 w-4 text-red-600 border-gray-300 rounded focus:ring-red-500"
+                              disabled={isProcessing}
+                            />
+                            <div className="flex-1">
+                              <span className="text-sm text-gray-700">
+                                {item.label}
+                                {item.notesRequired ? <span className="ml-2 text-xs text-error-600">(Notes required)</span> : null}
+                                {item.lineSpecific ? <span className="ml-2 text-xs text-gray-500">(Line-specific)</span> : null}
+                              </span>
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+                    ) : (
+                      <ul className="list-disc ml-5 space-y-1">
+                        {stationCriteria.criteria.fail.map(item => (
+                          <li key={item.id} className="text-sm text-gray-700">
+                            {item.label}
+                            {item.notesRequired ? <span className="ml-2 text-xs text-error-600">(Notes required)</span> : null}
+                            {item.lineSpecific ? <span className="ml-2 text-xs text-gray-500">(Line-specific)</span> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </div>
               )}

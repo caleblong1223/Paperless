@@ -592,18 +592,19 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
           [Number(stationId) || 1, 'LINE_1']
         );
         const dbStationId = stationIdRow.rows[0]?.id || null;
+        const moId = result.panel.mo_id || null;
         try {
           await db.query(
             `INSERT INTO barcode_events (barcode, event_type, station_id, success, error_message, timestamp, mo_id, event_data)
              VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6, $7)`,
-            [barcode, result.rescan ? 'RESCAN' : 'SCAN', dbStationId, true, null, null, null]
+            [barcode, result.rescan ? 'RESCAN' : 'SCAN', dbStationId, true, null, moId, null]
           );
         } catch (e1) {
           // Fallback to barcode_audit_log with correct column names
           await db.query(
-            `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, performed_at)
-             VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP)`,
-            [barcode, result.rescan ? 'RESCAN' : 'SCANNED', 'STATION_SCAN', dbStationId]
+            `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, performed_at)
+             VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)`,
+            [barcode, result.rescan ? 'RESCAN' : 'SCANNED', 'STATION_SCAN', dbStationId, moId]
           );
         }
       } catch (auditErr) {
@@ -1411,23 +1412,24 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
 
       // Record inspection event in history tables (barcode_events preferred)
       try {
-        // Get panel barcode for logging
-        const pRes = await db.query('SELECT barcode FROM panels WHERE id = $1', [panelId]);
+        // Get panel barcode and mo_id for logging
+        const pRes = await db.query('SELECT barcode, mo_id FROM panels WHERE id = $1', [panelId]);
         const panelBarcode = pRes.rows[0]?.barcode || null;
+        const panelMoId = pRes.rows[0]?.mo_id || null;
         if (panelBarcode) {
           try {
             await db.query(
               `INSERT INTO barcode_events (barcode, event_type, station_id, success, error_message, timestamp, mo_id, event_data)
                VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6, $7)`,
-              [panelBarcode, overallResult ? 'INSPECTION_PASS' : 'INSPECTION_FAIL', numericStationId, overallResult, overallResult ? null : (notes || 'FAILED'), null, null]
+              [panelBarcode, overallResult ? 'INSPECTION_PASS' : 'INSPECTION_FAIL', numericStationId, overallResult, overallResult ? null : (notes || 'FAILED'), panelMoId, null]
             );
           } catch (e1) {
             // Fallback to barcode_audit_log with correct column names
             const actionValue = overallResult ? 'INSPECTION_PASS' : 'INSPECTION_FAIL';
             await db.query(
-              `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, notes, performed_at)
-               VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)`,
-              [panelBarcode, actionValue, 'STATION_SCAN', numericStationId, overallResult ? 'Passed inspection' : (notes || 'Failed inspection')]
+              `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, notes, performed_at)
+               VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)`,
+              [panelBarcode, actionValue, 'STATION_SCAN', numericStationId, panelMoId, overallResult ? 'Passed inspection' : (notes || 'Failed inspection')]
             );
           }
         }

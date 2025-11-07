@@ -41,7 +41,7 @@ export default function ManufacturingOrders() {
     totalTargetQuantity: 0,
     totalCompletedQuantity: 0
   })
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
   const [showBarcodeManagement, setShowBarcodeManagement] = useState(false)
@@ -50,28 +50,48 @@ export default function ManufacturingOrders() {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const isLoadingOrdersRef = useRef(false)
   const ordersRef = useRef<ManufacturingOrder[]>([])
+  const filterStatusRef = useRef<string>('all')
+  const hasLoadedInitiallyRef = useRef(false)
+
+  // Keep filterStatusRef in sync
+  useEffect(() => {
+    filterStatusRef.current = filterStatus
+  }, [filterStatus])
 
   // Load manufacturing orders
   const loadOrders = useCallback(async () => {
+    console.log('📞 [loadOrders] Function called', { 
+      isLoadingOrdersRef: isLoadingOrdersRef.current, 
+      globalLoadingOrders 
+    })
+    
     // Prevent multiple simultaneous calls (both local and global)
     if (isLoadingOrdersRef.current || globalLoadingOrders) {
+      console.log('🔴 [loadOrders] Blocked by guard')
       return
     }
     
     try {
+      console.log('⏳ [loadOrders] Setting loading flags')
       isLoadingOrdersRef.current = true
       globalLoadingOrders = true
       setIsLoading(true)
       
+      console.log('📊 [loadOrders] Preparing filters', { filterStatus: filterStatusRef.current })
+      
       let filters = undefined
-      if (filterStatus === 'active_only') {
+      if (filterStatusRef.current === 'active_only') {
         filters = { status: 'ACTIVE,DRAFT' } // Show only active and draft orders
-      } else if (filterStatus !== 'all') {
-        filters = { status: filterStatus }
+      } else if (filterStatusRef.current !== 'all') {
+        filters = { status: filterStatusRef.current }
       }
+      
+      console.log('📡 [loadOrders] Calling API with filters:', filters)
       const response = await apiClient.getManufacturingOrders(filters)
+      console.log('✅ [loadOrders] API response received:', response)
       
       if (response.success && response.data) {
+        console.log('📦 [loadOrders] Processing', response.data.length, 'orders')
         const ordersData = response.data.map((order: any) => ({
           id: order.id,
           orderNumber: order.order_number,
@@ -83,6 +103,7 @@ export default function ManufacturingOrders() {
           updatedAt: order.updated_at
         }))
         
+        console.log('🔄 [loadOrders] Updating state with', ordersData.length, 'orders')
         // Update state
         setOrders(ordersData)
         ordersRef.current = ordersData
@@ -104,15 +125,19 @@ export default function ManufacturingOrders() {
         })
         
         setStatistics(stats)
+        console.log('📈 [loadOrders] Statistics updated:', stats)
+      } else {
+        console.warn('⚠️ [loadOrders] No data in response:', response)
       }
     } catch (error) {
-      console.error('Failed to load manufacturing orders:', error)
+      console.error('❌ [loadOrders] Failed to load manufacturing orders:', error)
     } finally {
+      console.log('🏁 [loadOrders] Cleaning up loading flags')
       setIsLoading(false)
       isLoadingOrdersRef.current = false
       globalLoadingOrders = false
     }
-  }, [filterStatus])
+  }, [])
 
   // Simple refresh function
   const forceRefresh = useCallback(async () => {
@@ -127,16 +152,36 @@ export default function ManufacturingOrders() {
 
   // Load orders on mount and when filter changes, but only after authentication is ready
   useEffect(() => {
+    console.log('🔍 [MO useEffect] Triggered', { isAuthenticated, authLoading, filterStatus })
+    
     // Don't load orders until authentication is complete and user is authenticated
     if (!isAuthenticated || authLoading) {
+      console.log('🟡 [MO useEffect] Waiting for auth...', { isAuthenticated, authLoading })
       return
     }
     
-    const timeoutId = setTimeout(() => {
-      loadOrders()
-    }, 200) // Small delay to ensure apiClient has the token
+    console.log('🟢 [MO useEffect] Auth ready, checking guards...', { 
+      isLoadingOrdersRef: isLoadingOrdersRef.current, 
+      globalLoadingOrders 
+    })
     
-    return () => clearTimeout(timeoutId)
+    // Prevent multiple calls if already loading
+    if (isLoadingOrdersRef.current || globalLoadingOrders) {
+      console.log('🟣 [MO useEffect] Already loading, skipping...')
+      return
+    }
+    
+    // Load orders on initial mount or when filter changes
+    if (!hasLoadedInitiallyRef.current) {
+      console.log('🔵 [MO useEffect] Initial load triggered')
+      hasLoadedInitiallyRef.current = true
+      loadOrders()
+    } else {
+      console.log('🟠 [MO useEffect] Filter changed, reloading...')
+      // Filter changed, reload orders
+      loadOrders()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterStatus, isAuthenticated, authLoading])
 
   // Keep ordersRef in sync with orders state
@@ -241,7 +286,8 @@ export default function ManufacturingOrders() {
             Manage production orders and track progress
           </p>
         </div>
-        <Button onClick={handleCreateOrder} variant="primary" icon={<PlusIcon className="h-5 w-5 mr-2" />}>
+        <Button onClick={handleCreateOrder} variant="primary">
+          <PlusIcon className="h-5 w-5 mr-2" />
           Create Order
         </Button>
       </div>
@@ -322,8 +368,7 @@ export default function ManufacturingOrders() {
       {/* Orders Table */}
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
-        {/* Main content */}
-        {isLoading ? (
+        {(isLoading && orders.length === 0 && ordersRef.current.length === 0) ? (
           <div className="flex justify-center items-center py-12">
             <LoadingSpinner size="lg" />
           </div>
@@ -370,11 +415,11 @@ export default function ManufacturingOrders() {
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {(orders.length > 0 ? orders : ordersRef.current).map((order) => {
-                const progress = getProgressPercentage(order.completedQuantity, order.targetQuantity)
-                return (
-                  <tr key={order.id} className="hover:bg-gray-50">
+                  const progress = getProgressPercentage(order.completedQuantity, order.targetQuantity)
+                  return (
+                    <tr key={order.id} className="hover:bg-gray-50">
                     <td className="px-3 py-3 text-sm font-medium text-gray-900">
-                      <div className="truncate max-w-[120px]" title={order.orderNumber}>
+                      <div className="truncate max-w-[120px]" style={{ overflow: 'visible' }} title={order.orderNumber}>
                         {order.orderNumber}
                       </div>
                     </td>
@@ -413,7 +458,7 @@ export default function ManufacturingOrders() {
                       <div className="flex items-center justify-end space-x-1">
                         <Button
                           onClick={() => handleManageBarcodes(order)}
-                          variant="tertiary"
+                          variant="ghost"
                           size="sm"
                           title="Manage Barcodes"
                           className="p-1"
@@ -422,7 +467,7 @@ export default function ManufacturingOrders() {
                         </Button>
                         <Button
                           onClick={() => handleEditOrder(order)}
-                          variant="tertiary"
+                          variant="ghost"
                           size="sm"
                           title="Edit Order"
                           className="p-1"
@@ -431,7 +476,7 @@ export default function ManufacturingOrders() {
                         </Button>
                         <Button
                           onClick={() => handleDeleteOrder(order.id)}
-                          variant={order.status === 'CANCELLED' ? 'secondary' : 'danger'}
+                          variant={order.status === 'CANCELLED' ? 'secondary' : 'secondary'}
                           size="sm"
                           title={order.status === 'CANCELLED' ? 'Already Cancelled' : 'Cancel Order'}
                           className="p-1"
@@ -442,7 +487,7 @@ export default function ManufacturingOrders() {
                       </div>
                     </td>
                   </tr>
-                )
+                  )
               })}
             </tbody>
           </table>
@@ -484,9 +529,11 @@ export default function ManufacturingOrders() {
       {showBarcodeManagement && selectedOrder && (
         <Modal
           isOpen={showBarcodeManagement}
-          onClose={() => {
+          onClose={async () => {
             setShowBarcodeManagement(false)
             setSelectedOrder(null)
+            // Refresh MO list to show updated barcode counts
+            await loadOrders()
           }}
           title={`Barcode Management - ${selectedOrder.orderNumber}`}
           size="xl"

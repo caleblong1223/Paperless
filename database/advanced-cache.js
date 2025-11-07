@@ -240,7 +240,7 @@ class IntelligentCacheManager {
   async warmDashboardMetrics() {
     const metrics = {
       total_panels: await this.getCount('SELECT COUNT(*) FROM panels'),
-      active_orders: await this.getCount('SELECT COUNT(*) FROM manufacturing_orders WHERE status = \'IN_PROGRESS\''),
+      active_orders: await this.getCount('SELECT COUNT(*) FROM manufacturing_orders WHERE status = \'ACTIVE\''),
       today_inspections: await this.getCount('SELECT COUNT(*) FROM inspections WHERE inspection_date >= CURRENT_DATE'),
       pass_rate: await this.getPassRate()
     };
@@ -613,7 +613,7 @@ class CachePredictionEngine {
     ]);
     
     this.rolePatterns.set('supervisor', [
-      { query: 'SELECT * FROM manufacturing_orders WHERE status = \'IN_PROGRESS\'', ttl: 900, priority: 'high' },
+      { query: 'SELECT * FROM manufacturing_orders WHERE status = \'ACTIVE\'', ttl: 900, priority: 'high' },
       { query: 'SELECT status, COUNT(*) FROM panels GROUP BY status', ttl: 300, priority: 'high' },
       { query: 'SELECT * FROM mv_station_performance', ttl: 600, priority: 'medium' }
     ]);

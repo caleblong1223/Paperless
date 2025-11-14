@@ -25,6 +25,13 @@ router.get('/',
   manufacturingOrderController.getManufacturingOrders
 );
 
+// Get next manufacturing order number
+// GET /api/manufacturing-orders/next-order-number
+router.get('/next-order-number',
+  validateRole(['PRODUCTION_SUPERVISOR', 'QC_MANAGER', 'SYSTEM_ADMIN']),
+  manufacturingOrderController.getNextOrderNumber
+);
+
 // Get manufacturing order by ID
 // GET /api/manufacturing-orders/:id
 router.get('/:id', 

@@ -32,6 +32,8 @@ export class MetricsService {
     this.errorPatterns = new Map();
     this.performanceStats = new Map();
     this.eventStore = new Map(); // Simple in-memory event storage
+    this.barcodeLatencyMetrics = this.createLatencyMetrics();
+    this.syncMetrics = this.createSyncMetrics();
     
     // Initialize metrics collection
     this.initializeMetrics();
@@ -94,6 +96,8 @@ export class MetricsService {
         stationId,
         userId
       };
+
+      this.updateBarcodeLatency(processingTime, success);
 
       // Store in event store for quick access
       const eventKey = `barcode_event_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -293,12 +297,14 @@ export class MetricsService {
           successfulScans,
           failedScans,
           successRate: totalScans > 0 ? ((successfulScans / totalScans) * 100).toFixed(2) + '%' : '0%',
-          scansPerMinute: totalScans > 0 ? ((totalScans / (uptimeMs / 60000)).toFixed(2)) : '0'
+          scansPerMinute: totalScans > 0 ? ((totalScans / (uptimeMs / 60000)).toFixed(2)) : '0',
+          latency: this.getBarcodeLatencyStats()
         },
         manufacturing: {
           moValidations: this.realTimeMetrics.get('mo_validations'),
           panelsCreated: this.realTimeMetrics.get('panels_created')
         },
+        sync: this.getSyncMetrics(),
         timestamp: now.toISOString()
       };
 
@@ -381,13 +387,15 @@ export class MetricsService {
         performance: {
           averageProcessingTime: this.calculateAverageProcessingTime(events),
           peakThroughput: this.calculatePeakThroughput(events),
-          stationUtilization: this.calculateStationUtilization(events)
+          stationUtilization: this.calculateStationUtilization(events),
+          latency: this.getBarcodeLatencyStats()
         },
         quality: {
           successRate: this.calculateSuccessRate(events),
           errorRate: this.calculateErrorRate(events),
           overrideRate: this.calculateOverrideRate(events)
-        }
+        },
+        sync: this.getSyncMetrics()
       };
 
       return stats;
@@ -519,13 +527,15 @@ export class MetricsService {
     const groups = {
       barcode: 0,
       panel: 0,
-      mo: 0
+      mo: 0,
+      sync: 0
     };
 
     events.forEach(event => {
       if (event.barcode) groups.barcode++;
       if (event.panelId) groups.panel++;
       if (event.moId && event.eventType) groups.mo++;
+      if (event.type === 'sync') groups.sync++;
     });
 
     return groups;
@@ -602,6 +612,217 @@ export class MetricsService {
 
     const failed = barcodeEvents.filter(e => !e.success).length;
     return ((failed / barcodeEvents.length) * 100).toFixed(2) + '%';
+  }
+
+  /**
+   * Initialize barcode latency metrics structure
+   */
+  createLatencyMetrics() {
+    return {
+      totalCount: 0,
+      totalLatency: 0,
+      samples: [],
+      max: 0,
+      min: null,
+      thresholdBreaches: 0,
+      lastSample: null
+    };
+  }
+
+  /**
+   * Update barcode latency tracking
+   */
+  updateBarcodeLatency(processingTime, success) {
+    if (typeof processingTime !== 'number' || !Number.isFinite(processingTime) || processingTime < 0) {
+      return;
+    }
+
+    const metrics = this.barcodeLatencyMetrics;
+    metrics.totalCount++;
+    metrics.totalLatency += processingTime;
+    metrics.max = Math.max(metrics.max, processingTime);
+    metrics.min = metrics.min === null ? processingTime : Math.min(metrics.min, processingTime);
+
+    if (processingTime > 2000) {
+      metrics.thresholdBreaches++;
+    }
+
+    metrics.lastSample = {
+      processingTime,
+      success: Boolean(success),
+      timestamp: new Date().toISOString()
+    };
+
+    metrics.samples.push(processingTime);
+    if (metrics.samples.length > 100) {
+      metrics.samples.shift();
+    }
+  }
+
+  /**
+   * Get barcode latency statistics
+   */
+  getBarcodeLatencyStats() {
+    const metrics = this.barcodeLatencyMetrics;
+    if (metrics.totalCount === 0) {
+      return {
+        average: null,
+        p95: null,
+        max: null,
+        min: null,
+        thresholdBreaches: 0,
+        thresholdBreachRate: 0,
+        lastSample: null,
+        sampleSize: 0
+      };
+    }
+
+    const average = metrics.totalLatency / metrics.totalCount;
+    const sorted = [...metrics.samples].sort((a, b) => a - b);
+    const index = Math.max(0, Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95) - 1));
+    const p95 = sorted.length > 0 ? sorted[index] : null;
+    const breachRate = (metrics.thresholdBreaches / metrics.totalCount) * 100;
+
+    return {
+      average: Number(average.toFixed(2)),
+      p95: p95 !== null ? Number(p95.toFixed(2)) : null,
+      max: Number(metrics.max.toFixed(2)),
+      min: metrics.min !== null ? Number(metrics.min.toFixed(2)) : null,
+      thresholdBreaches: metrics.thresholdBreaches,
+      thresholdBreachRate: Number(breachRate.toFixed(2)),
+      lastSample: metrics.lastSample,
+      sampleSize: metrics.samples.length
+    };
+  }
+
+  /**
+   * Initialize sync metrics structure
+   */
+  createSyncMetrics() {
+    return {
+      totalSyncs: 0,
+      successCount: 0,
+      failureCount: 0,
+      totalDuration: 0,
+      samples: [],
+      thresholdBreaches: 0,
+      lastSync: null,
+      max: 0,
+      min: null
+    };
+  }
+
+  /**
+   * Record sync cycle metrics
+   */
+  recordSyncEvent(eventData = {}) {
+    const {
+      duration,
+      result = 'success',
+      operations = 0,
+      pending = 0,
+      successCount = 0,
+      failureCount = 0
+    } = eventData;
+
+    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0) {
+      throw new MetricsServiceError(
+        'Invalid sync duration provided',
+        'INVALID_SYNC_DURATION',
+        { duration }
+      );
+    }
+
+    const metrics = this.syncMetrics;
+    metrics.totalSyncs++;
+    metrics.totalDuration += duration;
+    metrics.max = Math.max(metrics.max, duration);
+    metrics.min = metrics.min === null ? duration : Math.min(metrics.min, duration);
+
+    const normalizedResult = result === 'failure' ? 'failure' : 'success';
+    if (normalizedResult === 'success') {
+      metrics.successCount++;
+    } else {
+      metrics.failureCount++;
+    }
+
+    if (duration > 30000) {
+      metrics.thresholdBreaches++;
+    }
+
+    const timestamp = new Date().toISOString();
+    metrics.lastSync = {
+      duration,
+      result: normalizedResult,
+      operations,
+      pending,
+      successCount,
+      failureCount,
+      timestamp
+    };
+
+    metrics.samples.push(duration);
+    if (metrics.samples.length > 100) {
+      metrics.samples.shift();
+    }
+
+    const event = {
+      timestamp,
+      duration,
+      operations,
+      pending,
+      successCount,
+      failureCount,
+      result: normalizedResult,
+      type: 'sync'
+    };
+
+    const eventKey = `sync_event_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    this.eventStore.set(eventKey, { ...event, ttl: Date.now() + 3600000 });
+
+    return event;
+  }
+
+  /**
+   * Get sync metrics summary
+   */
+  getSyncMetrics() {
+    const metrics = this.syncMetrics;
+
+    if (metrics.totalSyncs === 0) {
+      return {
+        totalSyncs: 0,
+        successRate: 0,
+        averageDuration: null,
+        p95Duration: null,
+        maxDuration: null,
+        minDuration: null,
+        thresholdBreaches: 0,
+        thresholdBreachRate: 0,
+        lastSync: null,
+        sampleSize: 0
+      };
+    }
+
+    const average = metrics.totalDuration / metrics.totalSyncs;
+    const successRate = (metrics.successCount / metrics.totalSyncs) * 100;
+    const sorted = [...metrics.samples].sort((a, b) => a - b);
+    const index = Math.max(0, Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95) - 1));
+    const p95 = sorted.length > 0 ? sorted[index] : null;
+    const breachRate = (metrics.thresholdBreaches / metrics.totalSyncs) * 100;
+
+    return {
+      totalSyncs: metrics.totalSyncs,
+      successRate: Number(successRate.toFixed(2)),
+      averageDuration: Number(average.toFixed(2)),
+      p95Duration: p95 !== null ? Number(p95.toFixed(2)) : null,
+      maxDuration: Number(metrics.max.toFixed(2)),
+      minDuration: metrics.min !== null ? Number(metrics.min.toFixed(2)) : null,
+      thresholdBreaches: metrics.thresholdBreaches,
+      thresholdBreachRate: Number(breachRate.toFixed(2)),
+      lastSync: metrics.lastSync,
+      sampleSize: metrics.samples.length
+    };
   }
 
   /**
@@ -764,6 +985,8 @@ export class MetricsService {
     this.errorPatterns.clear();
     this.performanceStats.clear();
     this.eventStore.clear();
+    this.barcodeLatencyMetrics = this.createLatencyMetrics();
+    this.syncMetrics = this.createSyncMetrics();
     this.initializeMetrics();
     
     logger.info('Metrics reset completed');

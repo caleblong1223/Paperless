@@ -22,12 +22,25 @@ export const PANEL_SPECIFICATION_CONFIG = {
     MONOFACIAL: 'monofacial'
   },
 
-  // Frame color options
+  // Frame type options (uppercase enumerations)
+  FRAME_TYPES: {
+    SILVER: 'SILVER',
+    BLACK: 'BLACK'
+  },
+
+  // Frame color options (legacy lowercase for UI compatibility)
   FRAME_COLORS: {
     SILVER: 'silver',
     BLACK: 'black',
     WHITE: 'white',
     CLEAR: 'clear'
+  },
+
+  // Backsheet type options (uppercase enumerations)
+  BACKSHEET_TYPES: {
+    TRANSPARENT: 'TRANSPARENT',
+    WHITE: 'WHITE',
+    BLACK: 'BLACK'
   },
 
   // Valid production years (expandable)
@@ -63,7 +76,9 @@ export class PanelSpecification {
     this.panelType = options.panelType || null;
     this.nominalWattage = options.nominalWattage || null;
     this.constructionType = options.constructionType || PANEL_SPECIFICATION_CONFIG.CONSTRUCTION_TYPES.MONOFACIAL;
-    this.frameColor = options.frameColor || PANEL_SPECIFICATION_CONFIG.FRAME_COLORS.SILVER;
+    this.frameType = options.frameType || PANEL_SPECIFICATION_CONFIG.FRAME_TYPES.SILVER;
+    this.backsheetType = options.backsheetType || PANEL_SPECIFICATION_CONFIG.BACKSHEET_TYPES.WHITE;
+    this.frameColor = options.frameColor || PANEL_SPECIFICATION_CONFIG.FRAME_COLORS[this.frameType] || PANEL_SPECIFICATION_CONFIG.FRAME_COLORS.SILVER;
     this.productionYear = options.productionYear || null;
     this.qualityGrade = options.qualityGrade || PANEL_SPECIFICATION_CONFIG.QUALITY_GRADES.GRADE_A;
     
@@ -90,6 +105,17 @@ export class PanelSpecification {
 
     const components = barcodeResult.components;
     const lineAssignment = barcodeResult.lineAssignment;
+    const frameTypeMap = {
+      W: PANEL_SPECIFICATION_CONFIG.FRAME_TYPES.SILVER,
+      B: PANEL_SPECIFICATION_CONFIG.FRAME_TYPES.BLACK
+    };
+    const backsheetTypeMap = {
+      T: PANEL_SPECIFICATION_CONFIG.BACKSHEET_TYPES.TRANSPARENT,
+      W: PANEL_SPECIFICATION_CONFIG.BACKSHEET_TYPES.WHITE,
+      B: PANEL_SPECIFICATION_CONFIG.BACKSHEET_TYPES.BLACK
+    };
+    const resolvedFrameType = frameTypeMap[components.frameType] || PANEL_SPECIFICATION_CONFIG.FRAME_TYPES.SILVER;
+    const resolvedBacksheetType = backsheetTypeMap[components.backsheetType] || PANEL_SPECIFICATION_CONFIG.BACKSHEET_TYPES.WHITE;
 
     // Base specification from barcode
     const baseSpec = {
@@ -100,7 +126,10 @@ export class PanelSpecification {
       batchCode: components.batch,
       sequenceNumber: parseInt(components.sequence),
       lineAssignment,
-      nominalWattage: PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[components.panelType]?.nominal
+      nominalWattage: PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[components.panelType]?.nominal,
+      frameType: resolvedFrameType,
+      backsheetType: resolvedBacksheetType,
+      frameColor: PANEL_SPECIFICATION_CONFIG.FRAME_COLORS[resolvedFrameType] || PANEL_SPECIFICATION_CONFIG.FRAME_COLORS.SILVER
     };
 
     // Apply any manual overrides
@@ -175,12 +204,30 @@ export class PanelSpecification {
       });
     }
 
-    // Validate frame color
+    // Validate frame type
+    if (this.frameType && !Object.values(PANEL_SPECIFICATION_CONFIG.FRAME_TYPES).includes(this.frameType)) {
+      errors.push({
+        field: 'frameType',
+        message: `Invalid frame type: ${this.frameType}`,
+        code: 'INVALID_FRAME_TYPE'
+      });
+    }
+
+    // Validate frame color (legacy support)
     if (this.frameColor && !Object.values(PANEL_SPECIFICATION_CONFIG.FRAME_COLORS).includes(this.frameColor)) {
       errors.push({
         field: 'frameColor',
         message: `Invalid frame color: ${this.frameColor}`,
         code: 'INVALID_FRAME_COLOR'
+      });
+    }
+
+    // Validate backsheet type
+    if (this.backsheetType && !Object.values(PANEL_SPECIFICATION_CONFIG.BACKSHEET_TYPES).includes(this.backsheetType)) {
+      errors.push({
+        field: 'backsheetType',
+        message: `Invalid backsheet type: ${this.backsheetType}`,
+        code: 'INVALID_BACKSHEET_TYPE'
       });
     }
 
@@ -288,6 +335,8 @@ export class PanelSpecification {
       panel_type: this.panelType ? `TYPE_${this.panelType}` : null,
       nominal_wattage: this.nominalWattage,
       construction_type: this.constructionType,
+      frame_type: this.frameType,
+      backsheet_type: this.backsheetType,
       frame_color: this.frameColor,
       production_year: this.productionYear ? parseInt(this.productionYear) : null,
       quality_grade: this.qualityGrade,

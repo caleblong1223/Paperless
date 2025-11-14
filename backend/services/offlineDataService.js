@@ -3,10 +3,9 @@
 
 import fs from 'fs/promises';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import { manufacturingLogger } from '../middleware/logger.js';
 
-const __filename = fileURLToPath(import.meta.url);
+const __filename = path.resolve(process.cwd(), 'backend/services/offlineDataService.js');
 const __dirname = path.dirname(__filename);
 const OFFLINE_DIR = path.join(__dirname, '..', 'offline-storage');
 

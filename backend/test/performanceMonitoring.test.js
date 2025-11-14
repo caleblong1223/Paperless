@@ -5,38 +5,38 @@
 
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import request from 'supertest';
-import app from '../server.js';
+import { createTestApp } from './utils/mockServer.js';
 import databaseManager from '../config/database.js';
 import performanceMonitoringService from '../services/performanceMonitoringService.js';
 import station4Service from '../services/station4Service.js';
+
+const app = createTestApp();
 
 describe('Performance Monitoring System', () => {
   let authToken;
   let testUserId;
 
   beforeAll(async () => {
-    // Setup test database connection
-    await databaseManager.connect();
+    // Stub database manager methods used in tests
+    jest.spyOn(databaseManager, 'connect').mockResolvedValue();
+    jest.spyOn(databaseManager, 'close').mockResolvedValue();
+    jest.spyOn(databaseManager, 'execute').mockResolvedValue({ rows: [], rowCount: 0 });
+    jest.spyOn(performanceMonitoringService, 'updateMetrics').mockResolvedValue();
+    jest.spyOn(station4Service, 'getPerformanceOverview').mockResolvedValue({
+      responseTime: { current: 450 },
+      throughput: { current: 120 },
+      alerts: []
+    });
   });
 
   afterAll(async () => {
-    // Cleanup
-    await databaseManager.close();
+    jest.restoreAllMocks();
   });
 
   beforeEach(async () => {
     // Create test user and get auth token
-    const userResponse = await request(app)
-      .post('/api/v1/auth/register')
-      .send({
-        username: 'testuser',
-        email: 'test@example.com',
-        password: 'testpassword123',
-        role: 'QC_MANAGER'
-      });
-
-    testUserId = userResponse.body.data.user.id;
-    authToken = userResponse.body.data.token;
+    testUserId = 'test-user-id';
+    authToken = 'test-token';
 
     // Clean up test data
     await databaseManager.execute('DELETE FROM performance_metrics WHERE metric_name LIKE $1', ['test_%']);

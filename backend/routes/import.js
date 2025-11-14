@@ -3,11 +3,15 @@
 // Task 19.3 - File Upload Middleware and API Endpoints
 
 import express from 'express';
-import { singleFileUpload, multipleFileUpload, getUploadConfig } from '../middleware/fileUpload.js';
+import path from 'path';
+import { constants as fsConstants } from 'fs';
+import { access, unlink } from 'fs/promises';
+import { singleFileUpload, multipleFileUpload, getUploadConfig, UPLOAD_CONFIG } from '../middleware/fileUpload.js';
 import fileParserService from '../services/fileParserService.js';
 import { createDataMappingEngine } from '../services/dataMappingEngine.js';
 import { ManufacturingLogger } from '../middleware/logger.js';
-import { unlink } from 'fs/promises';
+import dataImportService, { DataImportError } from '../services/dataImportService.js';
+import importSessionService from '../services/importSessionService.js';
 
 const router = express.Router();
 const logger = new ManufacturingLogger('ImportRoutes');
@@ -208,8 +212,13 @@ router.post('/validate', async (req, res) => {
  */
 router.post('/process', async (req, res) => {
   try {
-    const { filename, mappingTemplate, customMappings, options } = req.body;
-    
+    const {
+      filename,
+      mappingTemplate = 'GENERIC',
+      customMappings = {},
+      options = {}
+    } = req.body || {};
+
     if (!filename) {
       return res.status(400).json({
         success: false,
@@ -218,81 +227,145 @@ router.post('/process', async (req, res) => {
         code: 'MISSING_FILENAME'
       });
     }
-    
+
     logger.info('Import processing initiated', {
       filename,
       template: mappingTemplate,
       options
     });
-    
-    // Construct file path
-    const filePath = `backend/uploads/temp/${filename}`;
-    
-    // Parse file
-    const parseResult = await fileParserService.parseFile(filePath);
-    
-    if (!parseResult.success) {
-      return res.status(400).json({
+
+    const filePath = path.join(UPLOAD_CONFIG.TEMP_DIR, filename);
+
+    try {
+      await access(filePath, fsConstants.F_OK);
+    } catch {
+      logger.warn('Import processing aborted - file missing', { filename });
+      return res.status(404).json({
         success: false,
-        error: 'File parsing failed',
-        message: 'Unable to parse file',
-        code: 'PARSE_ERROR'
+        error: 'File not found',
+        message: 'The uploaded file could not be located for processing',
+        code: 'FILE_NOT_FOUND'
       });
     }
-    
-    // Create mapping engine
-    const engine = createDataMappingEngine({
-      template: mappingTemplate || 'GENERIC',
-      customMappings: customMappings || {},
-      strictMode: options?.strictMode !== false
-    });
-    
-    // Map all records
-    const mappingResult = engine.mapRecords(parseResult.records);
-    
-    if (!mappingResult.success && options?.strictMode !== false) {
-      return res.status(400).json({
-        success: false,
-        error: 'Mapping failed',
-        message: 'Data mapping encountered errors',
-        code: 'MAPPING_ERROR',
-        errors: mappingResult.errors,
-        summary: mappingResult.summary
-      });
-    }
-    
-    // At this point, we would typically:
-    // 1. Validate against business rules (Subtask 19.4)
-    // 2. Update MO data (Subtask 19.6)
-    // 3. Save import history (Subtask 19.7)
-    
-    // For now, return the mapped data
-    res.json({
-      success: true,
-      message: 'Import processing completed',
-      result: {
-        mappedRecords: mappingResult.records,
-        summary: mappingResult.summary,
-        duplicates: mappingResult.duplicates,
-        errors: mappingResult.errors
+
+    const sessionContext = await importSessionService.startSession({
+      filename,
+      originalName: req.body?.originalName || filename,
+      filePath,
+      mappingTemplate,
+      customMappings,
+      options,
+      initiatedBy: req.user?.id || null,
+      moId: options?.moId || null,
+      metadata: {
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'] || null
       }
     });
-    
-    // Cleanup file after successful processing
+
+    const serviceOptions = {
+      mappingTemplate,
+      customMappings,
+      strictMode: options?.strictMode !== false,
+      validationOptions: options?.validationOptions || {},
+      moId: options?.moId || null,
+      initiatedBy: req.user?.id || null,
+      importId: sessionContext.importId,
+      sessionContext
+    };
+
+    let importResult;
     try {
-      await unlink(filePath);
-      logger.debug('Cleaned up processed file', { filename });
-    } catch (cleanupError) {
-      logger.error('Failed to cleanup file', { error: cleanupError.message });
+      importResult = await dataImportService.processImportWithTransaction(filePath, serviceOptions);
+    } catch (error) {
+      await importSessionService.archiveFile(sessionContext.importId, {
+        sessionId: sessionContext.sessionId,
+        tempPath: filePath,
+        originalName: req.body?.originalName || filename,
+        fileFormat: sessionContext.fileFormat || 'CSV',
+        retentionDays: sessionContext.retentionDays,
+        metadata: {
+          status: 'failed'
+        }
+      });
+
+      if (error instanceof DataImportError) {
+        logger.warn('Import processing failed due to data error', {
+          filename,
+          code: error.code,
+          message: error.message
+        });
+
+        return res.status(400).json({
+          success: false,
+          error: error.code || 'IMPORT_ERROR',
+          message: error.message,
+          context: error.context || {},
+          importId: sessionContext.importId
+        });
+      }
+
+      logger.error('Import processing failed unexpectedly', {
+        filename,
+        error: error.message
+      });
+
+      return res.status(500).json({
+        success: false,
+        error: 'PROCESSING_ERROR',
+        message: 'Import processing failed unexpectedly',
+        details: process.env.NODE_ENV === 'development' ? error.message : undefined,
+        importId: sessionContext.importId
+      });
     }
-    
+
+    await importSessionService.archiveFile(sessionContext.importId, {
+      sessionId: sessionContext.sessionId,
+      tempPath: filePath,
+      originalName: req.body?.originalName || filename,
+      fileFormat: importResult?.details?.parseResult?.format || sessionContext.fileFormat || 'CSV',
+      retentionDays: sessionContext.retentionDays,
+      metadata: {
+        status: 'completed'
+      }
+    });
+
+    const { importId, summary, details } = importResult;
+    const processDetails = details?.processResult || {};
+
+    const responsePayload = {
+      success: true,
+      message: 'Import processing completed',
+      importId,
+      file: {
+        filename,
+        format: details?.parseResult?.format || null,
+        metadata: details?.parseResult?.metadata || null
+      },
+      summary,
+      details,
+      result: {
+        processedRecords: summary?.processedRecords ?? processDetails.processedCount ?? 0,
+        parsedRecords: summary?.parsedRecords ?? 0,
+        mappedRecords: summary?.mappedRecords ?? 0,
+        validatedRecords: summary?.validatedRecords ?? 0,
+        errorRecords: summary?.errorRecords ?? processDetails.errorCount ?? 0,
+        duplicates: details?.mappingResult?.duplicates ?? [],
+        errors: processDetails.errors ?? [],
+        strictMode: serviceOptions.strictMode
+      },
+      sessionId: sessionContext.sessionId || null
+    };
+
+    return res.json(responsePayload);
+
   } catch (error) {
     logger.error('Import processing failed', {
       error: error.message,
       stack: error.stack
     });
-    
-    res.status(500).json({
+
+    return res.status(500).json({
       success: false,
       error: 'Processing failed',
       message: error.message,
@@ -315,16 +388,17 @@ router.get('/history', async (req, res) => {
       status
     });
     
-    // Placeholder response - will be implemented in Subtask 19.7
+    const history = await importSessionService.getHistory({
+      limit: parseInt(limit, 10) || 20,
+      offset: parseInt(offset, 10) || 0,
+      status
+    });
+
     res.json({
       success: true,
-      message: 'Import history will be implemented in Subtask 19.7',
-      imports: [],
-      pagination: {
-        total: 0,
-        limit: parseInt(limit),
-        offset: parseInt(offset)
-      }
+      imports: history.items,
+      pagination: history.pagination,
+      message: history.message
     });
     
   } catch (error) {
@@ -361,10 +435,14 @@ router.post('/rollback', async (req, res) => {
       importId
     });
     
-    // Placeholder response - will be implemented in Subtask 19.7
+    await importSessionService.markRolledBack(importId, {
+      userId: req.user?.id || null,
+      reason: req.body?.reason || null
+    });
+
     res.json({
       success: true,
-      message: 'Import rollback will be implemented in Subtask 19.7',
+      message: 'Import session marked as rolled back',
       importId
     });
     

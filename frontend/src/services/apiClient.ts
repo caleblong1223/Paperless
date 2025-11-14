@@ -300,6 +300,11 @@ class ApiClient {
     return this.post('/api/v1/manufacturing-orders', orderData);
   }
 
+  async getNextManufacturingOrderNumber(year?: number): Promise<any> {
+    const query = year ? `?year=${encodeURIComponent(String(year))}` : '';
+    return this.get(`/api/v1/manufacturing-orders/next-order-number${query}`);
+  }
+
   async updateManufacturingOrder(orderId: string, orderData: any): Promise<any> {
     return this.put(`/api/v1/manufacturing-orders/${orderId}`, orderData);
   }

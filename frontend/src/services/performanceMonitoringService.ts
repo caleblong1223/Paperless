@@ -103,6 +103,33 @@ export interface PerformanceMetrics {
   };
 }
 
+export interface K6TrendEntry {
+  scenario: string;
+  file: string;
+  recordedAt: string;
+  metrics: {
+    successPercent: string;
+    p95LatencyMs: string;
+    avgLatencyMs: string;
+    iterations: number | string;
+    thresholdBreaches: Array<{ metric: string; thresholds: string[] }>;
+  };
+}
+
+export interface K6TrendScenario {
+  latest: K6TrendEntry | null;
+  history: K6TrendEntry[];
+  totalRuns: number;
+}
+
+export interface K6TrendSummary {
+  generatedAt: string | null;
+  scenarios: Record<string, K6TrendScenario>;
+  available: boolean;
+  missingScenario?: string;
+  cacheUnavailable?: boolean;
+}
+
 class PerformanceMonitoringService {
   private baseUrl = '/api/v1/performance-monitoring';
 
@@ -224,6 +251,13 @@ class PerformanceMonitoringService {
   async getHealthScore(): Promise<number> {
     const response = await apiClient.get(`${this.baseUrl}/health-score`);
     return response.data.data.healthScore;
+  }
+
+  async getK6Trends(params: { scenario?: string; limit?: number } = {}): Promise<K6TrendSummary> {
+    const response = await apiClient.get(`/api/v1/performance/k6/trends`, {
+      params
+    });
+    return response.data.data;
   }
 
   /**

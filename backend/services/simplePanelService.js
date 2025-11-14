@@ -2,10 +2,9 @@
 import pg from 'pg';
 import dotenv from 'dotenv';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import { ManufacturingLogger } from '../middleware/logger.js';
 
-const __filename = fileURLToPath(import.meta.url);
+const __filename = path.resolve(process.cwd(), 'backend/services/simplePanelService.js');
 const __dirname = path.dirname(__filename);
 
 dotenv.config({ path: path.join(__dirname, '../.env') });

@@ -181,7 +181,7 @@ export interface AnomalyDetectionStats {
   confidence: number;
 }
 
-class SecurityDashboardService {
+export class SecurityDashboardService {
   private baseUrl: string;
   private eventSource: EventSource | null = null;
   private complianceEventSource: EventSource | null = null;
@@ -194,13 +194,29 @@ class SecurityDashboardService {
     // Backend runs on 3000 by default
     // Use empty string to leverage Vite proxy (better for mobile/network reliability)
     this.baseUrl = '';
-    this.initializeSSE();
-    this.initializeComplianceSSE();
+    if (this.isEventSourceSupported()) {
+      this.initializeSSE();
+      this.initializeComplianceSSE();
+    }
+  }
+
+  private isEventSourceSupported(): boolean {
+    if (typeof globalThis === 'undefined') {
+      return false;
+    }
+    return typeof (globalThis as any).EventSource === 'function';
   }
 
   // Server-Sent Events Management
   private initializeSSE() {
+    if (!this.isEventSourceSupported()) {
+      return;
+    }
     try {
+      if (this.eventSource) {
+        this.eventSource.close();
+        this.eventSource = null;
+      }
       const sseUrl = `${this.baseUrl}/api/v1/security-events/stream`;
       this.eventSource = new EventSource(sseUrl);
 
@@ -271,7 +287,14 @@ class SecurityDashboardService {
   }
 
   private initializeComplianceSSE() {
+    if (!this.isEventSourceSupported()) {
+      return;
+    }
     try {
+      if (this.complianceEventSource) {
+        this.complianceEventSource.close();
+        this.complianceEventSource = null;
+      }
       const sseUrl = `${this.baseUrl}/api/v1/compliance/stream`;
       this.complianceEventSource = new EventSource(sseUrl);
 
@@ -310,6 +333,9 @@ class SecurityDashboardService {
   }
 
   private scheduleReconnect() {
+    if (!this.isEventSourceSupported()) {
+      return;
+    }
     if (this.reconnectAttempts < this.maxReconnectAttempts) {
       this.reconnectAttempts++;
       const base = this.reconnectDelay * this.reconnectAttempts;
@@ -321,6 +347,9 @@ class SecurityDashboardService {
   }
 
   private scheduleComplianceReconnect() {
+    if (!this.isEventSourceSupported()) {
+      return;
+    }
     if (this.reconnectAttempts < this.maxReconnectAttempts) {
       this.reconnectAttempts++;
       const base = this.reconnectDelay * this.reconnectAttempts;
@@ -574,12 +603,15 @@ class SecurityDashboardService {
 
   // Real-time streaming methods
   async connectToSecurityStream(): Promise<void> {
+    if (!this.isEventSourceSupported()) {
+      return;
+    }
     if (this.eventSource) {
       this.disconnect();
     }
 
     try {
-      this.eventSource = new EventSource('/api/v1/security-events/stream');
+      this.eventSource = new EventSource(`${this.baseUrl}/api/v1/security-events/stream`);
       
       this.eventSource.onopen = () => {
         console.log('🔗 Connected to security events stream');

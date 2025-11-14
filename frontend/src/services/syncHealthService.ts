@@ -15,6 +15,10 @@ export interface SyncHealthMetrics {
   totalSyncs: number;
   successfulSyncs: number;
   failedSyncs: number;
+  lastSyncDuration: number; // milliseconds
+  thresholdBreaches: number;
+  slaThreshold: number; // milliseconds
+  slaBreached: boolean;
   
   // Data Throughput
   dataThroughput: number; // MB/s
@@ -100,7 +104,7 @@ export class SyncHealthService {
       alertThresholds: {
         errorRate: 0.1, // 10%
         conflictRate: 0.05, // 5%
-        syncDuration: 60000, // 60 seconds
+        syncDuration: 30000, // 30 seconds
         storageUtilization: 0.8, // 80%
         healthScore: 70 // 70/100
       },
@@ -141,6 +145,10 @@ export class SyncHealthService {
       totalSyncs: 0,
       successfulSyncs: 0,
       failedSyncs: 0,
+      lastSyncDuration: 0,
+      thresholdBreaches: 0,
+      slaThreshold: this.config.alertThresholds.syncDuration,
+      slaBreached: false,
       dataThroughput: 0,
       totalDataSynced: 0,
       averageDataPerSync: 0,
@@ -221,13 +229,30 @@ export class SyncHealthService {
   }): Promise<Partial<SyncHealthMetrics>> {
     const { syncStats, networkStatus, offlineState, conflictStats } = data;
 
-    // Calculate sync success rate
-    const totalSyncs = this.metrics.totalSyncs + (syncStats.total || 0);
-    const successfulSyncs = this.metrics.successfulSyncs + (syncStats.successful || 0);
+    const totalSyncs = typeof syncStats.total === 'number' ? syncStats.total : this.metrics.totalSyncs;
+    const successfulSyncs = typeof syncStats.completed === 'number' ? syncStats.completed : this.metrics.successfulSyncs;
+    const failedSyncs = typeof syncStats.failed === 'number'
+      ? syncStats.failed
+      : Math.max(0, totalSyncs - successfulSyncs);
     const syncSuccessRate = totalSyncs > 0 ? successfulSyncs / totalSyncs : 1;
 
-    // Calculate error rate
-    const errorCount = this.metrics.errorCount + (syncStats.errors || 0);
+    const averageSyncDuration = typeof syncStats.averageDuration === 'number'
+      ? syncStats.averageDuration
+      : this.metrics.averageSyncDuration;
+    const lastSyncDuration = typeof syncStats.lastDuration === 'number'
+      ? syncStats.lastDuration
+      : this.metrics.lastSyncDuration;
+    const thresholdBreaches = typeof syncStats.thresholdBreaches === 'number'
+      ? syncStats.thresholdBreaches
+      : this.metrics.thresholdBreaches;
+    const slaThreshold = typeof syncStats.slaThreshold === 'number'
+      ? syncStats.slaThreshold
+      : this.config.alertThresholds.syncDuration;
+    const slaBreached = typeof syncStats.slaBreached === 'boolean'
+      ? syncStats.slaBreached
+      : lastSyncDuration > slaThreshold;
+
+    const errorCount = failedSyncs;
     const errorRate = totalSyncs > 0 ? errorCount / totalSyncs : 0;
 
     // Calculate conflict metrics
@@ -237,7 +262,10 @@ export class SyncHealthService {
     const conflictResolutionSuccessRate = totalConflicts > 0 ? resolvedConflicts / totalConflicts : 1;
 
     // Calculate data throughput
-    const dataThroughput = this.calculateDataThroughput(syncStats);
+    const dataThroughput = this.calculateDataThroughput({
+      averageDuration: averageSyncDuration,
+      totalDataSize: syncStats.totalDataSize
+    });
 
     // Calculate network quality
     const networkQuality = this.calculateNetworkQuality(networkStatus);
@@ -245,6 +273,20 @@ export class SyncHealthService {
     // Calculate storage utilization
     const storageUsage = this.calculateStorageUsage();
     const storageUtilization = this.metrics.storageLimit > 0 ? storageUsage / this.metrics.storageLimit : 0;
+
+    const queueLength = typeof syncStats.pending === 'number'
+      ? syncStats.pending
+      : this.metrics.queueLength;
+    const averageQueueProcessingTime = typeof syncStats.averageProcessingTime === 'number'
+      ? syncStats.averageProcessingTime
+      : this.metrics.averageQueueProcessingTime;
+
+    const lastSuccessfulSync = syncStats.lastSuccessfulSync
+      ? new Date(syncStats.lastSuccessfulSync)
+      : this.metrics.lastSuccessfulSync;
+    const lastSyncAttempt = syncStats.lastSyncAttempt
+      ? new Date(syncStats.lastSyncAttempt)
+      : this.metrics.lastSyncAttempt;
 
     // Calculate overall health score
     const healthScore = this.calculateHealthScore({
@@ -258,10 +300,14 @@ export class SyncHealthService {
 
     return {
       syncSuccessRate,
-      averageSyncDuration: syncStats.averageDuration || 0,
+      averageSyncDuration,
       totalSyncs,
       successfulSyncs,
-      failedSyncs: totalSyncs - successfulSyncs,
+      failedSyncs,
+      lastSyncDuration,
+      thresholdBreaches,
+      slaThreshold,
+      slaBreached,
       dataThroughput,
       errorRate,
       errorCount,
@@ -273,12 +319,12 @@ export class SyncHealthService {
       networkQuality,
       averageNetworkLatency: networkStatus.latency || 0,
       networkUtilization: networkStatus.utilization || 0,
-      queueLength: syncStats.queueLength || 0,
-      averageQueueProcessingTime: syncStats.averageProcessingTime || 0,
+      queueLength,
+      averageQueueProcessingTime,
       storageUsage,
       storageUtilization,
-      lastSuccessfulSync: syncStats.lastSuccessfulSync ? new Date(syncStats.lastSuccessfulSync) : undefined,
-      lastSyncAttempt: syncStats.lastSyncAttempt ? new Date(syncStats.lastSyncAttempt) : undefined,
+      lastSuccessfulSync,
+      lastSyncAttempt,
       healthScore,
       status: this.getHealthStatus(healthScore)
     };
@@ -377,6 +423,35 @@ export class SyncHealthService {
         title: 'High Conflict Rate',
         message: `Sync conflict rate is ${(this.metrics.conflictRate * 100).toFixed(1)}%, exceeding threshold of ${(thresholds.conflictRate * 100).toFixed(1)}%`,
         metadata: { conflictRate: this.metrics.conflictRate, threshold: thresholds.conflictRate }
+      });
+    }
+
+    // Check direct SLA breach on last sync
+    if (this.metrics.slaBreached) {
+      await this.createAlert({
+        type: 'warning',
+        severity: 'high',
+        title: 'Sync SLA Breach',
+        message: `Last sync duration was ${(this.metrics.lastSyncDuration / 1000).toFixed(1)}s (SLA ${(this.metrics.slaThreshold / 1000).toFixed(1)}s).`,
+        metadata: {
+          lastSyncDuration: this.metrics.lastSyncDuration,
+          slaThreshold: this.metrics.slaThreshold,
+          thresholdBreaches: this.metrics.thresholdBreaches
+        }
+      });
+    }
+
+    // Surface cumulative breaches for visibility
+    if (!this.metrics.slaBreached && this.metrics.thresholdBreaches > 0) {
+      await this.createAlert({
+        type: 'info',
+        severity: 'medium',
+        title: 'Sync SLA Warning',
+        message: `Sync SLA has been exceeded ${this.metrics.thresholdBreaches} time(s).`,
+        metadata: {
+          thresholdBreaches: this.metrics.thresholdBreaches,
+          slaThreshold: this.metrics.slaThreshold
+        }
       });
     }
 

@@ -1,4 +1,5 @@
 export default {
+  verbose: true,
   projects: [
     {
       displayName: 'backend',
@@ -14,7 +15,6 @@ export default {
       transform: {
         '^.+\\.js$': 'babel-jest'
       },
-      verbose: true,
       clearMocks: true,
       resetModules: true
     },
@@ -36,7 +36,6 @@ export default {
       transformIgnorePatterns: [
         'node_modules/(?!(react-router|react-router-dom)/)'
       ],
-      verbose: true,
       clearMocks: true,
       resetModules: true
     }

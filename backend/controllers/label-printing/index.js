@@ -19,6 +19,31 @@ class LabelPrintingController {
     this.logger = manufacturingLogger;
   }
 
+  formatJobForResponse(job) {
+    if (!job) {
+      return null;
+    }
+
+    return {
+      id: job.id,
+      type: job.type,
+      printerId: job.printerId,
+      priority: job.priority,
+      status: job.status,
+      data: job.data || {},
+      template: job.template || null,
+      templateVersionId: job.templateVersionId || null,
+      metadata: job.metadata || {},
+      createdAt: job.createdAt || null,
+      startedAt: job.startedAt || null,
+      completedAt: job.completedAt || null,
+      error: job.error || null,
+      submittedBy: job.submittedBy || null,
+      retryCount: job.retryCount || 0,
+      events: job.events || []
+    };
+  }
+
   /**
    * Get all printers
    * GET /api/v1/label-printing/printers
@@ -234,7 +259,7 @@ class LabelPrintingController {
     try {
       this.logger.info('Getting print queue status', { userId: req.user?.id });
       
-      const queueStatus = printerService.getPrintQueueStatus();
+      const queueStatus = await printerService.getPrintQueueStatus();
       
       res.json({
         success: true,
@@ -254,21 +279,63 @@ class LabelPrintingController {
     }
   }
 
+  async listPrintJobs(req, res) {
+    try {
+      const { status, printerId, type, limit, offset, order, startDate, endDate } = req.query;
+
+      this.logger.info('Listing print jobs', {
+        userId: req.user?.id,
+        filters: { status, printerId, type, limit, offset, order, startDate, endDate }
+      });
+
+      const result = await printerService.getPrintJobs({
+        status,
+        printerId,
+        type,
+        limit,
+        offset,
+        order,
+        startDate,
+        endDate
+      });
+
+      res.json({
+        success: true,
+        data: result.jobs.map((job) => this.formatJobForResponse(job)),
+        pagination: result.pagination
+      });
+    } catch (error) {
+      this.logger.error('Failed to list print jobs', { error: error.message, userId: req.user?.id });
+      res.status(500).json({
+        success: false,
+        error: {
+          code: 'GET_JOBS_FAILED',
+          message: 'Failed to retrieve print jobs',
+          details: error.message
+        }
+      });
+    }
+  }
+
   /**
    * Add print job
    * POST /api/v1/label-printing/jobs
    */
   async addPrintJob(req, res) {
     try {
-      const jobData = req.body;
+      const jobData = {
+        ...req.body,
+        submittedBy: req.user?.id || null
+      };
       
       this.logger.info('Adding print job', { jobType: jobData.type, userId: req.user?.id });
       
       const job = await printerService.addPrintJob(jobData);
+      const persistedJob = await printerService.getPrintJob(job.id);
       
       res.status(201).json({
         success: true,
-        data: job,
+        data: this.formatJobForResponse(persistedJob || job),
         message: 'Print job added successfully'
       });
       
@@ -308,7 +375,7 @@ class LabelPrintingController {
       
       this.logger.info('Getting print job', { jobId: id, userId: req.user?.id });
       
-      const job = printerService.getPrintJob(id);
+      const job = await printerService.getPrintJob(id);
       
       if (!job) {
         return res.status(404).json({
@@ -323,7 +390,7 @@ class LabelPrintingController {
       
       res.json({
         success: true,
-        data: job
+        data: this.formatJobForResponse(job)
       });
       
     } catch (error) {
@@ -353,7 +420,7 @@ class LabelPrintingController {
       
       res.json({
         success: true,
-        data: job,
+        data: this.formatJobForResponse(job),
         message: 'Print job cancelled successfully'
       });
       
@@ -391,7 +458,7 @@ class LabelPrintingController {
     try {
       this.logger.info('Getting printer statistics', { userId: req.user?.id });
       
-      const statistics = printerService.getPrinterStatistics();
+      const statistics = await printerService.getPrinterStatistics();
       
       res.json({
         success: true,

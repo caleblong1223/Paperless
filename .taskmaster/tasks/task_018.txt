@@ -1,6 +1,6 @@
 # Task ID: 18
 # Title: Data Export and USB Transfer System
-# Status: done
+# Status: pending
 # Dependencies: 17
 # Priority: medium
 # Description: Implement multi-format data export capabilities
@@ -47,4 +47,22 @@ Create frontend/src/services/fileSystemAccessService.ts supporting File System A
 ### Description: Enhance PDF exports with Chart.js visualizations and comprehensive testing
 ### Details:
 Install chart.js and chartjs-node-canvas (npm install chart.js chartjs-node-canvas). Update backend/services/exportService.js to generate chart images (bar charts for station performance, pie charts for panel type distribution, line charts for trends). Add charts to exportProductionMetricsToPDF() method. Create comprehensive test suite: export format tests (CSV UTF-8 BOM, XLSX formatting, PDF charts), USB transfer tests (device detection, file writing), scheduled export tests (cron execution, email notifications), File System Access API tests (browser compatibility, fallback mechanism), cross-browser testing (Chrome, Firefox, Safari, Edge), performance testing (1000+ panels, multi-sheet workbooks, memory usage). Update documentation: API docs, user guide for scheduled exports, File System Access usage guide, troubleshooting guide. Verify all 4 subtasks integrate correctly.
+
+## 5. Implement Cross-Platform USB Selection [done]
+### Dependencies: None
+### Description: Support USB drive detection across Windows, macOS, and Linux
+### Details:
+Add device discovery utilities and user prompts that allow operators to target removable storage regardless of platform, with graceful fallbacks when automatic detection fails.
+
+## 6. Extend USB Exports to Excel/PDF [done]
+### Dependencies: 18.1
+### Description: Enable rich XLSX and PDF exports to removable media
+### Details:
+Reuse exportService Excel/PDF generation inside usbExportService, add regression tests for each format, and ensure large datasets stream efficiently without exhausting device memory.
+
+## 7. Validate Export Payloads Against PRD [done]
+### Dependencies: None
+### Description: Confirm exported reports contain required PRD fields
+### Details:
+Author automated checks that compare exported data to PRD requirements (including Wattage, Vmp, Imp, and audit trail fields) and document verification results for compliance records.
 

@@ -151,6 +151,8 @@ const performanceRoutes = await import('./performance.js');
 const errorHandlingRoutes = await import('./errorHandling.js');
 const securityEventsRoutes = await import('./securityEvents.js');
 const complianceRoutes = await import('./compliance.js');
+const securityKeysRoutes = await import('./securityKeys.js');
+const securityRetentionRoutes = await import('./securityRetention.js');
 
 // Task 5 route imports
 const lineSpecificTestsRoutes = await import('./lineSpecificTests.js');
@@ -193,6 +195,8 @@ router.get('/api/v1', (req, res) => {
       errorHandling: '/api/v1/error-handling',
       securityEvents: '/api/v1/security-events',
       compliance: '/api/v1/compliance',
+      securityKeys: '/api/v1/security/keys',
+      securityRetention: '/api/v1/security/retention',
       lineSpecificTests: '/api/v1/line-specific-tests',
       manualEntry: '/api/v1/manual-entry',
       reworkFlow: '/api/v1/rework-flow',
@@ -230,6 +234,8 @@ router.use('/api/v1/label-printing', labelPrintingRoutes);
 router.use('/api/v1/performance', performanceRoutes.default);
 router.use('/api/v1/security-events', securityEventsRoutes.default);
 router.use('/api/v1/compliance', complianceRoutes.default);
+router.use('/api/v1/security', securityKeysRoutes.default);
+router.use('/api/v1/security', securityRetentionRoutes.default);
 router.use('/api/v1/error-handling', errorHandlingRoutes.default);
 
 // Task 5 route mounting

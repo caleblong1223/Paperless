@@ -3,9 +3,13 @@
 
 import express from 'express';
 import cors from 'cors';
+import https from 'https';
+import fs from 'fs';
+import path from 'path';
 
 console.log('Step 1: Basic Express app');
 const app = express();
+let httpServer = null;
 
 console.log('Step 2: Importing config...');
 const { config, validateEnvironment } = await import('./config/environment.js');
@@ -114,10 +118,28 @@ if (performanceMonitoringService && typeof performanceMonitoringService.initiali
   console.log('ℹ️ Performance monitoring service loaded without initialize()');
 }
 
+// Initialize printer service for label printing persistence
+import printerService from './services/printerService.js';
+if (printerService && typeof printerService.initialize === 'function') {
+  await printerService.initialize();
+  console.log('✅ Printer service initialized');
+} else {
+  console.log('ℹ️ Printer service loaded without initialize()');
+}
+
 
 console.log('Step 6: Adding security middleware stack...');
 // Add Helmet security headers (optimized for PWA tablets)
 app.use(securityMiddleware.helmetConfig);
+
+// Configure trust proxy if TLS terminates upstream
+if (config.security.transport?.trustProxy) {
+  app.set('trust proxy', 1);
+  console.log('✅ Trust proxy enabled for HTTPS enforcement');
+}
+
+// Enforce HTTPS when configured
+app.use(securityMiddleware.enforceHttps);
 
 // Add CORS preflight handler for manufacturing efficiency  
 app.use(securityMiddleware.corsPreflightHandler);
@@ -204,6 +226,19 @@ const gracefulShutdown = async (signal) => {
   console.log(`\n🛑 Received ${signal}. Graceful shutdown initiated...`);
   
   try {
+    if (httpServer) {
+      await new Promise((resolve, reject) => {
+        httpServer.close((err) => {
+          if (err) {
+            console.error('❌ Error closing HTTP server:', err.message);
+            return reject(err);
+          }
+          console.log('✅ HTTP server closed');
+          resolve();
+        });
+      });
+    }
+
     // Close database connections
     await databaseManager.close();
     console.log('✅ Database connections closed');
@@ -230,14 +265,52 @@ const startServer = async () => {
     
     // Initialize database connection
     await databaseManager.initialize();
+    if (printerService && typeof printerService.initialize === 'function') {
+      await printerService.initialize();
+      console.log('✅ Printer service re-initialized after database connection');
+    }
     
     // Start Express server
-    app.listen(PORT, () => {
-      console.log(`🚀 Manufacturing server running on port ${PORT}`);
-      console.log(`📊 Ready for ${config.manufacturing.maxConcurrentStations} concurrent station connections`);
-      console.log(`🔄 Environment: ${config.environment}`);
-      console.log(`🏭 Dual-line production: Line 1 (${config.manufacturing.dualLineConfig.line1.panelTypes.join(',')}) | Line 2 (${config.manufacturing.dualLineConfig.line2.panelTypes.join(',')})`);
-    });
+    const transport = config.security.transport || {};
+    const hasCertificates = transport.sslKeyPath && transport.sslCertPath;
+
+    if (hasCertificates) {
+      try {
+        const resolvePath = (value) => path.isAbsolute(value) ? value : path.resolve(process.cwd(), value);
+        const sslOptions = {
+          key: fs.readFileSync(resolvePath(transport.sslKeyPath)),
+          cert: fs.readFileSync(resolvePath(transport.sslCertPath))
+        };
+
+        if (transport.sslCaPath) {
+          sslOptions.ca = fs.readFileSync(resolvePath(transport.sslCaPath));
+        }
+
+        const httpsPort = transport.httpsPort || PORT;
+        httpServer = https.createServer(sslOptions, app).listen(httpsPort, () => {
+          console.log(`🔐 HTTPS server running on port ${httpsPort}`);
+          console.log(`📊 Ready for ${config.manufacturing.maxConcurrentStations} concurrent station connections`);
+          console.log(`🔄 Environment: ${config.environment}`);
+          console.log(`🏭 Dual-line production: Line 1 (${config.manufacturing.dualLineConfig.line1.panelTypes.join(',')}) | Line 2 (${config.manufacturing.dualLineConfig.line2.panelTypes.join(',')})`);
+        });
+      } catch (sslError) {
+        console.error('❌ Failed to start HTTPS server with provided certificates:', sslError.message);
+        console.log('➡️ Falling back to HTTP server.');
+      }
+    }
+
+    if (!httpServer) {
+      if (transport.enforceHttps) {
+        console.warn('⚠️ HTTPS enforcement enabled without SSL certificates. Ensure TLS is terminated by a reverse proxy.');
+      }
+
+      httpServer = app.listen(PORT, () => {
+        console.log(`🚀 Manufacturing server running on port ${PORT}`);
+        console.log(`📊 Ready for ${config.manufacturing.maxConcurrentStations} concurrent station connections`);
+        console.log(`🔄 Environment: ${config.environment}`);
+        console.log(`🏭 Dual-line production: Line 1 (${config.manufacturing.dualLineConfig.line1.panelTypes.join(',')}) | Line 2 (${config.manufacturing.dualLineConfig.line2.panelTypes.join(',')})`);
+      });
+    }
   } catch (error) {
     console.error('❌ Server startup failed:', error.message);
     process.exit(1);

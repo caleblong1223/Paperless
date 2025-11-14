@@ -377,7 +377,7 @@
             "title": "JWT Library Setup and Configuration",
             "description": "Install and configure JWT authentication dependencies",
             "details": "Install jsonwebtoken, bcryptjs, and other authentication libraries. Configure JWT secret, expiration times, and environment variables in .env and config files.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 3
           },
@@ -386,7 +386,7 @@
             "title": "User Model and Database Schema Implementation",
             "description": "Implement user data model with secure password handling",
             "details": "Create User model with fields: id, username, email, password_hash, role, station_assignment, created_at, updated_at, last_login. Implement bcrypt password hashing and validation methods.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.10"
             ],
@@ -397,7 +397,7 @@
             "title": "Role System Definition and Permissions Matrix",
             "description": "Create comprehensive role definitions and permission structure",
             "details": "Define 4 roles: Station Inspector (basic panel operations), Production Supervisor (station management), Quality Control Manager (inspection oversight), System Administrator (full access). Create permissions matrix for each role.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.11"
             ],
@@ -408,7 +408,7 @@
             "title": "JWT Token Generation and Validation",
             "description": "Implement JWT token creation, validation, and refresh logic",
             "details": "Create JWT token generation with proper payload structure, implement token validation middleware, add token refresh functionality, and handle token expiration.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.10",
               "3.11"
@@ -420,7 +420,7 @@
             "title": "Login/Logout API Endpoints",
             "description": "Create authentication endpoints with proper validation",
             "details": "Create POST /auth/login endpoint with username/password validation, JWT token generation, and response formatting. Create POST /auth/logout endpoint for token invalidation.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.12",
               "3.13"
@@ -432,7 +432,7 @@
             "title": "Authorization Middleware Implementation",
             "description": "Build middleware for route protection and permission checking",
             "details": "Create authenticateToken middleware for JWT validation. Create authorizeRole middleware for role-based access control. Implement permission checking for specific operations.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.13",
               "3.14"
@@ -444,7 +444,7 @@
             "title": "Station Assignment Logic and Access Control",
             "description": "Create station assignment system for inspector users",
             "details": "Create station assignment model linking users to specific manufacturing stations. Implement assignment validation and station access control. Create endpoints for viewing/managing station assignments.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.15"
             ],
@@ -455,7 +455,7 @@
             "title": "Security Protection Features",
             "description": "Add rate limiting, brute force protection, and security headers",
             "details": "Implement rate limiting for auth endpoints (max 5 attempts per 15 minutes). Add brute force protection with account lockout after 5 failed attempts. Configure security headers (helmet.js).",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.15"
             ],
@@ -466,7 +466,7 @@
             "title": "Session Management and Audit Logging",
             "description": "Create comprehensive session handling and security audit trail",
             "details": "Create session tracking for active users. Implement comprehensive audit logging for all authentication events (login, logout, failed attempts, role changes). Create audit log viewing endpoints for admins.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.16",
               "3.17"
@@ -478,7 +478,7 @@
             "title": "Frontend Authentication Components",
             "description": "Build React components for authentication and role-based UI",
             "details": "Create LoginForm, LogoutButton, ProtectedRoute, and RoleBasedComponent React components. Implement authentication context and hooks. Create role-based navigation and UI elements.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.18"
             ],
@@ -489,7 +489,7 @@
             "title": "Password Reset Functionality",
             "description": "Add secure password reset capabilities for users",
             "details": "Create password reset request endpoint with email validation. Implement secure reset token generation and expiration. Create password reset confirmation endpoint with new password validation.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.19"
             ],
@@ -500,7 +500,7 @@
             "title": "User Management Endpoints",
             "description": "Build admin endpoints for user CRUD operations",
             "details": "Create GET /users endpoint for listing users (admin only). Create POST /users for user creation (admin only). Create PUT /users/:id for user updates. Create DELETE /users/:id for user deletion (admin only).",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.19"
             ],
@@ -511,7 +511,7 @@
             "title": "Account Lockout and Recovery",
             "description": "Add account security features and recovery mechanisms",
             "details": "Implement account lockout after failed login attempts. Create account unlock endpoint for admins. Add account recovery options for locked accounts. Implement automatic unlock after timeout period.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.17",
               "3.20"
@@ -523,7 +523,7 @@
             "title": "Authentication Testing Suite",
             "description": "Build comprehensive tests for all authentication features",
             "details": "Create unit tests for User model methods. Create integration tests for auth endpoints. Create middleware tests for authorization. Create security tests for brute force and rate limiting.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.21"
             ],
@@ -534,7 +534,7 @@
             "title": "Session Invalidation and Cleanup",
             "description": "Add session management and cleanup mechanisms",
             "details": "Implement JWT blacklist for logged out tokens. Create session cleanup for expired tokens. Add forced logout functionality for admins. Implement session monitoring and analytics.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "3.22"
             ],
@@ -676,7 +676,7 @@
             "title": "Barcode Scanner Hardware Integration",
             "description": "Integrate Bluetooth 2D barcode scanner SDK",
             "details": "Research and integrate Honeywell/Zebra scanner SDK for Bluetooth connectivity. Implement scanner detection, pairing, and connection management. Handle scanner disconnection and reconnection.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 4
           },
@@ -685,7 +685,7 @@
             "title": "Barcode Format Validation Engine",
             "description": "Implement CRSYYFBPP##### format validation",
             "details": "Create comprehensive barcode validation for format CRSYYFBPP##### where CRS=Crossroads Solar, YY=Year (25), F=Frame type (W/B), B=Backsheet (T/W/B), PP=Panel type (36/40/60/72/144), #####=Sequential number.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "4.1"
             ],
@@ -696,7 +696,7 @@
             "title": "Barcode Parsing and Data Extraction",
             "description": "Parse barcode components and extract panel specifications",
             "details": "Implement barcode parsing to extract year, frame type, backsheet type, panel type, and sequence number. Create data validation for each component and handle edge cases.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "4.2"
             ],
@@ -707,7 +707,7 @@
             "title": "Line Assignment Logic Implementation",
             "description": "Implement automatic line routing based on panel type",
             "details": "Implement line assignment rules: Line 1 for panel types 36, 40, 60, 72; Line 2 for panel type 144. Create automatic routing logic and validation.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "4.3"
             ],
@@ -718,7 +718,7 @@
             "title": "Scanner Error Handling and Recovery",
             "description": "Implement robust error handling for scanner operations",
             "details": "Handle scanner hardware failures, connection issues, invalid barcodes, and network problems. Implement retry logic, user feedback, and graceful degradation.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "4.1",
               "4.4"
@@ -730,7 +730,7 @@
             "title": "Frontend Barcode Interface",
             "description": "Create user-friendly barcode scanning interface",
             "details": "Build touch-friendly barcode scanning UI with visual feedback, audio confirmation, scan status indicators, and error messaging. Include manual entry fallback for scanner failures.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "4.5"
             ],
@@ -741,7 +741,7 @@
             "title": "Barcode Data Integration with Backend",
             "description": "Connect barcode processing to backend API",
             "details": "Integrate barcode scanning with backend barcode processing endpoints. Implement real-time data transmission, error handling, and response processing.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               "4.6"
             ],
@@ -1705,7 +1705,7 @@
             "title": "Implement comprehensive audit logging for barcode operations",
             "description": "Add detailed audit logging for all barcode scanning operations",
             "details": "Create comprehensive audit logging that tracks who scanned what barcodes, when, from which station, and the results. This provides a complete audit trail for manufacturing operations and security monitoring.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 14
           },
@@ -1714,7 +1714,7 @@
             "title": "Add duplicate barcode scan detection and prevention",
             "description": "Implement duplicate scan detection to prevent double-processing of the same panel",
             "details": "Create a system to detect and prevent duplicate barcode scans within a configurable time window. This prevents accidental double-processing of the same panel and maintains data integrity in the manufacturing process.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 14
           },
@@ -1723,7 +1723,7 @@
             "title": "Add barcode scanning performance monitoring and metrics",
             "description": "Implement comprehensive performance monitoring for barcode scanning operations",
             "details": "Create monitoring system to track barcode scan success rates, processing times, error patterns, and system performance. Include dashboards for production floor monitoring and troubleshooting tools.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 14
           },
@@ -1732,7 +1732,7 @@
             "title": "Implement camera permission validation and device fingerprinting",
             "description": "Add security measures for camera access and device validation",
             "details": "Implement camera permission validation, device fingerprinting, and security monitoring for barcode scanning operations. This prevents unauthorized camera access and device spoofing attacks.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 14
           },
@@ -1741,7 +1741,7 @@
             "title": "Enhance camera error handling and graceful degradation",
             "description": "Improve error handling for camera failures and provide better user experience",
             "details": "Enhance camera error handling with detailed error messages, retry mechanisms, and graceful degradation when camera access fails. Provide clear user guidance and fallback options for different failure scenarios.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [],
             "parentTaskId": 14
           }
@@ -1885,6 +1885,30 @@
             "status": "done",
             "dependencies": [],
             "parentTaskId": 17
+          },
+          {
+            "id": 5,
+            "title": "Implement encrypted offline storage",
+            "description": "Apply strong encryption to Dexie-based storage to protect sensitive manufacturing data at rest",
+            "details": "Integrate AES-GCM encryption via the existing encryption services for Dexie tables, ensure key provisioning on station devices, and add automated tests covering encrypt/decrypt flows for inspections and audit logs.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 6,
+            "title": "Design retention and archival workflow",
+            "description": "Meet 7-year data retention requirement with storage limits",
+            "details": "Define archival strategy that exports encrypted historical data to removable media before pruning local storage, implement tooling to manage retention schedules, and document operator procedures.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 7,
+            "title": "Align sync SLA monitoring",
+            "description": "Monitor and enforce 30-second sync recovery requirement",
+            "details": "Instrument background sync intervals, add alerting when the 30-second SLA is breached, and create automated tests simulating offline/online transitions to verify timing.",
+            "status": "done",
+            "dependencies": []
           }
         ]
       },
@@ -1941,6 +1965,30 @@
               "18.3"
             ],
             "parentTaskId": 18
+          },
+          {
+            "id": 5,
+            "title": "Implement cross-platform USB selection",
+            "description": "Support USB drive detection on Windows, macOS, and Linux",
+            "details": "Add device discovery utilities and user prompts that allow operators to target removable storage regardless of platform, with graceful fallbacks when automatic detection fails.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 6,
+            "title": "Extend USB exports to Excel/PDF",
+            "description": "Enable rich XLSX and PDF exports to removable media",
+            "details": "Reuse exportService Excel/PDF generation inside usbExportService, add regression tests for each format, and ensure large datasets stream efficiently.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 7,
+            "title": "Validate export payloads against PRD",
+            "description": "Confirm exported reports contain required PRD fields",
+            "details": "Author automated checks that compare exported data to PRD requirements (Wattage, Vmp, Imp, audit trail fields) and document verification results.",
+            "status": "done",
+            "dependencies": []
           }
         ]
       },
@@ -2064,6 +2112,30 @@
               "19.9"
             ],
             "parentTaskId": 19
+          },
+          {
+            "id": 11,
+            "title": "Wire import pipeline into API",
+            "description": "Execute full DataImportService flow via REST endpoints",
+            "details": "Replace placeholder logic in import routes with transactional calls to DataImportService, ensure business-rule validation, MO updates, and history logging happen atomically.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 12,
+            "title": "Add automated import integration tests",
+            "description": "Validate CSV/XLSX imports end-to-end",
+            "details": "Create fixture datasets, run them through the pipeline in CI, and assert MO/panel updates plus error handling behaviours.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 13,
+            "title": "Manage import session lifecycle",
+            "description": "Handle storage retention and cleanup",
+            "details": "Implement import session archival, cleanup of temp files, and configurable retention aligned with compliance requirements.",
+            "status": "done",
+            "dependencies": []
           }
         ]
       },
@@ -2073,13 +2145,68 @@
         "description": "Implement label printing for panels and pallets",
         "details": "Integrate with Zebra ZT410 or similar label printers for long sticker printing at Station 4 on pass, pallet label generation, and network printer integration for pallet sheets.",
         "priority": "medium",
-        "status": "in-progress",
+        "status": "done",
         "dependencies": [
           "9",
           "12"
         ],
         "testStrategy": "Printer integration tests, label format tests, network printing tests",
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Build label printing API client",
+            "description": "Create a frontend service layer that wraps the label printing backend endpoints (printers, queue, jobs, templates, statistics, preview) with proper typing and auth headers so UI components can call them easily.",
+            "details": "",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 20
+          },
+          {
+            "id": 2,
+            "title": "Replace LabelPrintingManagement mock data with live state",
+            "description": "Fetch printers, queue, templates, statistics, and recent jobs via the new API client, manage loading/error states, and ensure the dashboard cards and tables display real data.",
+            "details": "",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 20
+          },
+          {
+            "id": 3,
+            "title": "Implement print job creation flow",
+            "description": "Wire the panel, pallet, and custom job buttons to submit jobs through the API, collect required input (template, printer, data), and surface success/error feedback while updating local job state.",
+            "details": "",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 20
+          },
+          {
+            "id": 4,
+            "title": "Support job lifecycle controls and polling",
+            "description": "Enable pause/resume/cancel actions by calling the appropriate job endpoints, introduce a light polling or refetch strategy to keep the queue state current, and show job-level status changes in the UI.",
+            "details": "",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 20
+          },
+          {
+            "id": 5,
+            "title": "Integrate printer health checks and status UI",
+            "description": "Hook the printers tab into the backend to show live status, initiate manual connectivity checks, surface alerts/errors, and ensure role-based actions comply with QC manager/system admin permissions.",
+            "details": "",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 20
+          },
+          {
+            "id": 6,
+            "title": "Implement template browsing and preview workflow",
+            "description": "Populate the templates tab with data from the backend, show template metadata and versions, allow generating previews via the preview endpoint, and connect template selection to job creation.",
+            "details": "",
+            "status": "done",
+            "dependencies": [],
+            "parentTaskId": 20
+          }
+        ]
       },
       {
         "id": 21,
@@ -2087,7 +2214,7 @@
         "description": "Implement real-time tracking and monitoring across dual lines",
         "details": "Create real-time monitoring system for all 8 stations (4 per line), production progress tracking, bottleneck identification, live status updates, and performance metrics dashboard.",
         "priority": "medium",
-        "status": "pending",
+        "status": "done",
         "dependencies": [
           "16",
           "17"
@@ -2151,7 +2278,7 @@
             "title": "Real-Time Security Event Collection",
             "description": "Implement real-time security event monitoring and collection system",
             "details": "PENDING: Create SecurityEventEmitter class, define security event types, implement event emission with correlation IDs, create security_events database table, add event retrieval functions, test event system, integrate with existing security frameworks.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               1,
               2,
@@ -2166,7 +2293,7 @@
             "title": "Security Dashboard and Monitoring Interface",
             "description": "Create React-based security dashboard with real-time monitoring",
             "details": "PENDING: Create React security dashboard component, add real-time security metrics display, implement WebSocket updates, create alert system with configurable thresholds, add alert generation logic, implement alert display, test dashboard functionality, add role-based access control.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               5
             ],
@@ -2178,7 +2305,7 @@
             "title": "Anomaly Detection and Threat Intelligence",
             "description": "Implement manufacturing-specific anomaly detection and threat intelligence",
             "details": "PENDING: Create StatisticalAnalyzer class, add statistical functions, implement threshold-based security rule engine, create manufacturing-specific security rules, add AbuseIPDB integration, implement IP blocking system, create ThreatAggregator service, test anomaly detection system.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               5
             ],
@@ -2190,7 +2317,7 @@
             "title": "Compliance Framework and Advanced Logging",
             "description": "Establish compliance framework and implement advanced logging",
             "details": "PENDING: Create ComplianceService class, implement compliance monitoring, add compliance validation, replace basic logging with Winston.js, add structured logging with correlation IDs, implement log context utilities, test compliance system and logging, document procedures.",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               5,
               6,
@@ -2198,6 +2325,30 @@
             ],
             "parentTaskId": 22,
             "estimatedDuration": "2 days"
+          },
+          {
+            "id": 9,
+            "title": "Deploy secure key management",
+            "description": "Provision encryption keys for offline storage",
+            "details": "Create key provisioning and rotation process for station devices, integrate with encryption services, and document operational runbooks.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 10,
+            "title": "Implement long-term retention controls",
+            "description": "Align audit data retention with 7-year policy",
+            "details": "Replace short retention windows with encrypted archival workflows, including export-before-purge and retention audits.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 11,
+            "title": "Enforce transport security",
+            "description": "Guarantee secure communication paths",
+            "details": "Enable HTTPS enforcement, HSTS, and document certificate management for on-prem deployments, ensuring all security tooling meets PRD requirements.",
+            "status": "done",
+            "dependencies": []
           }
         ]
       },
@@ -2207,13 +2358,38 @@
         "description": "Optimize system performance for production requirements",
         "details": "Optimize for <2 second barcode scan to workflow response time, support 800 panels with full data in local storage, ensure 30-second sync speed, and handle 8 concurrent station users.",
         "priority": "medium",
-        "status": "pending",
+        "status": "done",
         "dependencies": [
           "17",
           "21"
         ],
         "testStrategy": "Performance load tests, concurrent user tests, response time tests",
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Instrument SLA metrics",
+            "description": "Track barcode and sync response times",
+            "details": "Add telemetry for barcode-to-workflow latency and background sync intervals, with alerts when PRD thresholds are exceeded.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 2,
+            "title": "Run concurrent load tests",
+            "description": "Simulate 8-station and 800-panel workloads",
+            "details": "Develop automated load scenarios that stress the system under PRD-scale usage, recording throughput and bottlenecks.",
+            "status": "done",
+            "dependencies": []
+          },
+          {
+            "id": 3,
+            "title": "Automate performance gating",
+            "description": "Fail builds when SLAs regress",
+            "details": "Integrate performance benchmarks into CI so PRD SLAs become merge blockers, with historical reporting.",
+            "status": "done",
+            "dependencies": []
+          }
+        ]
       },
       {
         "id": 24,
@@ -2320,12 +2496,81 @@
           "23"
         ],
         "testStrategy": "End-to-end tests, integration tests, user acceptance tests, compliance validation tests",
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Convert scripts to assertion-based suites",
+            "description": "Replace console-driven tests with automated checks",
+            "details": "Refactor existing offline/online and MO workflow scripts into Jest/Playwright suites with proper assertions and failure reporting.",
+            "status": "pending",
+            "dependencies": []
+          },
+          {
+            "id": 2,
+            "title": "Build end-to-end CI pipeline",
+            "description": "Automate dual-line validation scenarios",
+            "details": "Create CI workflows that spin up the stack, execute barcode-to-label flows, and collect artifacts for review.",
+            "status": "pending",
+            "dependencies": []
+          },
+          {
+            "id": 3,
+            "title": "Capture compliance evidence",
+            "description": "Document UAT and compliance results",
+            "details": "Add scripts to collect logs, screenshots, and reports needed for PRD compliance sign-off.",
+            "status": "pending",
+            "dependencies": []
+          },
+          {
+            "id": 4,
+            "title": "Execute validation cycle",
+            "description": "Run full integration test cycle and log results",
+            "details": "Perform the validation run, record outcomes, and create remediation tasks for any failures before sign-off.",
+            "status": "pending",
+            "dependencies": []
+          }
+        ]
+      },
+      {
+        "id": 28,
+        "title": "Label printing follow-up improvements",
+        "description": "Address post-integration follow-ups for the label printing feature, including persistence for job history and automated test coverage.",
+        "details": "Tackle remaining enhancements after the initial label printing integration is complete. This includes persisting job history so the dashboard can recover completed jobs after restarts and adding automated tests across frontend and backend layers.",
+        "testStrategy": "Parent task; see subtasks for specific validation strategies.",
+        "status": "done",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Persist label printing job history",
+            "description": "Extend the backend label printing services to store print jobs, printer events, and preview artifacts in the database so the UI can load recent jobs after restarts. Update the API client and frontend dashboard to read from the persistent store and expose pagination/date filters.",
+            "details": "- Design database tables for label printing jobs, job logs, and printer status snapshots (consider reuse of existing audit tables if available)\n- Update printerService to write job state transitions to the database and hydrate in-memory queue from persisted pending jobs on startup\n- Add repository/service layer methods for filtering completed jobs by status, printer, time range\n- Update labelPrintingController endpoints (e.g., GET /jobs, GET /queue) to use the new persistence layer\n- Adjust frontend to request recent job history and display additional metadata such as printer, submittedBy, completedAt\n- Provide database migration and seed/update scripts",
+            "testStrategy": "Add backend integration tests covering job creation, cancellation, and persistence across restarts. Mock queue processing in tests to ensure completed jobs are retrievable. Update frontend tests (unit/integration) to validate new history loading logic.",
+            "status": "done",
+            "dependencies": [],
+            "priority": "medium",
+            "subtasks": [],
+            "parentTaskId": 28
+          },
+          {
+            "id": 2,
+            "title": "Add automated tests for label printing UI and API",
+            "description": "Create automated tests covering the new label printing integration, including frontend components, API client behaviour, and backend endpoints for printers, jobs, and template previews.",
+            "details": "- Add backend integration tests to verify printer connectivity checks, job creation/cancellation, and queue polling responses using the new persistence layer\n- Extend unit tests for printerService to cover retry logic, error handling, and template preview proxying\n- Add frontend tests (React Testing Library or Cypress) for LabelPrintingManagement: job creation modal, queue polling refresh, printer status display, and template preview modal\n- Mock API client responses to cover success and failure paths\n- Ensure CI runs new tests and update documentation with instructions for running them locally",
+            "testStrategy": "Backend: Jest integration tests using test database. Frontend: React Testing Library component tests plus optional Cypress smoke test for job flow.",
+            "status": "done",
+            "dependencies": [],
+            "priority": "medium",
+            "subtasks": [],
+            "parentTaskId": 28
+          }
+        ]
       }
     ],
     "metadata": {
       "created": "2025-08-14T19:23:36.047Z",
-      "updated": "2025-10-22T14:14:58.300Z",
+      "updated": "2025-11-11T14:32:10.016Z",
       "description": "Tasks for master context"
     }
   }

@@ -43,6 +43,7 @@ export default function MOBarcodeManagement({
   const [showEditModal, setShowEditModal] = useState(false)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [selectedBarcode, setSelectedBarcode] = useState<Barcode | null>(null)
+  const [totalGeneratedCount, setTotalGeneratedCount] = useState<number>(0)
 
   // Load barcodes for this MO
   const loadBarcodes = useCallback(async () => {
@@ -71,6 +72,9 @@ export default function MOBarcodeManagement({
         }))
         console.log('📋 Processed barcodes:', barcodesData.length, 'barcodes')
         setBarcodes(barcodesData)
+        setTotalGeneratedCount(
+          typeof response.data.total === 'number' ? response.data.total : barcodesData.length
+        )
       }
     } catch (error: any) {
       console.error('Failed to load barcodes:', error)
@@ -125,7 +129,7 @@ export default function MOBarcodeManagement({
   // Calculate statistics
   const stats = {
     total: barcodes.length,
-    generated: barcodes.filter(b => b.status === 'GENERATED').length,
+    generated: totalGeneratedCount,
     scanned: barcodes.filter(b => b.status === 'SCANNED').length,
     inProgress: barcodes.filter(b => b.status === 'IN_PROGRESS').length,
     completed: barcodes.filter(b => b.status === 'COMPLETED').length,
@@ -145,7 +149,7 @@ export default function MOBarcodeManagement({
             MO: {moOrderNumber} | Target: {targetQuantity} panels
           </p>
           <p className="text-xs text-gray-400">
-            Debug: {barcodes.length} barcodes in state | Total: {stats.total}
+            Debug: {barcodes.length} barcodes in state | Total Generated: {stats.generated}
           </p>
         </div>
         <div className="flex gap-2">
@@ -210,7 +214,7 @@ export default function MOBarcodeManagement({
         isOpen={showGenerateModal}
         moId={moId}
         targetQuantity={targetQuantity}
-        currentBarcodeCount={stats.total}
+          currentBarcodeCount={stats.generated}
         onClose={() => setShowGenerateModal(false)}
         onBarcodesGenerated={handleBarcodeGenerated}
       />

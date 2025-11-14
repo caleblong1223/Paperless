@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { performanceMonitoringService, K6TrendSummary, K6TrendScenario } from '../services/performanceMonitoringService';
 
 interface PerformanceMetrics {
   lcp: number | null;
@@ -35,6 +36,9 @@ const PerformanceMonitoringDashboard: React.FC = () => {
   const [alerts, setAlerts] = useState<PerformanceAlert[]>([]);
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [monitoringInterval, setMonitoringInterval] = useState<number | null>(null);
+  const [k6Summary, setK6Summary] = useState<K6TrendSummary | null>(null);
+  const [k6Loading, setK6Loading] = useState(true);
+  const [k6Error, setK6Error] = useState<string | null>(null);
 
   const { pwaStatus, webVitals, syncStatus } = useNetworkStatus();
 
@@ -280,6 +284,38 @@ const PerformanceMonitoringDashboard: React.FC = () => {
     };
   }, []); // Empty dependency array - only run once on mount
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadK6Summary = async () => {
+      try {
+        setK6Loading(true);
+        const summary = await performanceMonitoringService.getK6Trends({ limit: 5 });
+        if (!cancelled) {
+          setK6Summary(summary);
+          setK6Error(null);
+        }
+      } catch (error: any) {
+        if (!cancelled) {
+          setK6Error(error?.message || 'Failed to load k6 performance trends');
+        }
+      } finally {
+        if (!cancelled) {
+          setK6Loading(false);
+        }
+      }
+    };
+
+    loadK6Summary();
+
+    const interval = setInterval(loadK6Summary, 60_000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
   // Update metrics when webVitals change from hook
   useEffect(() => {
     if (webVitals) {
@@ -423,6 +459,30 @@ const PerformanceMonitoringDashboard: React.FC = () => {
           </div>
         </div>
 
+        {/* k6 Load Trend Summary */}
+        <div className="bg-white rounded-lg shadow-lg p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-2xl font-semibold text-gray-900">Load Test Trend Summary</h2>
+            {k6Summary?.generatedAt && (
+              <span className="text-sm text-gray-500">Generated: {new Date(k6Summary.generatedAt).toLocaleString()}</span>
+            )}
+          </div>
+
+          {k6Loading ? (
+            <div className="text-gray-500">Fetching latest k6 results…</div>
+          ) : k6Error ? (
+            <div className="text-red-600">{k6Error}</div>
+          ) : k6Summary && k6Summary.available ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {Object.entries(k6Summary.scenarios).map(([name, scenario]) => (
+                <K6ScenarioCard key={name} name={name} scenario={scenario} />
+              ))}
+            </div>
+          ) : (
+            <div className="text-gray-500">No load-test trend data available yet.</div>
+          )}
+        </div>
+
         {/* Performance Alerts */}
         <div className="bg-gray-50 rounded-lg p-4">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Performance Alerts</h3>
@@ -526,6 +586,51 @@ const getConnectionQualityColor = (quality: string) => {
     case 'poor': return 'text-red-600';
     default: return 'text-gray-400';
   }
+};
+
+const K6ScenarioCard: React.FC<{ name: string; scenario: K6TrendScenario }> = ({ name, scenario }) => {
+  const latest = scenario.latest;
+  return (
+    <div className="bg-gray-50 rounded-lg p-4">
+      <div className="flex items-center justify-between mb-2">
+        <h3 className="text-lg font-semibold text-gray-900 capitalize">{name}</h3>
+        <span className="text-sm text-gray-500">runs: {scenario.totalRuns}</span>
+      </div>
+      {latest ? (
+        <div className="space-y-2 text-sm text-gray-700">
+          <div className="flex justify-between">
+            <span>Success %</span>
+            <span className="font-semibold text-green-600">{latest.metrics.successPercent}%</span>
+          </div>
+          <div className="flex justify-between">
+            <span>p95 Latency</span>
+            <span className="font-semibold">{latest.metrics.p95LatencyMs} ms</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Avg Latency</span>
+            <span>{latest.metrics.avgLatencyMs} ms</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Iterations</span>
+            <span>{latest.metrics.iterations}</span>
+          </div>
+          <div className="mt-3">
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Recent runs</p>
+            <div className="space-y-1 max-h-32 overflow-y-auto">
+              {scenario.history.slice(0, 5).map((entry) => (
+                <div key={entry.file} className="flex justify-between text-xs bg-white rounded border border-gray-200 px-2 py-1">
+                  <span className="truncate pr-2">{new Date(entry.recordedAt).toLocaleTimeString()}</span>
+                  <span className="font-medium text-gray-700">{entry.metrics.p95LatencyMs} ms</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="text-sm text-gray-500">No runs recorded yet.</div>
+      )}
+    </div>
+  );
 };
 
 export default PerformanceMonitoringDashboard;

@@ -12,6 +12,7 @@ global.fetch = jest.fn();
 describe('StationWorkflowService - Configuration Methods', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (stationWorkflowService as any).baseUrl = 'http://localhost:3000';
   });
 
   afterEach(() => {

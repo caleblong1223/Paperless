@@ -35,6 +35,13 @@ router.get('/current', asyncHandler(palletController.getCurrentPallet));
 router.get('/mo/:moId', asyncHandler(palletController.getPalletsByMoId));
 
 /**
+ * @route   POST /api/v1/pallets/:id/activate
+ * @desc    Mark a pallet as the current active pallet
+ * @access  Private (Inspector/Supervisor roles)
+ */
+router.post('/:id/activate', asyncHandler(palletController.setCurrentPallet));
+
+/**
  * @route   POST /api/v1/pallets
  * @desc    Create new pallet (automatic or manual)
  * @access  Private (Inspector/Supervisor roles)

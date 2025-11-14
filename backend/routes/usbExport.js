@@ -106,7 +106,8 @@ router.post('/export', asyncHandler(async (req, res) => {
       success: true,
       data: {
         ...exportResult,
-        message: `Data exported successfully to ${exportResult.fileName}`
+        message: `Data exported successfully to ${exportResult.fileName}`,
+        validation: exportResult.validation
       }
     });
   } catch (error) {
@@ -157,6 +158,14 @@ router.get('/formats', asyncHandler(async (req, res) => {
         description: 'Microsoft Excel format',
         extension: '.xlsx',
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        supportsCompression: false
+      },
+      PDF: {
+        id: 'pdf',
+        name: 'PDF (Portable Document Format)',
+        description: 'Printable summary report',
+        extension: '.pdf',
+        mimeType: 'application/pdf',
         supportsCompression: false
       }
     };

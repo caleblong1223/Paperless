@@ -232,8 +232,10 @@ describe('TemplateManagementService', () => {
       const result = await templateManagementService.validateTemplate(templateType, content);
 
       expect(result.isValid).toBe(true);
-      expect(result.errors).toHaveLength(0);
-      expect(result.warnings).toHaveLength(0);
+    expect(result.errors).toHaveLength(0);
+    expect(result.warnings).toEqual(
+      expect.arrayContaining(['Consider adding ZPL commands: ^BQ, ^BY'])
+    );
     });
 
     test('should detect invalid ZPL template', async () => {

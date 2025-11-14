@@ -6,13 +6,12 @@
 
 import fs from 'fs/promises';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
 import palletDataService from './palletDataService.js';
 import { manufacturingLogger } from '../middleware/logger.js';
 
-const __filename = fileURLToPath(import.meta.url);
+const __filename = path.resolve(process.cwd(), 'backend/services/palletSheetService.js');
 const __dirname = path.dirname(__filename);
 
 /**
@@ -58,7 +57,7 @@ export class PalletSheetService {
       
       // QR Code settings
       qrCode: {
-        size: 150,
+        size: 50,
         margin: 2,
         errorCorrectionLevel: 'M'
       },
@@ -72,12 +71,12 @@ export class PalletSheetService {
       
       // Company information
       company: {
-        name: 'Solar Panel Manufacturing Co.',
-        address: '123 Manufacturing St, Industrial City, IC 12345',
-        phone: '(555) 123-4567',
-        email: 'info@solarpanel.com',
-        website: 'www.solarpanel.com'
-      }
+        name: 'Crossroads Solar',
+        address: '1901 N Bendix Dr, South Bend, IN 46628',
+        phone: '(574) 399-5155',
+        email: 'info@crossroads-solar.com',
+        website: 'www.crossroads-solar.com'
+      },
     };
     
     this.generatedSheets = new Map(); // Track generated sheets
@@ -276,102 +275,118 @@ export class PalletSheetService {
    */
   async generatePDFContent(doc, palletData, qrCodeDataURL, options = {}) {
     const { palletInfo, aggregatedData, panelData } = palletData;
+    const generatedAt = new Date();
     
-    // Header
-    await this.addHeader(doc, palletInfo);
+    const sortedPanels = [...panelData].sort((a, b) => {
+      const posA = typeof a.position === 'number' ? a.position : parseInt(a.position ?? '0', 10) || 0;
+      const posB = typeof b.position === 'number' ? b.position : parseInt(b.position ?? '0', 10) || 0;
+      return posA - posB;
+    });
     
-    // QR Code and Summary
-    await this.addQRCodeAndSummary(doc, palletInfo, aggregatedData, qrCodeDataURL);
+    const totalPanels = sortedPanels.length;
+    const uniquePanelTypes = [...new Set(sortedPanels
+      .map(panel => panel.panel_type || panel.panelType || null)
+      .filter(Boolean))];
+    const panelTypeDisplay = uniquePanelTypes.length === 0
+      ? (palletInfo.panelType || 'N/A')
+      : uniquePanelTypes.join(', ');
+    
+    const uniqueOrders = [...new Set(sortedPanels
+      .map(panel =>
+        panel.manufacturing_order_number ||
+        panel.order_number ||
+        panel.mo_number ||
+        null)
+      .filter(Boolean))];
+    const manufacturingOrderDisplay = uniqueOrders.length === 0
+      ? (palletInfo.orderNumber || 'N/A')
+      : uniqueOrders.join(', ');
+    
+    const derivedInfo = {
+      totalPanels,
+      panelType: panelTypeDisplay,
+      manufacturingOrder: manufacturingOrderDisplay
+    };
+    
+    // Header with QR code
+    await this.addHeader(doc, palletInfo, qrCodeDataURL, derivedInfo, generatedAt);
     
     // Panel Details Table
-    await this.addPanelDetailsTable(doc, panelData);
-    
-    // Quality and Performance Metrics
-    await this.addQualityMetrics(doc, aggregatedData);
-    
-    // Manufacturing Information
-    await this.addManufacturingInfo(doc, palletInfo, aggregatedData);
+    await this.addPanelDetailsTable(doc, sortedPanels);
     
     // Footer
-    await this.addFooter(doc);
+    await this.addFooter(doc, generatedAt);
   }
 
   /**
    * Add header section
    */
-  async addHeader(doc, palletInfo) {
+  async addHeader(doc, palletInfo, qrCodeDataURL, derivedInfo, generatedAt) {
+    const headerStartY = 30;
+    
     // Company header
     doc.fontSize(this.config.pdf.fontSize.title)
        .fillColor(this.config.pdf.colors.primary)
-       .text(this.config.company.name, 0, 0, { align: 'center' });
+       .text(this.config.company.name, 0, headerStartY, { align: 'center' });
     
     doc.fontSize(this.config.pdf.fontSize.body)
        .fillColor(this.config.pdf.colors.secondary)
-       .text(this.config.company.address, 0, 25, { align: 'center' });
+       .text(this.config.company.address, 0, headerStartY + 20, { align: 'center' });
     
-    doc.text(`${this.config.company.phone} | ${this.config.company.email}`, 0, 40, { align: 'center' });
+    doc.text(`${this.config.company.phone} | ${this.config.company.email}`, 0, headerStartY + 35, { align: 'center' });
     
     // Document title
     doc.fontSize(this.config.pdf.fontSize.header)
        .fillColor(this.config.pdf.colors.primary)
-       .text('PALLET SHIPPING SHEET', 0, 80, { align: 'center' });
+       .text('PALLET SHIPPING SHEET', 0, headerStartY + 70, { align: 'center' });
     
     // Pallet information box
-    doc.rect(50, 120, 500, 80)
+    const infoBoxTop = headerStartY + 110;
+    const infoBoxHeight = 90;
+    const infoBoxLeft = 50;
+    const infoBoxWidth = 500;
+    doc.rect(infoBoxLeft, infoBoxTop, infoBoxWidth, infoBoxHeight)
        .stroke(this.config.pdf.colors.accent);
     
     doc.fontSize(this.config.pdf.fontSize.header)
        .fillColor(this.config.pdf.colors.accent)
-       .text('PALLET INFORMATION', 60, 130);
+       .text('PALLET INFORMATION', 60, infoBoxTop + 10);
+    
+    // QR code at top right (smaller size)
+    const qrSize = this.config.qrCode.size;
+    const qrX = infoBoxLeft + infoBoxWidth - qrSize - 20;
+    const qrY = infoBoxTop + (infoBoxHeight - qrSize) / 2;
+    if (qrCodeDataURL) {
+      doc.image(qrCodeDataURL, qrX, qrY, {
+        width: qrSize,
+        height: qrSize
+      });
+    }
+    
+    const infoTextX = infoBoxLeft + 10;
+    const infoTextY = infoBoxTop + 28;
     
     doc.fontSize(this.config.pdf.fontSize.body)
        .fillColor(this.config.pdf.colors.primary)
-       .text(`Pallet Number: ${palletInfo.pallet_number}`, 60, 150)
-       .text(`Manufacturing Order: ${palletInfo.order_number}`, 60, 165)
-       .text(`Panel Type: ${palletInfo.panel_type}`, 60, 180)
-       .text(`Status: ${palletInfo.status}`, 300, 150)
-       .text(`Line: ${palletInfo.line_assignment}`, 300, 165)
-       .text(`Generated: ${new Date().toLocaleDateString()}`, 300, 180);
-  }
-
-  /**
-   * Add QR code and summary section
-   */
-  async addQRCodeAndSummary(doc, palletInfo, aggregatedData, qrCodeDataURL) {
-    let yPosition = 220;
+       .text(`Pallet Number: ${palletInfo.palletNumber || 'N/A'}`, infoTextX, infoTextY)
+       .text(`Manufacturing Order: ${derivedInfo.manufacturingOrder}`, infoTextX, infoTextY + 15)
+       .text(`Panel Type: ${derivedInfo.panelType}`, infoTextX, infoTextY + 30)
+       .text(`Total Panels: ${derivedInfo.totalPanels}`, infoTextX + 240, infoTextY)
+       .text(`Generated: ${generatedAt.toLocaleDateString()}`, infoTextX + 240, infoTextY + 15);
     
-    // QR Code
-    doc.image(qrCodeDataURL, 50, yPosition, { width: 120, height: 120 });
-    
-    // Summary information
-    doc.fontSize(this.config.pdf.fontSize.header)
-       .fillColor(this.config.pdf.colors.primary)
-       .text('SUMMARY', 200, yPosition);
-    
-    // Helper function to safely convert to number and format
-    const safeToFixed = (value, decimals) => {
-      if (value == null || isNaN(value)) return 'N/A';
-      const num = typeof value === 'number' ? value : parseFloat(value);
-      return isNaN(num) ? 'N/A' : num.toFixed(decimals);
-    };
-    
-    doc.fontSize(this.config.pdf.fontSize.body)
-       .fillColor(this.config.pdf.colors.primary)
-       .text(`Total Panels: ${aggregatedData.totalPanels}`, 200, yPosition + 25)
-       .text(`Total Wattage: ${safeToFixed(aggregatedData.wattageStats.total, 3)} W`, 200, yPosition + 40)
-       .text(`Average Wattage: ${safeToFixed(aggregatedData.wattageStats.average, 3)} W`, 200, yPosition + 55)
-       .text(`Quality Pass Rate: ${safeToFixed(aggregatedData.qualityMetrics.passRate, 1)}%`, 200, yPosition + 70)
-       .text(`Utilization: ${safeToFixed(aggregatedData.utilizationRate, 1)}%`, 200, yPosition + 85);
-    
-    // Wattage range
-    doc.text(`Wattage Range: ${safeToFixed(aggregatedData.wattageStats.minimum, 3)} - ${safeToFixed(aggregatedData.wattageStats.maximum, 3)} W`, 200, yPosition + 100);
+    const lineText = palletInfo.lineAssignment
+      ? `Line Assignment: ${palletInfo.lineAssignment}`
+      : '';
+    if (lineText) {
+      doc.text(lineText, infoTextX + 240, infoTextY + 30);
+    }
   }
 
   /**
    * Add panel details table
    */
   async addPanelDetailsTable(doc, panelData) {
-    let yPosition = 360;
+    let yPosition = 235;
     
     // Table header
     doc.fontSize(this.config.pdf.fontSize.header)
@@ -384,97 +399,75 @@ export class PalletSheetService {
     doc.fontSize(this.config.pdf.fontSize.body)
        .fillColor(this.config.pdf.colors.accent)
        .text('Position', 50, yPosition)
-       .text('Barcode', 100, yPosition)
-       .text('Wattage (W)', 250, yPosition)
-       .text('Vmp (V)', 320, yPosition)
-       .text('Imp (A)', 380, yPosition)
-       .text('Quality', 440, yPosition);
+       .text('Barcode', 110, yPosition)
+       .text('Grade', 320, yPosition, { width: 60, align: 'left' })
+       .text('Tested Wattage (W)', 380, yPosition);
     
     yPosition += 20;
     
-    // Table rows (limit to fit on page)
-    const maxRows = Math.min(panelData.length, 15);
+    // Table rows
+    const maxRows = panelData.length;
+    const rowHeight = 11;
+    const pageBottomLimit = 790;
+    let rowsRendered = 0;
+    
     for (let i = 0; i < maxRows; i++) {
       const panel = panelData[i];
+      const wattage =
+        panel.panel_wattage != null
+          ? (typeof panel.panel_wattage === 'number'
+              ? panel.panel_wattage
+              : parseFloat(panel.panel_wattage))
+          : null;
+      const formattedWattage =
+        typeof wattage === 'number' && !Number.isNaN(wattage)
+          ? wattage.toFixed(3)
+          : 'N/A';
+      const grade =
+        panel.final_grade ||
+        panel.quality_status ||
+        (panel.grade ? panel.grade : 'N/A');
       
       doc.fontSize(this.config.pdf.fontSize.small)
          .fillColor(this.config.pdf.colors.primary)
-        .text(panel.position.toString(), 50, yPosition)
-        .text(panel.panel_barcode, 100, yPosition)
-        .text(panel.panel_wattage ? (typeof panel.panel_wattage === 'number' ? panel.panel_wattage : parseFloat(panel.panel_wattage)).toFixed(3) : 'N/A', 250, yPosition)
-        .text(panel.panel_vmp ? (typeof panel.panel_vmp === 'number' ? panel.panel_vmp : parseFloat(panel.panel_vmp)).toFixed(2) : 'N/A', 320, yPosition)
-        .text(panel.panel_imp ? (typeof panel.panel_imp === 'number' ? panel.panel_imp : parseFloat(panel.panel_imp)).toFixed(2) : 'N/A', 380, yPosition)
-        .text(panel.quality_status || 'N/A', 440, yPosition);
+         .text(panel.position?.toString() ?? String(i + 1), 50, yPosition)
+         .text(panel.panel_barcode || 'N/A', 110, yPosition)
+         .text(grade, 320, yPosition, { width: 60 })
+         .text(formattedWattage, 380, yPosition);
       
-      yPosition += 15;
+      rowsRendered += 1;
+      yPosition += rowHeight;
+      
+      if (yPosition + rowHeight > pageBottomLimit) {
+        break;
+      }
     }
     
-    // Show remaining panels count if truncated
-    if (panelData.length > maxRows) {
-      yPosition += 10;
+    if (rowsRendered < maxRows) {
       doc.fontSize(this.config.pdf.fontSize.small)
          .fillColor(this.config.pdf.colors.secondary)
-         .text(`... and ${panelData.length - maxRows} more panels`, 50, yPosition);
+         .text(
+           `...and ${maxRows - rowsRendered} additional panels not shown`,
+           50,
+           yPosition + 10
+         );
     }
-  }
-
-  /**
-   * Add quality metrics section
-   */
-  async addQualityMetrics(doc, aggregatedData) {
-    let yPosition = 650;
-    
-    // Quality metrics box
-    doc.rect(50, yPosition, 500, 60)
-       .stroke(this.config.pdf.colors.success);
-    
-    doc.fontSize(this.config.pdf.fontSize.header)
-       .fillColor(this.config.pdf.colors.success)
-       .text('QUALITY METRICS', 60, yPosition + 10);
-    
-    doc.fontSize(this.config.pdf.fontSize.body)
-       .fillColor(this.config.pdf.colors.primary)
-       .text(`Passed Panels: ${aggregatedData.qualityMetrics.passCount}`, 60, yPosition + 30)
-       .text(`Failed Panels: ${aggregatedData.qualityMetrics.failCount}`, 60, yPosition + 45)
-       .text(`Pass Rate: ${aggregatedData.qualityMetrics.passRate.toFixed(1)}%`, 300, yPosition + 30)
-       .text(`Consistent Quality: ${aggregatedData.qualityMetrics.qualityConsistency ? 'Yes' : 'No'}`, 300, yPosition + 45);
-  }
-
-  /**
-   * Add manufacturing information
-   */
-  async addManufacturingInfo(doc, palletInfo, aggregatedData) {
-    let yPosition = 730;
-    
-    // Manufacturing info box
-    doc.rect(50, yPosition, 500, 80)
-       .stroke(this.config.pdf.colors.warning);
-    
-    doc.fontSize(this.config.pdf.fontSize.header)
-       .fillColor(this.config.pdf.colors.warning)
-       .text('MANUFACTURING INFORMATION', 60, yPosition + 10);
-    
-    doc.fontSize(this.config.pdf.fontSize.body)
-       .fillColor(this.config.pdf.colors.primary)
-       .text(`Created: ${new Date(palletInfo.created_at).toLocaleString()}`, 60, yPosition + 30)
-       .text(`Completed: ${palletInfo.completed_at ? new Date(palletInfo.completed_at).toLocaleString() : 'N/A'}`, 60, yPosition + 45)
-       .text(`Created By: ${palletInfo.created_by}`, 60, yPosition + 60)
-       .text(`First Panel: ${aggregatedData.timelineData.firstAssignment ? new Date(aggregatedData.timelineData.firstAssignment).toLocaleString() : 'N/A'}`, 300, yPosition + 30)
-       .text(`Last Panel: ${aggregatedData.timelineData.lastAssignment ? new Date(aggregatedData.timelineData.lastAssignment).toLocaleString() : 'N/A'}`, 300, yPosition + 45)
-       .text(`Duration: ${aggregatedData.timelineData.totalDuration ? Math.round(aggregatedData.timelineData.totalDuration / 1000 / 60) + ' min' : 'N/A'}`, 300, yPosition + 60);
   }
 
   /**
    * Add footer
    */
-  async addFooter(doc) {
+  async addFooter(doc, generatedAt) {
     const yPosition = 820;
     
     doc.fontSize(this.config.pdf.fontSize.small)
        .fillColor(this.config.pdf.colors.secondary)
-       .text('This document is generated automatically by the Solar Panel Manufacturing System.', 50, yPosition, { align: 'center' })
-       .text('For questions or support, contact: ' + this.config.company.email, 50, yPosition + 15, { align: 'center' })
-       .text(`Generated on ${new Date().toLocaleString()}`, 50, yPosition + 30, { align: 'center' });
+       .text(
+         `For questions or support: ${this.config.company.email} • Generated ${generatedAt.toLocaleString()}`,
+         50,
+         yPosition,
+         { align: 'center' }
+       );
   }
 
   /**

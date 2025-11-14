@@ -5,14 +5,13 @@
 
 import fs from 'fs/promises';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 import csv from 'csv-writer';
 import offlineOperationsService from './offlineOperationsService.js';
 import syncEngineService from './syncEngineService.js';
+import exportService from './exportService.js';
+import exportValidationService from './exportValidationService.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+const resolvedDirname = path.resolve(process.cwd(), 'backend/services');
 
 class USBExportService {
   constructor() {
@@ -21,7 +20,8 @@ class USBExportService {
       CSV: 'csv',
       JSON: 'json',
       SQL: 'sql',
-      EXCEL: 'xlsx'
+      EXCEL: 'xlsx',
+      PDF: 'pdf'
     };
     this.exportTypes = {
       PANELS: 'panels',
@@ -31,7 +31,7 @@ class USBExportService {
       STATION_STATS: 'station_stats',
       ALL_DATA: 'all_data'
     };
-    this.defaultExportPath = path.join(__dirname, '../../exports');
+    this.defaultExportPath = path.join(resolvedDirname, '../../exports');
     this.usbMountPath = '/media/usb'; // Common USB mount path on Linux
     this.maxFileSize = 100 * 1024 * 1024; // 100MB max file size
   }
@@ -189,6 +189,13 @@ class USBExportService {
         case 'sql':
           exportResult = await this.exportToSQL(exportData, devicePath, filename);
           break;
+        case 'xlsx':
+        case 'excel':
+          exportResult = await this.exportToExcelReport(devicePath, filename, exportType, dateRange);
+          break;
+        case 'pdf':
+          exportResult = await this.exportToPDFReport(devicePath, filename, exportType, dateRange);
+          break;
         default:
           throw new Error(`Unsupported export format: ${format}`);
       }
@@ -198,6 +205,8 @@ class USBExportService {
         exportResult = await this.compressExport(exportResult);
       }
 
+      const validation = this.validateExportPayload(format, exportType, exportData, exportResult.meta);
+
       return {
         success: true,
         filePath: exportResult.filePath,
@@ -206,7 +215,8 @@ class USBExportService {
         recordCount: exportResult.recordCount,
         exportType,
         format,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
+        validation
       };
 
     } catch (error) {
@@ -412,6 +422,136 @@ class USBExportService {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const dateStr = dateRange ? `_${dateRange.from}_to_${dateRange.to}` : '';
     return `station3_${exportType}${dateStr}_${timestamp}.${format}`;
+  }
+
+  buildReportFilters(dateRange) {
+    const now = new Date();
+    const defaultFrom = new Date(now.getFullYear(), now.getMonth(), 1);
+    const from = dateRange?.from ? new Date(dateRange.from) : defaultFrom;
+    const to = dateRange?.to ? new Date(dateRange.to) : now;
+
+    return {
+      dateFrom: from.toISOString(),
+      dateTo: to.toISOString()
+    };
+  }
+
+  buildReportOptions(exportType, format) {
+    const baseOptions = {
+      format,
+      includeMOData: true,
+      includePanelData: true,
+      includeFBReports: exportType === this.exportTypes.ALL_DATA || exportType === this.exportTypes.INSPECTIONS,
+      includeMetrics: true
+    };
+
+    if (exportType === this.exportTypes.STATION_STATS) {
+      baseOptions.includeMOData = false;
+      baseOptions.includePanelData = false;
+    }
+
+    if (exportType === this.exportTypes.SYNC_QUEUE) {
+      baseOptions.includeMOData = false;
+      baseOptions.includePanelData = false;
+      baseOptions.includeFBReports = false;
+    }
+
+    return baseOptions;
+  }
+
+  async copyReportToDevice(reportResult, devicePath, filename) {
+    const destinationPath = path.join(devicePath, filename);
+    await fs.copyFile(reportResult.filepath, destinationPath);
+
+    try {
+      await fs.unlink(reportResult.filepath);
+    } catch {
+      // Ignore cleanup errors; file may be reused elsewhere
+    }
+
+    const stats = await fs.stat(destinationPath);
+
+    return {
+      fileName: filename,
+      filePath: destinationPath,
+      fileSize: stats.size,
+      recordCount: reportResult.meta?.totalRecords ?? reportResult.meta?.recordCount ?? 0,
+      meta: reportResult.meta ?? {}
+    };
+  }
+
+  async exportToExcelReport(devicePath, filename, exportType, dateRange) {
+    const filters = this.buildReportFilters(dateRange);
+    const options = this.buildReportOptions(exportType, 'Excel');
+
+    const reportResult = await exportService.exportComprehensiveReport(filters, options);
+    return await this.copyReportToDevice(reportResult, devicePath, filename);
+  }
+
+  async exportToPDFReport(devicePath, filename, exportType, dateRange) {
+    const filters = this.buildReportFilters(dateRange);
+    const options = this.buildReportOptions(exportType, 'PDF');
+
+    const reportResult = await exportService.exportComprehensiveReport(filters, options);
+    return await this.copyReportToDevice(reportResult, devicePath, filename);
+  }
+
+  validateExportPayload(format, exportType, exportData, reportMeta) {
+    if (['csv', 'json', 'sql'].includes(format.toLowerCase())) {
+      if (!exportData) {
+        return {
+          valid: false,
+          issues: [{
+            code: 'MISSING_DATA',
+            message: 'No export data generated for validation.',
+            severity: 'error'
+          }],
+          notes: []
+        };
+      }
+
+      if (exportType === this.exportTypes.ALL_DATA && exportData.data) {
+        const issues = [];
+        Object.entries(exportData.data).forEach(([key, dataset]) => {
+          const validation = exportValidationService.validate(key, dataset.data ?? dataset);
+          validation.issues.forEach(issue => {
+            issues.push({
+              ...issue,
+              dataset: key
+            });
+          });
+        });
+        return {
+          valid: issues.every(issue => issue.severity !== 'error'),
+          issues,
+          notes: issues.length ? [] : ['All PRD-required fields present in sampled records.']
+        };
+      }
+
+      return exportValidationService.validate(exportType, exportData.data ?? exportData);
+    }
+
+    const meta = reportMeta || {};
+    const requiredMetaFields = ['moCount', 'panelCount', 'totalRecords'];
+    const missingMeta = requiredMetaFields.filter(field => meta[field] === undefined);
+
+    if (missingMeta.length > 0) {
+      return {
+        valid: false,
+        issues: missingMeta.map(field => ({
+          code: 'MISSING_METADATA',
+          message: `Report metadata missing required field '${field}'.`,
+          severity: 'error'
+        })),
+        notes: []
+      };
+    }
+
+    return {
+      valid: true,
+      issues: [],
+      notes: ['Report metadata verified for completeness.']
+    };
   }
 
   /**

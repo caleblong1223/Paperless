@@ -1,6 +1,6 @@
 # Task ID: 22
 # Title: Security and Audit Trail Implementation
-# Status: done
+# Status: pending
 # Dependencies: 3
 # Priority: medium
 # Description: Implement comprehensive security and audit logging with enterprise-grade frameworks
@@ -58,4 +58,22 @@ PENDING: Create StatisticalAnalyzer class, add statistical functions, implement 
 ### Description: Establish compliance framework and implement advanced logging
 ### Details:
 PENDING: Create ComplianceService class, implement compliance monitoring, add compliance validation, replace basic logging with Winston.js, add structured logging with correlation IDs, implement log context utilities, test compliance system and logging, document procedures.
+
+## 9. Deploy Secure Key Management [pending]
+### Dependencies: 22.1
+### Description: Provision encryption keys for offline storage
+### Details:
+Create key provisioning and rotation processes for station devices, integrate them with encryption services, and document operational runbooks for secure key handling.
+
+## 10. Implement Long-Term Retention Controls [pending]
+### Dependencies: 22.8
+### Description: Align audit data retention with 7-year policy
+### Details:
+Replace short retention windows with encrypted archival workflows, including export-before-purge tooling and retention audit procedures.
+
+## 11. Enforce Transport Security [pending]
+### Dependencies: None
+### Description: Guarantee secure communication paths
+### Details:
+Enable HTTPS enforcement and HSTS in the deployment stack, document certificate management for on-prem installations, and add automated tests verifying transport security.
 

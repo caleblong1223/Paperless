@@ -35,6 +35,14 @@ export interface SyncProgress {
   percentage: number;
   currentOperation?: SyncOperation;
   estimatedTimeRemaining?: number; // seconds
+  averageDuration: number;
+  lastDuration?: number;
+  lastResult?: 'success' | 'failure';
+  thresholdBreaches: number;
+  slaThreshold: number;
+  slaBreached: boolean;
+  lastSyncAttempt?: Date;
+  lastSuccessfulSync?: Date;
 }
 
 export interface SyncConfig {
@@ -56,6 +64,10 @@ export interface SyncStats {
   averageSyncTime: number; // ms
   lastSyncTime?: Date;
   syncSuccessRate: number; // percentage
+  lastDuration?: number;
+  lastResult?: 'success' | 'failure';
+  thresholdBreaches: number;
+  slaThreshold: number;
 }
 
 export class BackgroundSyncService {
@@ -82,11 +94,21 @@ export class BackgroundSyncService {
     failedOperations: 0,
     conflictOperations: 0,
     averageSyncTime: 0,
-    syncSuccessRate: 0
+    syncSuccessRate: 0,
+    thresholdBreaches: 0,
+    slaThreshold: 30000
   };
 
   private progressListeners: Set<(progress: SyncProgress) => void> = new Set();
   private statsListeners: Set<(stats: SyncStats) => void> = new Set();
+  private syncDurationTotal = 0;
+  private lastSyncDuration = 0;
+  private lastSyncResult: 'success' | 'failure' = 'success';
+  private lastSyncAttempt?: Date;
+  private lastSuccessfulSync?: Date;
+  private thresholdBreachCount = 0;
+  private lastPendingCount = 0;
+  private readonly slaThresholdMs = 30000;
 
   constructor() {
     this.setupEventListeners();
@@ -234,6 +256,7 @@ export class BackgroundSyncService {
     try {
       // Get pending operations from database
       const pendingOperations = await offlineDB.getNextPendingBatch(this.config.batchSize);
+      this.lastPendingCount = pendingOperations.length;
       
       if (pendingOperations.length === 0) {
         return this.getSyncProgress();
@@ -254,12 +277,20 @@ export class BackgroundSyncService {
    */
   getSyncProgress(): SyncProgress {
     return {
-      total: 0, // This would be calculated from pending operations
+      total: this.syncStats.totalOperations,
       completed: this.syncStats.successfulOperations,
       failed: this.syncStats.failedOperations,
-      pending: 0, // This would be calculated from pending operations
+      pending: this.lastPendingCount,
       conflicts: this.syncStats.conflictOperations,
-      percentage: this.syncStats.syncSuccessRate
+      percentage: this.syncStats.syncSuccessRate,
+      averageDuration: this.syncStats.averageSyncTime,
+      lastDuration: this.lastSyncDuration,
+      lastResult: this.lastSyncResult,
+      thresholdBreaches: this.thresholdBreachCount,
+      slaThreshold: this.slaThresholdMs,
+      slaBreached: this.lastSyncDuration > this.slaThresholdMs,
+      lastSyncAttempt: this.lastSyncAttempt,
+      lastSuccessfulSync: this.lastSuccessfulSync
     };
   }
 
@@ -294,18 +325,26 @@ export class BackgroundSyncService {
     
     if (result === 'success') {
       this.syncStats.successfulOperations++;
-      if (syncTime) {
-        this.syncStats.averageSyncTime = 
-          (this.syncStats.averageSyncTime + syncTime) / 2;
-      }
     } else {
       this.syncStats.failedOperations++;
     }
 
+    if (typeof syncTime === 'number' && Number.isFinite(syncTime)) {
+      this.syncDurationTotal += syncTime;
+      const average = this.syncDurationTotal / this.syncStats.totalOperations;
+      this.syncStats.averageSyncTime = Number(average.toFixed(2));
+    }
+
     this.syncStats.syncSuccessRate = 
-      (this.syncStats.successfulOperations / this.syncStats.totalOperations) * 100;
+      this.syncStats.totalOperations > 0
+        ? (this.syncStats.successfulOperations / this.syncStats.totalOperations) * 100
+        : 0;
     
     this.syncStats.lastSyncTime = new Date();
+    this.syncStats.lastDuration = this.lastSyncDuration;
+    this.syncStats.lastResult = this.lastSyncResult;
+    this.syncStats.thresholdBreaches = this.thresholdBreachCount;
+    this.syncStats.slaThreshold = this.slaThresholdMs;
 
     // Notify stats listeners
     this.notifyStatsListeners();
@@ -381,6 +420,7 @@ export class BackgroundSyncService {
 
   // Placeholder methods for batch processing
   private async syncBatchOperations(operations: SyncQueue[]): Promise<SyncProgress> {
+    this.lastSyncAttempt = new Date();
     const start = performance.now();
     // Mark operations as processing
     await offlineDB.updateSyncStatuses(
@@ -400,13 +440,11 @@ export class BackgroundSyncService {
         await offlineDB.updateSyncStatuses([
           { id: item.id, status: ok ? 'completed' : 'failed', lastAttempt: new Date() }
         ]);
-        this.updateSyncStats(ok ? 'success' : 'failure');
         results.push(ok ? 'success' : 'failure');
       } catch (e) {
         await offlineDB.updateSyncStatuses([
           { id: item.id, status: 'failed', errorMessage: (e as Error).message, lastAttempt: new Date() }
         ]);
-        this.updateSyncStats('failure');
         results.push('failure');
       } finally {
         this.inFlight--;
@@ -431,16 +469,64 @@ export class BackgroundSyncService {
     }
 
     const end = performance.now();
-    this.updateSyncStats('success', end - start);
+    const duration = end - start;
+    this.lastSyncDuration = duration;
+    const overallResult = results.every(r => r === 'success') ? 'success' : 'failure';
+    this.lastSyncResult = overallResult;
+    if (overallResult === 'success') {
+      this.lastSuccessfulSync = new Date();
+    }
+    if (duration > this.slaThresholdMs) {
+      this.thresholdBreachCount++;
+    }
+    this.updateSyncStats(overallResult, duration);
+    if (operations.length > 0) {
+      this.reportSyncMetrics(duration, results, operations.length);
+    }
+    const remaining = await offlineDB.getPendingSyncOperations();
+    this.lastPendingCount = remaining.length;
     return this.getSyncProgress();
   }
 
-  // private async syncIndividualOperations(operations: SyncQueue[]): Promise<SyncProgress> {
-  //   for (const op of operations) {
-  //     await this.syncBatchOperations([op]);
-  //   }
-  //   return this.getSyncProgress();
-  // }
+  private async reportSyncMetrics(
+    duration: number,
+    results: Array<'success' | 'failure' | 'conflict'>,
+    processedCount: number
+  ): Promise<void> {
+    if (typeof fetch !== 'function') {
+      return;
+    }
+
+    if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') {
+      return;
+    }
+
+    const successCount = results.filter(r => r === 'success').length;
+    const failureCount = results.length - successCount;
+
+    // Skip reporting if there are no processed operations
+    if (processedCount === 0 && successCount === 0 && failureCount === 0) {
+      return;
+    }
+
+    try {
+      await fetch('/api/v1/metrics/record/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          duration,
+          result: failureCount === 0 ? 'success' : 'failure',
+          operations: processedCount,
+          successCount,
+          failureCount,
+          thresholdBreached: duration > this.slaThresholdMs,
+          slaThreshold: this.slaThresholdMs
+        })
+      });
+    } catch (error) {
+      console.warn('[BackgroundSyncService] Failed to report sync metrics', error);
+    }
+  }
 
   // Send a single operation to the backend to process/apply
   private async sendOperationToServer(op: SyncQueue): Promise<boolean> {

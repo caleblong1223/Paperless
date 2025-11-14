@@ -81,7 +81,7 @@ export class PanelService {
 
       try {
         // Step 1: Process barcode (optimized with caching)
-        const barcodeResult = processBarcodeOptimized(barcodeString);
+        const barcodeResult = await processBarcodeOptimized(barcodeString);
         
         if (!barcodeResult.success) {
           throw new PanelServiceError(
@@ -597,64 +597,100 @@ export class PanelService {
    * Log panel creation for audit trail
    */
   async logPanelCreation(panel, metadata, client) {
-    const logQuery = `
-      INSERT INTO audit_log (
-        entity_type, entity_id, action, user_id, new_values, 
-        ip_address, user_agent, session_id, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-    `;
+    try {
+      const logQuery = `
+        INSERT INTO audit_logs (
+          event_type,
+          event_category,
+          action,
+          user_id,
+          target_table,
+          target_id,
+          target_barcode,
+          new_values,
+          ip_address,
+          user_agent,
+          session_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `;
 
-    const logValues = [
-      'PANEL',
-      panel.id,
-      'CREATE',
-      metadata.userId || null,
-      JSON.stringify({
-        barcode: panel.barcode,
-        panel_type: panel.panel_type,
-        line_assignment: panel.line_assignment,
-        manual_override: panel.manual_override
-      }),
-      metadata.ipAddress || null,
-      metadata.userAgent || null,
-      metadata.sessionId || null,
-      new Date().toISOString()
-    ];
+      const logValues = [
+        'PANEL_CREATED',
+        'DATA_MODIFICATION',
+        'CREATE',
+        metadata.userId || null,
+        'panels',
+        panel.id,
+        panel.barcode,
+        JSON.stringify({
+          panel_type: panel.panel_type,
+          line_assignment: panel.line_assignment,
+          manual_override: panel.manual_override
+        }),
+        metadata.ipAddress || null,
+        metadata.userAgent || null,
+        metadata.sessionId || null
+      ];
 
-    await client.query(logQuery, logValues);
+      await client.query(logQuery, logValues);
+    } catch (auditError) {
+      logger.warn('Audit log insert failed for panel creation', {
+        panelId: panel.id,
+        error: auditError.message
+      });
+    }
   }
 
   /**
    * Log status changes for audit trail
    */
   async logStatusChange(oldPanel, newPanel, metadata, client) {
-    const logQuery = `
-      INSERT INTO audit_log (
-        entity_type, entity_id, action, user_id, old_values, new_values,
-        ip_address, user_agent, session_id, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-    `;
+    try {
+      const logQuery = `
+        INSERT INTO audit_logs (
+          event_type,
+          event_category,
+          action,
+          user_id,
+          target_table,
+          target_id,
+          target_barcode,
+          old_values,
+          new_values,
+          ip_address,
+          user_agent,
+          session_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      `;
 
-    const logValues = [
-      'PANEL',
-      newPanel.id,
-      'UPDATE',
-      metadata.userId || null,
-      JSON.stringify({
-        status: oldPanel.status,
-        current_station_id: oldPanel.current_station_id
-      }),
-      JSON.stringify({
-        status: newPanel.status,
-        current_station_id: newPanel.current_station_id
-      }),
-      metadata.ipAddress || null,
-      metadata.userAgent || null,
-      metadata.sessionId || null,
-      new Date().toISOString()
-    ];
+      const logValues = [
+        'PANEL_UPDATED',
+        'DATA_MODIFICATION',
+        'UPDATE',
+        metadata.userId || null,
+        'panels',
+        newPanel.id,
+        newPanel.barcode,
+        JSON.stringify({
+          status: oldPanel.status,
+          current_station_id: oldPanel.current_station_id
+        }),
+        JSON.stringify({
+          status: newPanel.status,
+          current_station_id: newPanel.current_station_id
+        }),
+        metadata.ipAddress || null,
+        metadata.userAgent || null,
+        metadata.sessionId || null
+      ];
 
-    await client.query(logQuery, logValues);
+      await client.query(logQuery, logValues);
+    } catch (auditError) {
+      logger.warn('Audit log insert failed for panel status change', {
+        panelId: newPanel.id,
+        error: auditError.message
+      });
+    }
   }
 
   /**

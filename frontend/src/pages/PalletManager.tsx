@@ -3,7 +3,7 @@
  * Dedicated interface for managing pallets, creating manual pallets, and generating pallet sheets
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   InformationCircleIcon,
   DocumentTextIcon,
@@ -39,6 +39,12 @@ const getAccessToken = () => {
   return null;
 };
 
+interface ManufacturingOrderOption {
+  id: number;
+  orderNumber: string;
+  createdAt?: string | null;
+}
+
 interface PalletInfo {
   id: number;
   palletNumber: string;
@@ -64,8 +70,8 @@ export default function PalletManager() {
   const [isLoadingPallet, setIsLoadingPallet] = useState(false);
   const [showPalletModal, setShowPalletModal] = useState(false);
   const [showManualPalletModal, setShowManualPalletModal] = useState(false);
+  const [showMoModal, setShowMoModal] = useState(false);
   const [palletData, setPalletData] = useState<any>(null);
-  const [isGeneratingSheet, setIsGeneratingSheet] = useState(false);
   const [lastPalletAction, setLastPalletAction] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -106,8 +112,57 @@ export default function PalletManager() {
   const [closeStatus, setCloseStatus] = useState<'FULL' | 'CLOSED'>('FULL');
   const [closeNotes, setCloseNotes] = useState('');
   const [removingPanel, setRemovingPanel] = useState<string | null>(null);
-  const [showAddPanelToClosed, setShowAddPanelToClosed] = useState(false);
-  const [palletToEdit, setPalletToEdit] = useState<PalletInfo | null>(null);
+const [showAddPanelToClosed, setShowAddPanelToClosed] = useState(false);
+const [palletToEdit, setPalletToEdit] = useState<PalletInfo | null>(null);
+const [downloadingCurrent, setDownloadingCurrent] = useState(false);
+const [printingCurrent, setPrintingCurrent] = useState(false);
+const [downloadingPalletId, setDownloadingPalletId] = useState<number | null>(null);
+const [printingPalletId, setPrintingPalletId] = useState<number | null>(null);
+const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null);
+  const [availableOrders, setAvailableOrders] = useState<ManufacturingOrderOption[]>([]);
+  const [selectedMoId, setSelectedMoId] = useState<number | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [currentOrderPage, setCurrentOrderPage] = useState(1);
+  const pageSize = 10;
+
+  const sortedOrders = useMemo(() => {
+    return [...availableOrders].sort((a, b) => {
+      const aTime = a.createdAt ? new Date(a.createdAt).getTime() : a.id;
+      const bTime = b.createdAt ? new Date(b.createdAt).getTime() : b.id;
+      return bTime - aTime;
+    });
+  }, [availableOrders]);
+
+  const filteredOrders = useMemo(() => {
+    if (!searchTerm) {
+      return sortedOrders;
+    }
+    const term = searchTerm.toLowerCase();
+    return sortedOrders.filter((order) =>
+      order.orderNumber.toLowerCase().includes(term)
+    );
+  }, [sortedOrders, searchTerm]);
+
+  const totalOrderPages = filteredOrders.length === 0
+    ? 1
+    : Math.ceil(filteredOrders.length / pageSize);
+
+  useEffect(() => {
+    if (currentOrderPage > totalOrderPages) {
+      setCurrentOrderPage(totalOrderPages);
+    }
+  }, [currentOrderPage, totalOrderPages]);
+
+  useEffect(() => {
+    if (showMoModal) {
+      setCurrentOrderPage(1);
+    }
+  }, [showMoModal]);
+
+  const paginatedOrders = useMemo(() => {
+    const start = (currentOrderPage - 1) * pageSize;
+    return filteredOrders.slice(start, start + pageSize);
+  }, [filteredOrders, currentOrderPage, pageSize]);
 
   // Load current pallet information
   const loadPalletInfo = useCallback(async () => {
@@ -154,7 +209,7 @@ export default function PalletManager() {
   }, []);
 
   // Load comprehensive pallet data
-  const loadPalletData = useCallback(async (palletId: number) => {
+  const loadPalletData = useCallback(async (palletId: number, openModal = true) => {
     try {
       const token = getAccessToken();
       const response = await fetch(`/api/v1/pallets/${palletId}/data`, {
@@ -167,57 +222,120 @@ export default function PalletManager() {
       if (response.ok) {
         const data = await response.json();
         setPalletData(data.data);
-        setShowPalletModal(true);
+        if (openModal) {
+          setShowPalletModal(true);
+        }
       }
     } catch (error) {
       console.error('Failed to load pallet data:', error);
     }
   }, []);
 
-  // Generate pallet sheet
-  const generatePalletSheet = useCallback(async (palletId: number) => {
+  // Load completed pallets for the current MO
+  const loadCompletedPallets = useCallback(async (moId: number) => {
     try {
-      setIsGeneratingSheet(true);
+      setIsLoadingCompletedPallets(true);
       const token = getAccessToken();
-      const response = await fetch(`/api/v1/pallets/${palletId}/generate-sheet`, {
-        method: 'POST',
+      
+      if (!token) {
+        return;
+      }
+      
+      const response = await fetch(`/api/v1/pallets/mo/${moId}`, {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ options: {} })
+        }
       });
       
       if (response.ok) {
         const data = await response.json();
-        setLastPalletAction(`Pallet sheet generated: ${data.data.palletNumber}`);
-        
-        // Download the sheet using GET endpoint with authentication
-        const downloadUrl = `/api/v1/pallets/${palletId}/sheet`;
-        const downloadResponse = await fetch(downloadUrl, {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
-        
-        if (downloadResponse.ok) {
-          const blob = await downloadResponse.blob();
-          const url = window.URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `pallet-${data.data.palletNumber}-sheet.pdf`;
-          document.body.appendChild(a);
-          a.click();
-          window.URL.revokeObjectURL(url);
-          document.body.removeChild(a);
-        }
+        const pallets = (data.data.pallets || []).filter((p: any) => p.status !== 'SHIPPED');
+        setCompletedPallets(pallets);
       }
     } catch (error) {
-      console.error('Failed to generate pallet sheet:', error);
-      setLastPalletAction('Failed to generate pallet sheet');
+      console.error('Failed to load completed pallets:', error);
     } finally {
-      setIsGeneratingSheet(false);
+      setIsLoadingCompletedPallets(false);
+    }
+  }, []);
+
+  // Generate pallet sheet
+  const downloadPalletSheet = useCallback(async (palletId: number, palletNumber: string) => {
+    const token = getAccessToken();
+    if (!token) {
+      alert('Authentication required to download pallet sheet.');
+      return;
+    }
+
+    try {
+      setDownloadingPalletId(palletId);
+      const response = await fetch(`/api/v1/pallets/${palletId}/sheet`, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.message || 'Failed to download pallet sheet');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pallet-${palletNumber}-sheet.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (error: any) {
+      console.error('Failed to download pallet sheet:', error);
+      alert(error.message || 'Failed to download pallet sheet');
+    } finally {
+      setDownloadingPalletId(null);
+    }
+  }, []);
+
+  const printPalletSheet = useCallback(async (palletId: number) => {
+    const token = getAccessToken();
+    if (!token) {
+      alert('Authentication required to print pallet sheet.');
+      return;
+    }
+
+    try {
+      setPrintingPalletId(palletId);
+      const response = await fetch(`/api/v1/pallets/${palletId}/sheet`, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.message || 'Failed to load pallet sheet');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const printWindow = window.open(url, '_blank', 'noopener,noreferrer');
+      if (printWindow) {
+        printWindow.onload = () => {
+          printWindow.focus();
+          printWindow.print();
+        };
+      } else {
+        window.location.href = url;
+      }
+    } catch (error: any) {
+      console.error('Failed to print pallet sheet:', error);
+      alert(error.message || 'Failed to print pallet sheet');
+    } finally {
+      setPrintingPalletId(null);
     }
   }, []);
 
@@ -399,38 +517,6 @@ export default function PalletManager() {
     }
   }, [palletInfo, loadPalletInfo]);
 
-  // Load completed pallets for the current MO
-  const loadCompletedPallets = useCallback(async (moId: number) => {
-    try {
-      setIsLoadingCompletedPallets(true);
-      const token = getAccessToken();
-      
-      if (!token) {
-        return;
-      }
-      
-      const response = await fetch(`/api/v1/pallets/mo/${moId}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
-        // Filter to show only FULL, CLOSED, or SHIPPED pallets
-        const completed = data.data.pallets.filter((p: any) => 
-          ['FULL', 'CLOSED', 'SHIPPED'].includes(p.status)
-        );
-        setCompletedPallets(completed);
-      }
-    } catch (error) {
-      console.error('Failed to load completed pallets:', error);
-    } finally {
-      setIsLoadingCompletedPallets(false);
-    }
-  }, []);
-
   // Remove panel from pallet
   const handleRemovePanel = useCallback(async (panelId: string, panelBarcode: string, palletId: number) => {
     if (!confirm(`Remove panel ${panelBarcode} from this pallet?`)) {
@@ -474,6 +560,58 @@ export default function PalletManager() {
       setRemovingPanel(null);
     }
   }, [loadPalletData, loadPalletInfo, loadCompletedPallets, palletInfo]);
+
+  // Activate a pallet to become the current working pallet
+  const handleActivatePallet = useCallback(async (palletId: number) => {
+    const token = getAccessToken();
+    if (!token) {
+      alert('Authentication required');
+      return;
+    }
+
+    try {
+      setActivatingPalletId(palletId);
+      const response = await fetch(`/api/v1/pallets/${palletId}/activate`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || data?.error || 'Failed to set pallet as active');
+      }
+
+      const activatedPallet = data?.data ?? {};
+      const palletNumber = activatedPallet?.palletNumber || activatedPallet?.pallet_number || `#${palletId}`;
+      setLastPalletAction(`✅ Pallet ${palletNumber} is now the active pallet`);
+
+      await loadPalletInfo();
+
+      const targetMoId =
+        activatedPallet?.moId ??
+        activatedPallet?.mo_id ??
+        palletInfo?.moId ??
+        null;
+
+      if (targetMoId) {
+        setSelectedMoId(targetMoId);
+        await loadCompletedPallets(targetMoId);
+      } else if (palletInfo?.moId) {
+        await loadCompletedPallets(palletInfo.moId);
+      }
+    } catch (error: any) {
+      console.error('Failed to activate pallet:', error);
+      const message = error?.message || 'Failed to set pallet as active';
+      setLastPalletAction(`❌ ${message}`);
+      alert(message);
+    } finally {
+      setActivatingPalletId(null);
+    }
+  }, [loadPalletInfo, loadCompletedPallets, palletInfo?.moId, setSelectedMoId]);
 
   // Add panel to closed pallet
   const handleAddPanelToClosedPallet = useCallback(async (barcode: string) => {
@@ -590,6 +728,38 @@ export default function PalletManager() {
     loadPalletInfo();
   }, [loadPalletInfo]);
 
+  useEffect(() => {
+    const fetchOrders = async () => {
+      try {
+        const response = await apiClient.getManufacturingOrders();
+        const orders = Array.isArray(response?.data) ? response.data : [];
+        const mapped: ManufacturingOrderOption[] = orders
+          .filter((order: any) => order.status !== 'SHIPPED')
+          .map((order: any) => ({
+            id: order.id,
+            orderNumber: order.order_number || order.orderNumber || `MO-${order.id}`,
+            createdAt: order.created_at || order.createdAt || null
+          }));
+        setAvailableOrders(mapped);
+      } catch (error) {
+        console.error('Failed to load manufacturing orders for pallet manager:', error);
+      }
+    };
+
+    fetchOrders();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedMoId) {
+      if (palletInfo?.moId) {
+        setSelectedMoId(palletInfo.moId);
+        loadCompletedPallets(palletInfo.moId);
+      }
+      return;
+    }
+    loadCompletedPallets(selectedMoId);
+  }, [selectedMoId, loadCompletedPallets, palletInfo?.moId]);
+
   // Load completed pallets when pallet info changes
   useEffect(() => {
     if (palletInfo?.moId) {
@@ -673,6 +843,82 @@ export default function PalletManager() {
         </Card>
       )}
 
+      <Modal
+        isOpen={showMoModal}
+        onClose={() => {
+          setShowMoModal(false);
+          setSearchTerm('');
+          setCurrentOrderPage(1);
+        }}
+        title="Select Manufacturing Order"
+        size="md"
+      >
+        <div className="space-y-4">
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setCurrentOrderPage(1);
+            }}
+            placeholder="Search orders..."
+            className="w-full border rounded px-3 py-2 text-sm"
+          />
+          <div className="max-h-96 overflow-y-auto border rounded">
+            {filteredOrders.length === 0 ? (
+              <div className="p-4 text-sm text-gray-500">No manufacturing orders found.</div>
+            ) : (
+              <>
+                <ul className="divide-y">
+                  {paginatedOrders.map((order) => (
+                    <li key={order.id}>
+                      <button
+                        type="button"
+                        className={`w-full text-left px-4 py-3 text-sm ${
+                          selectedMoId === order.id ? 'bg-blue-50 text-blue-700 font-semibold' : 'hover:bg-gray-50'
+                        }`}
+                        onClick={() => {
+                          setSelectedMoId(order.id);
+                          loadCompletedPallets(order.id);
+                          setShowMoModal(false);
+                          setSearchTerm('');
+                          setCurrentOrderPage(1);
+                        }}
+                      >
+                        {order.orderNumber}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {filteredOrders.length > pageSize && (
+                  <div className="flex items-center justify-between px-2 py-3 text-sm text-gray-600">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCurrentOrderPage((prev) => Math.max(1, prev - 1))}
+                      disabled={currentOrderPage === 1}
+                    >
+                      Previous
+                    </Button>
+                    <span>
+                      Page {currentOrderPage} of {totalOrderPages}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCurrentOrderPage((prev) => Math.min(totalOrderPages, prev + 1))}
+                      disabled={currentOrderPage === totalOrderPages}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </Modal>
+
       {/* Current Pallet Dashboard */}
       <div className="grid grid-cols-1 gap-6">
         {/* Current Pallet Status */}
@@ -729,12 +975,37 @@ export default function PalletManager() {
                 </Button>
                 <Button
                   variant="outline"
-                  onClick={() => generatePalletSheet(palletInfo.id)}
-                  disabled={isGeneratingSheet}
+                  onClick={async () => {
+                    setDownloadingCurrent(true);
+                    await downloadPalletSheet(palletInfo.id, palletInfo.palletNumber);
+                    setDownloadingCurrent(false);
+                  }}
+                  disabled={downloadingCurrent}
                   className="flex-1 min-w-[180px]"
                 >
-                  <PrinterIcon className="h-5 w-5 mr-2" />
-                  {isGeneratingSheet ? 'Generating...' : 'Generate Pallet Sheet'}
+                  {downloadingCurrent ? (
+                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-current mr-2" />
+                  ) : (
+                    <DocumentTextIcon className="h-5 w-5 mr-2" />
+                  )}
+                  Download PDF
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={async () => {
+                    setPrintingCurrent(true);
+                    await printPalletSheet(palletInfo.id);
+                    setPrintingCurrent(false);
+                  }}
+                  disabled={printingCurrent}
+                  className="flex-1 min-w-[180px]"
+                >
+                  {printingCurrent ? (
+                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-current mr-2" />
+                  ) : (
+                    <PrinterIcon className="h-5 w-5 mr-2" />
+                  )}
+                  Print Sheet
                 </Button>
                 {palletInfo.status === 'OPEN' && (
                   <Button
@@ -770,109 +1041,137 @@ export default function PalletManager() {
 
 
       {/* Completed Pallets Section */}
-      {palletInfo?.moId && (
-        <Card className="p-6">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-semibold text-gray-900">Completed Pallets for Order {palletInfo.orderNumber}</h2>
+      <Card className="p-6">
+        <div className="flex items-center justify-between mb-6">
+          <div className="space-y-1">
+            <h2 className="text-xl font-semibold text-gray-900">Pallets for Manufacturing Orders</h2>
+            <p className="text-sm text-gray-600">
+              {selectedMoId
+                ? (
+                    <>
+                      Viewing pallets for{' '}
+                      <span className="font-medium">
+                        {availableOrders.find((order) => order.id === selectedMoId)?.orderNumber}
+                      </span>
+                    </>
+                  )
+                : 'Select a manufacturing order to view its pallets.'}
+            </p>
+          </div>
+          <div className="flex gap-2">
             <Button
               variant="outline"
               size="sm"
-              onClick={() => palletInfo.moId && loadCompletedPallets(palletInfo.moId)}
+              onClick={() => selectedMoId && loadCompletedPallets(selectedMoId)}
               disabled={isLoadingCompletedPallets}
             >
               <ArrowPathIcon className={`h-4 w-4 ${isLoadingCompletedPallets ? 'animate-spin' : ''}`} />
             </Button>
-          </div>
-          
-          {isLoadingCompletedPallets ? (
-            <div className="text-center py-8">
-              <LoadingSpinner />
-            </div>
-          ) : completedPallets.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="text-left p-3 font-semibold text-gray-700">Pallet Number</th>
-                    <th className="text-left p-3 font-semibold text-gray-700">Status</th>
-                    <th className="text-left p-3 font-semibold text-gray-700">Panels</th>
-                    <th className="text-left p-3 font-semibold text-gray-700">Total Wattage</th>
-                    <th className="text-left p-3 font-semibold text-gray-700">Completed</th>
-                    <th className="text-left p-3 font-semibold text-gray-700">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {completedPallets.map((pallet: any) => (
-                    <tr key={pallet.id} className="hover:bg-gray-50">
-                      <td className="p-3 font-mono font-medium">{pallet.palletNumber}</td>
-                      <td className="p-3">
-                        <span className={`px-2 py-1 rounded text-xs font-semibold ${
-                          pallet.status === 'FULL' 
-                  ? 'bg-green-100 text-green-800' 
-                            : pallet.status === 'CLOSED'
-                  ? 'bg-blue-100 text-blue-800'
-                  : 'bg-gray-100 text-gray-800'
-              }`}>
-                          {pallet.status}
-              </span>
-                      </td>
-                      <td className="p-3">{pallet.currentPanelCount} / {pallet.maxCapacity}</td>
-                      <td className="p-3">{pallet.totalWattage ? `${Math.round(pallet.totalWattage)}W` : 'N/A'}</td>
-                      <td className="p-3">
-                        {pallet.completedAt 
-                          ? new Date(pallet.completedAt).toLocaleString()
-                          : 'N/A'}
-                      </td>
-                      <td className="p-3">
-                        <div className="flex gap-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => loadPalletData(pallet.id)}
-                          >
-                            <DocumentTextIcon className="h-4 w-4 mr-1" />
-                            View
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => generatePalletSheet(pallet.id)}
-                            disabled={isGeneratingSheet}
-                          >
-                            <PrinterIcon className="h-4 w-4 mr-1" />
-                            Sheet
-                          </Button>
-            </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="text-center py-8 text-gray-500">
-              No completed pallets found for this manufacturing order
-              </div>
-            )}
-        </Card>
-      )}
-
-      {/* Help Section */}
-      <Card className="p-6 bg-blue-50 border-blue-200">
-        <div className="flex items-start">
-          <InformationCircleIcon className="h-6 w-6 text-blue-600 mr-3 flex-shrink-0 mt-0.5" />
-          <div>
-            <h3 className="font-semibold text-blue-900 mb-2">About Pallet Management</h3>
-            <div className="text-sm text-blue-800 space-y-1">
-              <p>• You can manually create pallets for specific manufacturing orders</p>
-              <p>• Each pallet has a maximum capacity based on panel type</p>
-              <p>• Close pallets manually when ready for shipping (even if not full)</p>
-              <p>• Pallet sheets can be generated for shipping documentation</p>
-              <p>• Only panels with COMPLETED status can be added to pallets</p>
-              <p>• View all completed pallets for the current manufacturing order below</p>
-            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setCurrentOrderPage(1);
+                setShowMoModal(true);
+              }}
+            >
+              Select Order
+            </Button>
           </div>
         </div>
+        {isLoadingCompletedPallets ? (
+          <div className="text-center py-8">
+            <LoadingSpinner />
+          </div>
+        ) : selectedMoId && completedPallets.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="text-left p-3 font-semibold text-gray-700">Pallet Number</th>
+                  <th className="text-left p-3 font-semibold text-gray-700">Status</th>
+                  <th className="text-left p-3 font-semibold text-gray-700">Panels</th>
+                  <th className="text-left p-3 font-semibold text-gray-700">Total Wattage</th>
+                  <th className="text-left p-3 font-semibold text-gray-700">Completed</th>
+                  <th className="text-left p-3 font-semibold text-gray-700">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-200">
+                {completedPallets.map((pallet: any) => (
+                  <tr key={pallet.id} className="hover:bg-gray-50">
+                    <td className="p-3 font-mono font-medium">{pallet.palletNumber}</td>
+                    <td className="p-3">
+                      <span className={`px-2 py-1 rounded text-xs font-semibold ${
+                        pallet.status === 'FULL'
+                          ? 'bg-green-100 text-green-800'
+                          : pallet.status === 'CLOSED'
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-gray-100 text-gray-800'
+                      }`}>
+                        {pallet.status}
+                      </span>
+                    </td>
+                    <td className="p-3">{pallet.currentPanelCount} / {pallet.maxCapacity}</td>
+                    <td className="p-3">{pallet.totalWattage ? `${Math.round(pallet.totalWattage)}W` : 'N/A'}</td>
+                    <td className="p-3">{pallet.completedAt ? new Date(pallet.completedAt).toLocaleString() : 'N/A'}</td>
+                    <td className="p-3">
+                      <div className="flex gap-2">
+                        {pallet.status === 'OPEN' && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => {
+                              void handleActivatePallet(pallet.id);
+                            }}
+                            disabled={activatingPalletId === pallet.id}
+                          >
+                            {activatingPalletId === pallet.id ? 'Activating…' : 'Make Active'}
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => loadPalletData(pallet.id)}
+                        >
+                          <DocumentTextIcon className="h-4 w-4 mr-1" />
+                          View
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={async () => {
+                            await downloadPalletSheet(pallet.id, pallet.palletNumber);
+                          }}
+                        >
+                          <DocumentTextIcon className="h-4 w-4 mr-1" />
+                          Download
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={async () => {
+                            await printPalletSheet(pallet.id);
+                          }}
+                        >
+                          <PrinterIcon className="h-4 w-4 mr-1" />
+                          Print
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : selectedMoId ? (
+          <div className="text-center py-8 text-sm text-gray-500">
+            No pallets found for this manufacturing order.
+          </div>
+        ) : (
+          <div className="text-center py-8 text-sm text-gray-500">
+            Select a manufacturing order to view its pallets.
+          </div>
+        )}
       </Card>
 
       {/* Close Pallet Modal */}
@@ -1146,17 +1445,30 @@ export default function PalletManager() {
               >
                 Close
               </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  generatePalletSheet(palletData.palletInfo.id);
-                  setShowPalletModal(false);
-                }}
-                className="flex-1"
-              >
-                <PrinterIcon className="h-5 w-5 mr-2" />
-                Generate Sheet
-              </Button>
+              <div className="flex flex-1 gap-2">
+                <Button
+                  variant="primary"
+                  onClick={async () => {
+                    await downloadPalletSheet(palletData.palletInfo.id, palletData.palletInfo.palletNumber);
+                    setShowPalletModal(false);
+                  }}
+                  className="flex-1"
+                >
+                  <DocumentTextIcon className="h-5 w-5 mr-2" />
+                  Download
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={async () => {
+                    await printPalletSheet(palletData.palletInfo.id);
+                    setShowPalletModal(false);
+                  }}
+                  className="flex-1"
+                >
+                  <PrinterIcon className="h-5 w-5 mr-2" />
+                  Print
+                </Button>
+              </div>
             </div>
           </div>
         ) : (

@@ -1,6 +1,6 @@
 # Task ID: 19
 # Title: External Data Import System
-# Status: done
+# Status: pending
 # Dependencies: 10
 # Priority: medium
 # Description: Implement multi-format data import for test equipment integration
@@ -70,4 +70,22 @@ Build importService.ts with API client methods for all import endpoints. Create 
 ### Description: Create full test suite and user documentation
 ### Details:
 Implement comprehensive testing: 1) Unit tests for file parsers, validation, and data mapping, 2) Integration tests for full import pipeline, 3) API endpoint tests, 4) Frontend component tests, 5) Performance tests with large datasets (1000+ records), 6) Error scenario tests (invalid data, failed rollbacks). Create user documentation including import guide, sample files (CSV, XLSX, PDF templates), API documentation, troubleshooting guide, and data format specifications.
+
+## 11. Wire Import Pipeline into API [pending]
+### Dependencies: None
+### Description: Execute full DataImportService flow via REST endpoints
+### Details:
+Replace placeholder mapping responses in the import routes with transactional calls to DataImportService so business-rule validation, MO updates, and history logging all occur atomically.
+
+## 12. Add Automated Import Integration Tests [pending]
+### Dependencies: 19.11
+### Description: Validate CSV/XLSX imports end-to-end
+### Details:
+Create fixture datasets, run them through the pipeline in CI, and assert MO/panel updates plus error handling behaviours to prevent regressions.
+
+## 13. Manage Import Session Lifecycle [pending]
+### Dependencies: None
+### Description: Handle storage retention and cleanup
+### Details:
+Implement import session archival processes, cleanup of temporary files, and configurable retention aligned with compliance requirements.
 

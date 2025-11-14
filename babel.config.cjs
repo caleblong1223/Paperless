@@ -7,7 +7,8 @@ module.exports = {
         modules: 'commonjs'
       }
     ]
+  ],
+  plugins: [
+    '@babel/plugin-syntax-import-meta'
   ]
 };
-
-

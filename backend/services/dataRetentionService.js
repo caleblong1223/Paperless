@@ -4,12 +4,11 @@
 
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import db from '../config/database.js';
 import { manufacturingLogger } from '../middleware/logger.js';
 import exportService from './exportService.js';
 
-const __filename = fileURLToPath(import.meta.url);
+const __filename = path.resolve(process.cwd(), 'backend/services/dataRetentionService.js');
 const __dirname = path.dirname(__filename);
 
 class DataRetentionService {

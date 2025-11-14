@@ -4,15 +4,12 @@
 
 import multer from 'multer';
 import { mkdirSync, existsSync } from 'fs';
-import { join, extname } from 'path';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
+import path, { join, extname } from 'path';
 import { ManufacturingLogger } from './logger.js';
 
 const logger = new ManufacturingLogger('FileUploadMiddleware');
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+const projectRoot = process.cwd();
+const uploadsRoot = path.join(projectRoot, 'backend/uploads');
 
 /**
  * File Upload Configuration
@@ -34,10 +31,10 @@ export const UPLOAD_CONFIG = {
   ],
   
   // Upload directory
-  UPLOAD_DIR: join(__dirname, '../uploads/imports'),
+  UPLOAD_DIR: join(uploadsRoot, 'imports'),
   
   // Temporary directory for processing
-  TEMP_DIR: join(__dirname, '../uploads/temp')
+  TEMP_DIR: join(uploadsRoot, 'temp')
 };
 
 /**

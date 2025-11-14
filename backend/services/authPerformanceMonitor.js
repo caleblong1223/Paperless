@@ -62,10 +62,17 @@ class AuthPerformanceMonitor {
         startTime: startTime
       };
       
-      const redis = getRedisClient();
-      await redis.setex(attemptKey, 3600, JSON.stringify(attemptRecord)); // 1 hour TTL
-      
-      return { startTime, attemptKey };
+      const redis = await getRedisClient();
+      if (redis) {
+        await redis.setex(attemptKey, 3600, JSON.stringify(attemptRecord)); // 1 hour TTL
+        return { startTime, attemptKey };
+      }
+
+      manufacturingLogger.warn('Redis unavailable while tracking auth attempt', {
+        ip,
+        category: 'performance_monitoring'
+      });
+      return { startTime, attemptKey: null };
     } catch (error) {
       manufacturingLogger.error('Failed to track auth attempt', {
         error: error.message,
@@ -93,18 +100,20 @@ class AuthPerformanceMonitor {
       
       // Update attempt record with success data
       if (attemptKey) {
-        const redis = getRedisClient();
-        const attemptRecord = await redis.get(attemptKey);
-        if (attemptRecord) {
-          const updatedRecord = {
-            ...JSON.parse(attemptRecord),
-            success: true,
-            responseTime: totalResponseTime,
-            userId,
-            sessionId,
-            completedAt: new Date().toISOString()
-          };
-          await redis.setex(attemptKey, 3600, JSON.stringify(updatedRecord));
+        const redis = await getRedisClient();
+        if (redis) {
+          const attemptRecord = await redis.get(attemptKey);
+          if (attemptRecord) {
+            const updatedRecord = {
+              ...JSON.parse(attemptRecord),
+              success: true,
+              responseTime: totalResponseTime,
+              userId,
+              sessionId,
+              completedAt: new Date().toISOString()
+            };
+            await redis.setex(attemptKey, 3600, JSON.stringify(updatedRecord));
+          }
         }
       }
       
@@ -145,18 +154,20 @@ class AuthPerformanceMonitor {
       
       // Update attempt record with failure data
       if (attemptKey) {
-        const redis = getRedisClient();
-        const attemptRecord = await redis.get(attemptKey);
-        if (attemptRecord) {
-          const updatedRecord = {
-            ...JSON.parse(attemptRecord),
-            success: false,
-            error: error.message,
-            errorCode: error.code || 'unknown',
-            responseTime: totalResponseTime,
-            completedAt: new Date().toISOString()
-          };
-          await redis.setex(attemptKey, 3600, JSON.stringify(updatedRecord));
+        const redis = await getRedisClient();
+        if (redis) {
+          const attemptRecord = await redis.get(attemptKey);
+          if (attemptRecord) {
+            const updatedRecord = {
+              ...JSON.parse(attemptRecord),
+              success: false,
+              error: error.message,
+              errorCode: error.code || 'unknown',
+              responseTime: totalResponseTime,
+              completedAt: new Date().toISOString()
+            };
+            await redis.setex(attemptKey, 3600, JSON.stringify(updatedRecord));
+          }
         }
       }
       
@@ -202,8 +213,10 @@ class AuthPerformanceMonitor {
         type: 'rotation'
       };
       
-      const redis = getRedisClient();
-      await redis.setex(rotationKey, 3600, JSON.stringify(rotationRecord));
+      const redis = await getRedisClient();
+      if (redis) {
+        await redis.setex(rotationKey, 3600, JSON.stringify(rotationRecord));
+      }
       
       // Check for performance alerts
       await this.checkPerformanceAlert('tokenRotation', responseTime);
@@ -251,8 +264,10 @@ class AuthPerformanceMonitor {
         type: 'session_operation'
       };
       
-      const redis = getRedisClient();
-      await redis.setex(operationKey, 3600, JSON.stringify(operationRecord));
+      const redis = await getRedisClient();
+      if (redis) {
+        await redis.setex(operationKey, 3600, JSON.stringify(operationRecord));
+      }
       
       // Check for performance alerts
       await this.checkPerformanceAlert(`session_${operation}`, responseTime);
@@ -285,8 +300,10 @@ class AuthPerformanceMonitor {
         type: 'security_event'
       };
       
-      const redis = getRedisClient();
-      await redis.setex(eventKey, 7200, JSON.stringify(eventRecord)); // 2 hours TTL
+      const redis = await getRedisClient();
+      if (redis) {
+        await redis.setex(eventKey, 7200, JSON.stringify(eventRecord)); // 2 hours TTL
+      }
       
       // Check for security alerts
       await this.checkSecurityAlert(eventType, details);
@@ -327,8 +344,10 @@ class AuthPerformanceMonitor {
         type: 'rate_limit_violation'
       };
       
-      const redis = getRedisClient();
-      await redis.setex(violationKey, 3600, JSON.stringify(violationRecord));
+      const redis = await getRedisClient();
+      if (redis) {
+        await redis.setex(violationKey, 3600, JSON.stringify(violationRecord));
+      }
       
       // Check for rate limiting alerts
       await this.checkRateLimitAlert(ip, endpoint, count, limit);
@@ -348,7 +367,10 @@ class AuthPerformanceMonitor {
    */
   async recordPerformanceMetric(operation, responseTime) {
     try {
-      const redis = getRedisClient();
+      const redis = await getRedisClient();
+      if (!redis) {
+        return;
+      }
       const metricKey = generateRedisKey(REDIS_KEYS.CACHE, `perf_metric:${operation}:${Date.now()}`);
       
       const metricData = {
@@ -378,7 +400,10 @@ class AuthPerformanceMonitor {
    */
   async updateRollingAverage(operation, responseTime) {
     try {
-      const redis = getRedisClient();
+      const redis = await getRedisClient();
+      if (!redis) {
+        return;
+      }
       const avgKey = generateRedisKey(REDIS_KEYS.CACHE, `perf_avg:${operation}`);
       
       // Get current average
@@ -538,7 +563,10 @@ class AuthPerformanceMonitor {
    */
   async createAlert(level, category, message, details) {
     try {
-      const redis = getRedisClient();
+      const redis = await getRedisClient();
+      if (!redis) {
+        return;
+      }
       const alertKey = generateRedisKey(REDIS_KEYS.AUDIT, `alert:${Date.now()}:${level}`);
       
       const alert = {
@@ -595,10 +623,25 @@ class AuthPerformanceMonitor {
    */
   async getPerformanceMetrics() {
     try {
-      const redis = getRedisClient();
+      const redis = await getRedisClient();
       
       // Get current metrics
       const currentMetrics = { ...this.metrics };
+
+      if (!redis) {
+        const totalAttempts = currentMetrics.loginAttempts;
+        const successRate = totalAttempts > 0 ? 
+          (currentMetrics.successfulLogins / totalAttempts) : 0;
+
+        return {
+          timestamp: new Date().toISOString(),
+          metrics: currentMetrics,
+          performance: {},
+          successRate: successRate.toFixed(3),
+          monitoringWindow: this.monitoringWindow,
+          cacheUnavailable: true
+        };
+      }
       
       // Get performance averages
       const operations = ['login', 'tokenRotation', 'session_create', 'session_termination'];
@@ -646,7 +689,10 @@ class AuthPerformanceMonitor {
    */
   async getRecentAlerts(limit = 50) {
     try {
-      const redis = getRedisClient();
+      const redis = await getRedisClient();
+      if (!redis) {
+        return [];
+      }
       const alertKeys = await redis.keys(generateRedisKey(REDIS_KEYS.AUDIT, 'alert:*'));
       
       // Sort by timestamp (newest first) and limit
@@ -682,7 +728,10 @@ class AuthPerformanceMonitor {
    */
   async getPerformanceTrends(windowMinutes = 60) {
     try {
-      const redis = getRedisClient();
+      const redis = await getRedisClient();
+      if (!redis) {
+        return null;
+      }
       const cutoffTime = Date.now() - (windowMinutes * 60 * 1000);
       
       // Get performance metrics within window
@@ -759,7 +808,10 @@ class AuthPerformanceMonitor {
    */
   async acknowledgeAlert(alertId) {
     try {
-      const redis = getRedisClient();
+      const redis = await getRedisClient();
+      if (!redis) {
+        return false;
+      }
       const alertKeys = await redis.keys(generateRedisKey(REDIS_KEYS.AUDIT, 'alert:*'));
       
       for (const key of alertKeys) {

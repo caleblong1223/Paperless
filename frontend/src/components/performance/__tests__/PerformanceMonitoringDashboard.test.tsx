@@ -8,11 +8,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import PerformanceMonitoringDashboard from '../PerformanceMonitoringDashboard';
 import { performanceMonitoringService } from '../../../services/performanceMonitoringService';
-import { useAuth } from '../../../hooks/useAuth';
+import { useAuth } from '../../../contexts/AuthContext';
 
 // Mock the services
 jest.mock('../../../services/performanceMonitoringService');
-jest.mock('../../../hooks/useAuth');
+jest.mock('../../../contexts/AuthContext');
 
 const mockPerformanceMonitoringService = performanceMonitoringService as jest.Mocked<typeof performanceMonitoringService>;
 const mockUseAuth = useAuth as jest.MockedFunction<typeof useAuth>;

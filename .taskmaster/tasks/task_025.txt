@@ -9,3 +9,28 @@ Conduct end-to-end testing of complete workflows, validate dual-line operations,
 
 # Test Strategy:
 End-to-end tests, integration tests, user acceptance tests, compliance validation tests
+
+# Subtasks:
+## 1. Convert Scripts to Assertion-Based Suites [pending]
+### Dependencies: None
+### Description: Replace console-driven tests with automated checks
+### Details:
+Refactor existing offline/online and MO workflow scripts into Jest/Playwright suites with proper assertions, fixtures, and failure reporting.
+
+## 2. Build End-to-End CI Pipeline [pending]
+### Dependencies: 25.1
+### Description: Automate dual-line validation scenarios
+### Details:
+Create CI workflows that spin up the stack, execute barcode-to-label flows for both lines, and collect artifacts for review.
+
+## 3. Capture Compliance Evidence [pending]
+### Dependencies: 25.2
+### Description: Document UAT and compliance results
+### Details:
+Add scripts to collect logs, screenshots, and reports needed for PRD compliance sign-off, and store them in the project documentation.
+
+## 4. Execute Validation Cycle [pending]
+### Dependencies: 25.3
+### Description: Run full integration test cycle and log results
+### Details:
+Perform the validation run, record outcomes, and create remediation tasks for any failures before sign-off.

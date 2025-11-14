@@ -84,12 +84,23 @@ async function createTestFiles() {
  * Check if server is running
  */
 async function checkServer() {
-  try {
-    const response = await fetch(`${API_BASE}/health`, { method: 'GET' });
-    return response.ok;
-  } catch (error) {
-    return false;
+  const endpoints = [
+    `${API_BASE}/health`,
+    'http://localhost:3000/health'
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, { method: 'GET' });
+      if (response.ok) {
+        return true;
+      }
+    } catch (error) {
+      // Try next candidate
+    }
   }
+
+  return false;
 }
 
 /**

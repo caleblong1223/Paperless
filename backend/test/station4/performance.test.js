@@ -5,8 +5,10 @@
 
 import { describe, test, expect, jest } from '@jest/globals';
 import request from 'supertest';
-import app from '../../server.js';
+import { createTestApp } from '../utils/mockServer.js';
 import { performance } from 'perf_hooks';
+
+const app = createTestApp();
 
 describe('Station 4 Performance Tests', () => {
   const authToken = 'mock-auth-token-123';

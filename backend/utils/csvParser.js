@@ -33,11 +33,14 @@ export class CSVParser {
       separator: options.separator || ',',
       skipEmptyLines: options.skipEmptyLines !== false,
       trim: options.trim !== false,
-      headers: options.headers !== false,
       maxRows: options.maxRows || null,
       encoding: options.encoding || 'utf8',
       ...options
     };
+
+    if (options.headers !== undefined) {
+      this.options.headers = options.headers;
+    }
     this.logger = logger;
   }
 
@@ -63,7 +66,7 @@ export class CSVParser {
       const csvStream = csv({
         separator: parseOptions.separator,
         skipLines: parseOptions.skipLines || 0,
-        headers: parseOptions.headers,
+        headers: parseOptions.headers !== undefined ? parseOptions.headers : undefined,
         mapValues: ({ value }) => parseOptions.trim ? value.trim() : value
       });
 
@@ -168,7 +171,7 @@ export class CSVParser {
           .pipe(csv({
             separator: parseOptions.separator,
             skipLines: parseOptions.skipLines || 0,
-            headers: parseOptions.headers,
+            headers: parseOptions.headers !== undefined ? parseOptions.headers : undefined,
             mapValues: ({ value }) => parseOptions.trim ? value.trim() : value
           }))
           .on('data', (row) => {

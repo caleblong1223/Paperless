@@ -9,6 +9,8 @@ import { BarcodeGenerator } from '../utils/barcodeGenerator.js';
 
 const logger = manufacturingLogger;
 
+const ORDER_NUMBER_REGEX = /^MO-(\d{4})-(\d{4})$/;
+
 /**
  * Manufacturing Order Service Error
  */
@@ -31,6 +33,57 @@ class ManufacturingOrderService {
   }
 
   /**
+   * Generate next sequential manufacturing order number for the current year
+   * Format: MO-YYYY-#### (zero-padded sequence)
+   * @param {number} yearOverride - Optional year override for historical data
+   */
+  async generateNextOrderNumber(yearOverride = null) {
+    const year = yearOverride || new Date().getFullYear();
+
+    // If the database is not connected (development mode), fall back to simple timestamp-based number
+    if (!databaseManager.getPool()) {
+      const fallbackSequence = String(new Date().getTime()).slice(-4);
+      return `MO-${year}-${fallbackSequence}`;
+    }
+
+    const regexPattern = `^MO-${year}-[0-9]{4}$`;
+    const query = `
+      SELECT order_number 
+      FROM manufacturing_orders 
+      WHERE order_number ~ $1
+      ORDER BY order_number DESC
+      LIMIT 1
+    `;
+
+    const result = await databaseManager.query(query, [regexPattern]);
+
+    if (result.rows.length === 0) {
+      return `MO-${year}-0001`;
+    }
+
+    const latestOrderNumber = result.rows[0].order_number;
+    const match = latestOrderNumber.match(ORDER_NUMBER_REGEX);
+    const nextSequence = match ? parseInt(match[2], 10) + 1 : 1;
+    return `MO-${year}-${String(nextSequence).padStart(4, '0')}`;
+  }
+
+  async getNextOrderNumber(yearOverride = null) {
+    return this.generateNextOrderNumber(yearOverride);
+  }
+
+  /**
+   * Normalize and validate manufacturing order number
+   * Generates a new sequence when order number is missing or invalid
+   */
+  async normalizeOrderNumber(orderNumber) {
+    const trimmed = typeof orderNumber === 'string' ? orderNumber.trim().toUpperCase() : '';
+    if (ORDER_NUMBER_REGEX.test(trimmed)) {
+      return trimmed;
+    }
+    return await this.generateNextOrderNumber();
+  }
+
+  /**
    * Create a new manufacturing order
    * @param {Object} moData - Manufacturing order data
    * @returns {Promise<Object>} Created manufacturing order
@@ -45,19 +98,37 @@ class ManufacturingOrderService {
         frame_type = null,
         backsheet_type = null,
         year_code = null,
-        notes = null
+        notes = null,
+        status = 'DRAFT'
       } = moData;
 
       // Validate required fields
-      if (!order_number || !panel_type || !target_quantity || !created_by) {
+      if (!panel_type || !target_quantity || !created_by) {
         throw new MOServiceError('Missing required fields', 'VALIDATION_ERROR');
+      }
+
+      const normalizedOrderNumber = await this.normalizeOrderNumber(order_number);
+      let finalOrderNumber = normalizedOrderNumber;
+
+      // Attempt to resolve duplicates when the database is available
+      if (databaseManager.getPool()) {
+        let attempts = 0;
+        let existing = await this.getManufacturingOrderByNumber(finalOrderNumber);
+        while (existing) {
+          attempts += 1;
+          if (attempts > 5) {
+            throw new MOServiceError('Unable to generate unique manufacturing order number', 'DUPLICATE_ORDER_NUMBER');
+          }
+          finalOrderNumber = await this.generateNextOrderNumber();
+          existing = await this.getManufacturingOrderByNumber(finalOrderNumber);
+        }
       }
 
       // Development fallback: return mock data when database is not available
       if (!databaseManager.getPool()) {
         const mockMO = {
           id: Math.floor(Math.random() * 10000) + 1000,
-          order_number,
+          order_number: finalOrderNumber,
           panel_type,
           target_quantity: parseInt(target_quantity),
           completed_quantity: 0,
@@ -66,12 +137,12 @@ class ManufacturingOrderService {
           backsheet_type,
           year_code,
           notes,
-          status: 'DRAFT',
+          status,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
         
-        logger.info('Manufacturing order created (dev mode)', { moId: mockMO.id, orderNumber: order_number });
+        logger.info('Manufacturing order created (dev mode)', { moId: mockMO.id, orderNumber: finalOrderNumber });
         return mockMO;
       }
 
@@ -79,25 +150,26 @@ class ManufacturingOrderService {
         INSERT INTO manufacturing_orders (
           order_number, panel_type, target_quantity, created_by, 
           frame_type, backsheet_type, year_code, notes, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'DRAFT')
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING *
       `;
 
       const values = [
-        order_number, 
+        finalOrderNumber, 
         panel_type, 
         target_quantity, 
         created_by, 
         frame_type,
         backsheet_type,
         year_code,
-        notes
+        notes,
+        status
       ];
       const result = await databaseManager.query(query, values);
 
       logger.info('Manufacturing order created', { 
         moId: result.rows[0].id, 
-        orderNumber: order_number,
+        orderNumber: finalOrderNumber,
         frameType: frame_type,
         backsheetType: backsheet_type,
         yearCode: year_code
@@ -197,9 +269,20 @@ class ManufacturingOrderService {
 
       // Apply filters
       if (filters.status) {
-        query += ` AND status = $${paramCount}`;
-        values.push(filters.status);
-        paramCount++;
+        const statusList = String(filters.status)
+          .split(',')
+          .map((status) => status.trim().toUpperCase())
+          .filter((status) => status.length > 0);
+
+        if (statusList.length === 1) {
+          query += ` AND status = $${paramCount}`;
+          values.push(statusList[0]);
+          paramCount++;
+        } else if (statusList.length > 1) {
+          query += ` AND status = ANY($${paramCount}::mo_status_type[])`;
+          values.push(statusList);
+          paramCount++;
+        }
       }
 
       if (filters.panel_type) {

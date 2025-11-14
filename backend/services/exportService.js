@@ -4,7 +4,6 @@
 
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import createCsvWriter from 'csv-writer';
 // Defer heavy deps until needed to keep CSV exports working without them installed
 let XLSXModule = null;
@@ -41,13 +40,12 @@ import fbPanelReportingService from './fbPanelReportingService.js';
 import productionMetricsService from './productionMetricsService.js';
 import chartGenerationService from './chartGenerationService.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const resolvedDirname = path.resolve(process.cwd(), 'backend/services');
 
 class ExportService {
   constructor() {
     this.logger = manufacturingLogger;
-    this.exportDir = path.join(__dirname, '../exports');
+    this.exportDir = path.join(resolvedDirname, '../exports');
     this.ensureExportDirectory();
   }
 
@@ -1078,10 +1076,15 @@ class ExportService {
     // Write Excel file with ExcelJS
     await workbook.xlsx.writeFile(filepath);
 
+    const meta = {
+      moCount: moData?.data.length || 0,
+      panelCount: panelData?.data.length || 0,
+      totalRecords: (moData?.data.length || 0) + (panelData?.data.length || 0)
+    };
+
     this.logger.info('Comprehensive report exported to Excel', {
       filename,
-      moCount: moData?.data.length || 0,
-      panelCount: panelData?.data.length || 0
+      ...meta
     });
 
     return {
@@ -1089,7 +1092,8 @@ class ExportService {
       filename,
       filepath,
       format: 'Excel',
-      generatedAt: new Date().toISOString()
+      generatedAt: new Date().toISOString(),
+      meta
     };
   }
 
@@ -1102,9 +1106,124 @@ class ExportService {
    * @returns {Object} Export result
    */
   async exportComprehensiveReportToPDF(filters, options, filename, filepath) {
-    // Implementation for comprehensive PDF report
-    // This would combine multiple data sources into a single PDF
-    throw new Error('Comprehensive PDF export not yet implemented');
+    const { includeMOData = true, includePanelData = true, includeMetrics = true } = options;
+
+    const [moData, panelData, metrics] = await Promise.all([
+      includeMOData ? historicalDataService.getHistoricalManufacturingOrders(filters, { page: 1, limit: 10000 }) : null,
+      includePanelData ? historicalDataService.getHistoricalPanels(filters, { page: 1, limit: 50000 }) : null,
+      includeMetrics ? productionMetricsService.calculateProductionMetrics(filters) : null
+    ]);
+
+    const { jsPDF, autoTable } = await ensurePDFDeps();
+    const doc = new jsPDF();
+    let yPosition = 40;
+
+    doc.setFontSize(18);
+    doc.text('Comprehensive Production Report', 20, yPosition);
+    yPosition += 20;
+
+    doc.setFontSize(11);
+    const period = `${this.formatDate(filters.dateFrom)} to ${this.formatDate(filters.dateTo)}`;
+    doc.text(`Report Period: ${period}`, 20, yPosition);
+    yPosition += 14;
+    doc.text(`Generated: ${new Date().toLocaleString()}`, 20, yPosition);
+    yPosition += 20;
+
+    if (metrics) {
+      doc.setFontSize(14);
+      doc.text('Executive Summary', 20, yPosition);
+      yPosition += 12;
+
+      const summaryRows = [
+        ['Total Manufacturing Orders', moData?.data.length || 0],
+        ['Total Panels', panelData?.data.length || 0],
+        ['Completed Panels', metrics.production?.completed_panels ?? 0],
+        ['Failed Panels', metrics.production?.failed_panels ?? 0],
+        ['OEE', `${metrics.derived?.kpis?.oee ?? 0}%`],
+        ['First Pass Yield', `${metrics.derived?.kpis?.firstPassYield ?? 0}%`]
+      ];
+
+      autoTable(doc, {
+        head: [['Metric', 'Value']],
+        body: summaryRows,
+        startY: yPosition,
+        theme: 'striped',
+        headStyles: { fillColor: [0, 112, 192] }
+      });
+      yPosition = doc.lastAutoTable.finalY + 15;
+    }
+
+    if (moData && moData.data.length > 0) {
+      doc.setFontSize(14);
+      doc.text('Manufacturing Orders', 20, yPosition);
+      yPosition += 10;
+
+      const moRows = moData.data.slice(0, 100).map(mo => [
+        mo.order_number,
+        mo.panel_type,
+        mo.status,
+        mo.customer_name,
+        this.formatDate(mo.created_at),
+        this.formatDate(mo.completed_at)
+      ]);
+
+      autoTable(doc, {
+        head: [['Order #', 'Panel Type', 'Status', 'Customer', 'Created', 'Completed']],
+        body: moRows,
+        startY: yPosition,
+        theme: 'grid',
+        styles: { fontSize: 8 }
+      });
+      yPosition = doc.lastAutoTable.finalY + 15;
+    }
+
+    if (panelData && panelData.data.length > 0) {
+      doc.addPage();
+      yPosition = 40;
+      doc.setFontSize(14);
+      doc.text('Panel Overview', 20, yPosition);
+      yPosition += 10;
+
+      const panelRows = panelData.data.slice(0, 100).map(panel => [
+        panel.barcode,
+        panel.panel_type,
+        panel.status,
+        panel.order_number,
+        this.formatDate(panel.created_at),
+        this.formatDate(panel.completed_at)
+      ]);
+
+      autoTable(doc, {
+        head: [['Barcode', 'Type', 'Status', 'MO', 'Created', 'Completed']],
+        body: panelRows,
+        startY: yPosition,
+        theme: 'grid',
+        styles: { fontSize: 8 }
+      });
+    }
+
+    const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
+    fs.writeFileSync(filepath, pdfBuffer);
+
+    const meta = {
+      moCount: moData?.data.length || 0,
+      panelCount: panelData?.data.length || 0,
+      totalRecords: (moData?.data.length || 0) + (panelData?.data.length || 0)
+    };
+
+    this.logger.info('Comprehensive report exported to PDF', {
+      filename,
+      ...meta
+    });
+
+    return {
+      success: true,
+      filename,
+      filepath,
+      format: 'PDF',
+      generatedAt: new Date().toISOString(),
+      meta
+    };
   }
 
   /**

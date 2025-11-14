@@ -151,7 +151,14 @@ class AuthHealthService {
   async checkRedisHealth() {
     try {
       const startTime = Date.now();
-      const redis = getRedisClient();
+      const redis = await getRedisClient();
+      if (!redis) {
+        return {
+          status: this.healthLevels.CRITICAL,
+          message: 'Redis client unavailable',
+          timestamp: new Date().toISOString()
+        };
+      }
       
       // Test basic connectivity
       await redis.ping();
@@ -538,168 +545,26 @@ class AuthHealthService {
       if (result.status === this.healthLevels.CRITICAL) {
         recommendations.push(`Critical issue in ${checkName}: ${result.message}`);
       } else if (result.status === this.healthLevels.UNHEALTHY) {
-        recommendations.push(`Unhealthy ${checkName}: ${result.message}`);
+        recommendations.push(`Significant degradation in ${checkName}: ${result.message}`);
       } else if (result.status === this.healthLevels.DEGRADED) {
-        recommendations.push(`Degraded ${checkName}: ${result.message}`);
+        recommendations.push(`Monitor ${checkName} for potential issues: ${result.message}`);
       }
     }
-    
-    // Performance recommendations
-    const slowChecks = Object.entries(healthResults).filter(([, result]) => 
-      result.responseTime && result.responseTime > this.healthThresholds.responseTime.warning
-    );
-    
-    if (slowChecks.length > 0) {
-      recommendations.push(`Performance issues detected in: ${slowChecks.map(([name]) => name).join(', ')}`);
+
+    if (
+      overallHealth === this.healthLevels.DEGRADED &&
+      !recommendations.some(rec => rec.includes('Monitor'))
+    ) {
+      recommendations.push('System experiencing minor degradation - increase monitoring cadence');
     }
-    
+
     if (recommendations.length === 0) {
-      recommendations.push('All systems operating normally');
+      recommendations.push('System operating within healthy parameters');
     }
-    
+
     return recommendations;
-  }
-
-  /**
-   * Parse Redis info output
-   */
-  parseRedisInfo(info) {
-    const lines = info.split('\r\n');
-    const result = {};
-    
-    for (const line of lines) {
-      if (line.includes(':')) {
-        const [key, value] = line.split(':');
-        result[key] = value;
-      }
-    }
-    
-    return result;
-  }
-
-  /**
-   * Get detailed health status for specific component
-   */
-  async getComponentHealth(componentName) {
-    if (!this.healthChecks[componentName]) {
-      throw new Error(`Unknown health check component: ${componentName}`);
-    }
-    
-    return await this.healthChecks[componentName]();
-  }
-
-  /**
-   * Get health history
-   */
-  async getHealthHistory(limit = 10) {
-    try {
-      const redis = getRedisClient();
-      const historyKey = generateRedisKey(REDIS_KEYS.CACHE, 'health_history');
-      
-      const history = await redis.lrange(historyKey, 0, limit - 1);
-      return history.map(item => JSON.parse(item));
-      
-    } catch (error) {
-      manufacturingLogger.error('Failed to get health history', {
-        error: error.message,
-        category: 'auth_health'
-      });
-      return [];
-    }
-  }
-
-  /**
-   * Store health check result in history
-   */
-  async storeHealthResult(healthResult) {
-    try {
-      const redis = getRedisClient();
-      const historyKey = generateRedisKey(REDIS_KEYS.CACHE, 'health_history');
-      
-      // Add to list (keep only last 100 results)
-      await redis.lpush(historyKey, JSON.stringify(healthResult));
-      await redis.ltrim(historyKey, 0, 99);
-      
-      // Set expiration (24 hours)
-      await redis.expire(historyKey, 24 * 60 * 60);
-      
-    } catch (error) {
-      manufacturingLogger.error('Failed to store health result', {
-        error: error.message,
-        category: 'auth_health'
-      });
-    }
-  }
-
-  /**
-   * Get health metrics summary
-   */
-  async getHealthMetrics(timeRange = '24h') {
-    try {
-      const history = await this.getHealthHistory(100);
-      const now = Date.now();
-      
-      let startTime;
-      switch (timeRange) {
-        case '1h':
-          startTime = now - (60 * 60 * 1000);
-          break;
-        case '24h':
-          startTime = now - (24 * 60 * 60 * 1000);
-          break;
-        case '7d':
-          startTime = now - (7 * 24 * 60 * 60 * 1000);
-          break;
-        default:
-          startTime = now - (24 * 60 * 60 * 1000);
-      }
-      
-      const recentChecks = history.filter(check => 
-        new Date(check.timestamp).getTime() > startTime
-      );
-      
-      if (recentChecks.length === 0) {
-        return {
-          timeRange,
-          totalChecks: 0,
-          averageResponseTime: 0,
-          availability: 0,
-          statusBreakdown: {}
-        };
-      }
-      
-      const totalChecks = recentChecks.length;
-      const averageResponseTime = recentChecks.reduce((sum, check) => 
-        sum + (check.responseTime || 0), 0
-      ) / totalChecks;
-      
-      const availability = recentChecks.filter(check => 
-        check.status === this.healthLevels.HEALTHY
-      ).length / totalChecks;
-      
-      const statusBreakdown = {};
-      for (const check of recentChecks) {
-        statusBreakdown[check.status] = (statusBreakdown[check.status] || 0) + 1;
-      }
-      
-      return {
-        timeRange,
-        totalChecks,
-        averageResponseTime: Math.round(averageResponseTime),
-        availability: Math.round(availability * 100) / 100,
-        statusBreakdown
-      };
-      
-    } catch (error) {
-      manufacturingLogger.error('Failed to get health metrics', {
-        error: error.message,
-        category: 'auth_health'
-      });
-      return null;
-    }
   }
 }
 
-// Export singleton instance
 export const authHealthService = new AuthHealthService();
 export default authHealthService;

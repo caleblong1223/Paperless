@@ -1,7 +1,14 @@
 // Provide minimal navigator.serviceWorker mock before importing service
 (global as any).navigator = (global as any).navigator || {}
-;(global as any).navigator.serviceWorker = (global as any).navigator.serviceWorker || {
-  addEventListener: () => {}
+const navigatorRef = (global as any).navigator;
+if (!navigatorRef.serviceWorker) {
+  Object.defineProperty(navigatorRef, 'serviceWorker', {
+    configurable: true,
+    writable: true,
+    value: {
+      addEventListener: jest.fn()
+    }
+  });
 }
 
 import { backgroundSyncService } from '../BackgroundSyncService'

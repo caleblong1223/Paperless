@@ -11,6 +11,7 @@ import { authenticateToken, authorizeRole } from '../../middleware/auth.js';
 
 // Mock the services
 jest.mock('../../services/templateManagementService.js', () => ({
+  __esModule: true,
   templateManagementService: {
     getCategories: jest.fn(),
     createCategory: jest.fn(),
@@ -27,6 +28,7 @@ jest.mock('../../services/templateManagementService.js', () => ({
 }));
 
 jest.mock('../../services/printerManagementService.js', () => ({
+  __esModule: true,
   printerManagementService: {
     getPrinterTypes: jest.fn(),
     getPrinterConfigurations: jest.fn(),
@@ -42,21 +44,25 @@ jest.mock('../../services/printerManagementService.js', () => ({
 }));
 
 jest.mock('../../services/printerService.js', () => ({
+  __esModule: true,
   printerService: {
-    getPrinters: jest.fn(),
+    initialize: jest.fn(),
+    getAllPrinters: jest.fn(),
+    getPrinter: jest.fn(),
     registerPrinter: jest.fn(),
+    updatePrinterStatus: jest.fn(),
+    checkPrinterConnectivity: jest.fn(),
+    getPrintQueueStatus: jest.fn(),
     addPrintJob: jest.fn(),
+    getPrintJob: jest.fn(),
     getPrintJobs: jest.fn(),
-    getPrintJobById: jest.fn(),
     cancelPrintJob: jest.fn(),
-    getPrintQueue: jest.fn(),
-    clearPrintQueue: jest.fn(),
-    getPrinterStatus: jest.fn(),
     getPrinterStatistics: jest.fn()
   }
 }));
 
 jest.mock('../../services/zplGeneratorService.js', () => ({
+  __esModule: true,
   zplGeneratorService: {
     generatePanelLabelZPL: jest.fn(),
     generatePalletSheetZPL: jest.fn(),
@@ -67,6 +73,11 @@ jest.mock('../../services/zplGeneratorService.js', () => ({
     removeTemplate: jest.fn()
   }
 }));
+
+const { templateManagementService: mockTemplateManagementService } = jest.requireMock('../../services/templateManagementService.js');
+const { printerManagementService: mockPrinterManagementService } = jest.requireMock('../../services/printerManagementService.js');
+const { printerService: mockPrinterService } = jest.requireMock('../../services/printerService.js');
+const { zplGeneratorService: mockZplGeneratorService } = jest.requireMock('../../services/zplGeneratorService.js');
 
 // Mock the logger
 jest.mock('../../middleware/logger.js', () => ({
@@ -79,13 +90,22 @@ jest.mock('../../middleware/logger.js', () => ({
 }));
 
 // Mock authentication middleware
-jest.mock('../../middleware/auth.js', () => ({
-  authenticateToken: jest.fn((req, res, next) => {
+jest.mock('../../middleware/auth.js', () => {
+  const authenticateToken = (req, res, next) => {
     req.user = { id: 'test-user-id', role: 'QC_MANAGER' };
     next();
-  }),
-  authorizeRole: jest.fn(() => (req, res, next) => next())
-}));
+  };
+  
+  const authorizeRole = (...allowedRoles) => {
+    return (req, res, next) => next();
+  };
+  
+  return {
+    __esModule: true,
+    authenticateToken,
+    authorizeRole
+  };
+});
 
 describe('Label Printing Controller Integration Tests', () => {
   let app;
@@ -215,7 +235,222 @@ describe('Label Printing Controller Integration Tests', () => {
       (req, res) => labelPrintingController.resolvePrinterAlert(req, res)
     );
 
+    app.get('/api/v1/label-printing/queue',
+      authenticateToken,
+      authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+      (req, res) => labelPrintingController.getPrintQueue(req, res)
+    );
+
+    app.get('/api/v1/label-printing/jobs',
+      authenticateToken,
+      authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+      (req, res) => labelPrintingController.listPrintJobs(req, res)
+    );
+
+    app.post('/api/v1/label-printing/jobs',
+      authenticateToken,
+      authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+      (req, res) => labelPrintingController.addPrintJob(req, res)
+    );
+
+    app.get('/api/v1/label-printing/jobs/:id',
+      authenticateToken,
+      authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+      (req, res) => labelPrintingController.getPrintJob(req, res)
+    );
+
+    app.delete('/api/v1/label-printing/jobs/:id',
+      authenticateToken,
+      authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+      (req, res) => labelPrintingController.cancelPrintJob(req, res)
+    );
+
+    app.get('/api/v1/label-printing/statistics',
+      authenticateToken,
+      authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+      (req, res) => labelPrintingController.getPrinterStatistics(req, res)
+    );
+
     jest.clearAllMocks();
+  });
+
+  describe('Print Jobs', () => {
+    test('GET /api/v1/label-printing/queue should return queue status', async () => {
+      const queueStatus = {
+        totalJobs: 3,
+        pendingJobs: 1,
+        printingJobs: 1,
+        failedJobs: 1,
+        isProcessing: true
+      };
+      mockPrinterService.getPrintQueueStatus.mockResolvedValue(queueStatus);
+
+      const response = await request(app)
+        .get('/api/v1/label-printing/queue')
+        .expect(200);
+
+      expect(mockPrinterService.getPrintQueueStatus).toHaveBeenCalledTimes(1);
+      expect(response.body).toEqual({
+        success: true,
+        data: queueStatus
+      });
+    });
+
+    test('GET /api/v1/label-printing/jobs should return list with pagination', async () => {
+      const mockJobs = [
+        {
+          id: 'job_1',
+          type: 'panel',
+          printerId: 'zebra-1',
+          priority: 'high',
+          status: 'completed',
+          data: { description: 'Panel labels' },
+          metadata: {},
+          createdAt: new Date().toISOString(),
+          events: []
+        }
+      ];
+      const pagination = { total: 1, limit: 25, offset: 0 };
+
+      mockPrinterService.getPrintJobs.mockResolvedValue({
+        jobs: mockJobs,
+        pagination
+      });
+
+      const response = await request(app)
+        .get('/api/v1/label-printing/jobs?status=completed&limit=25')
+        .expect(200);
+
+      expect(mockPrinterService.getPrintJobs).toHaveBeenCalledWith({
+        status: 'completed',
+        printerId: undefined,
+        type: undefined,
+        limit: '25',
+        offset: undefined,
+        order: undefined,
+        startDate: undefined,
+        endDate: undefined
+      });
+      expect(response.body.success).toBe(true);
+      expect(response.body.pagination).toEqual(pagination);
+      expect(response.body.data[0].id).toBe('job_1');
+    });
+
+    test('GET /api/v1/label-printing/jobs/:id should return job with events', async () => {
+      const job = {
+        id: 'job_123',
+        type: 'pallet',
+        printerId: 'hp-laser',
+        priority: 'medium',
+        status: 'printing',
+        data: { description: 'Pallet sheet' },
+        events: [
+          { type: 'queued', payload: {}, error: null, createdAt: new Date().toISOString() },
+          { type: 'printing', payload: {}, error: null, createdAt: new Date().toISOString() }
+        ],
+        createdAt: new Date().toISOString(),
+        startedAt: new Date().toISOString(),
+        completedAt: null,
+        retryCount: 0
+      };
+      mockPrinterService.getPrintJob.mockResolvedValue(job);
+
+      const response = await request(app)
+        .get('/api/v1/label-printing/jobs/job_123')
+        .expect(200);
+
+      expect(mockPrinterService.getPrintJob).toHaveBeenCalledWith('job_123');
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.id).toBe('job_123');
+      expect(response.body.data.events?.length).toBe(2);
+    });
+
+    test('POST /api/v1/label-printing/jobs should create job and return persisted data', async () => {
+      const newJob = {
+        id: 'job_new',
+        type: 'panel',
+        printerId: 'zebra-1',
+        priority: 'high',
+        status: 'queued',
+        data: { description: 'Panel labels' },
+        createdAt: new Date().toISOString()
+      };
+
+      mockPrinterService.addPrintJob.mockResolvedValue(newJob);
+      mockPrinterService.getPrintJob.mockResolvedValue({
+        ...newJob,
+        events: [{ type: 'created', payload: {}, error: null, createdAt: new Date().toISOString() }]
+      });
+
+      const requestBody = {
+        type: 'panel',
+        printerId: 'zebra-1',
+        priority: 'high',
+        data: { description: 'Panel labels' }
+      };
+
+      const response = await request(app)
+        .post('/api/v1/label-printing/jobs')
+        .send(requestBody)
+        .expect(201);
+
+      expect(mockPrinterService.addPrintJob).toHaveBeenCalledTimes(1);
+      expect(mockPrinterService.getPrintJob).toHaveBeenCalledWith('job_new');
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.id).toBe('job_new');
+      expect(response.body.data.events?.length).toBe(1);
+    });
+
+    test('DELETE /api/v1/label-printing/jobs/:id should cancel job', async () => {
+      const cancelledJob = {
+        id: 'job_cancel',
+        type: 'panel',
+        printerId: 'zebra-1',
+        status: 'cancelled',
+        data: {},
+        events: [],
+        createdAt: new Date().toISOString(),
+        completedAt: new Date().toISOString()
+      };
+      mockPrinterService.cancelPrintJob.mockResolvedValue(cancelledJob);
+
+      const response = await request(app)
+        .delete('/api/v1/label-printing/jobs/job_cancel')
+        .expect(200);
+
+      expect(mockPrinterService.cancelPrintJob).toHaveBeenCalledWith('job_cancel');
+      expect(response.body.success).toBe(true);
+      expect(response.body.message).toBe('Print job cancelled successfully');
+    });
+
+    test('GET /api/v1/label-printing/statistics should return printer statistics', async () => {
+      const stats = {
+        totalPrinters: 3,
+        onlinePrinters: 2,
+        offlinePrinters: 1,
+        errorPrinters: 0,
+        totalJobs: 120,
+        successfulJobs: 115,
+        queueStatus: {
+          totalJobs: 4,
+          pendingJobs: 2,
+          printingJobs: 1,
+          failedJobs: 1,
+          isProcessing: true
+        }
+      };
+      mockPrinterService.getPrinterStatistics.mockResolvedValue(stats);
+
+      const response = await request(app)
+        .get('/api/v1/label-printing/statistics')
+        .expect(200);
+
+      expect(mockPrinterService.getPrinterStatistics).toHaveBeenCalledTimes(1);
+      expect(response.body).toEqual({
+        success: true,
+        data: stats
+      });
+    });
   });
 
   afterEach(() => {
@@ -228,8 +463,7 @@ describe('Label Printing Controller Integration Tests', () => {
         { id: 1, name: 'Panel Labels', description: 'Templates for panel labels' }
       ];
 
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.getCategories.mockResolvedValue({
+      mockTemplateManagementService.getCategories.mockResolvedValue({
         success: true,
         data: mockCategories
       });
@@ -251,8 +485,7 @@ describe('Label Printing Controller Integration Tests', () => {
       };
       const mockResult = { id: 1, ...categoryData };
 
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.createCategory.mockResolvedValue({
+      mockTemplateManagementService.createCategory.mockResolvedValue({
         success: true,
         data: mockResult
       });
@@ -265,7 +498,7 @@ describe('Label Printing Controller Integration Tests', () => {
       expect(response.body).toEqual({
         success: true,
         data: mockResult,
-        message: 'Template category created successfully'
+      message: 'Category created successfully'
       });
     });
   });
@@ -276,8 +509,7 @@ describe('Label Printing Controller Integration Tests', () => {
         { id: 1, name: 'Panel Template', template_type: 'ZPL' }
       ];
 
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.getTemplates.mockResolvedValue({
+      mockTemplateManagementService.getTemplates.mockResolvedValue({
         success: true,
         data: mockTemplates
       });
@@ -308,8 +540,13 @@ describe('Label Printing Controller Integration Tests', () => {
       };
       const mockResult = { id: 1, name: templateData.name };
 
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.createTemplate.mockResolvedValue({
+    mockTemplateManagementService.validateTemplate.mockResolvedValue({
+      isValid: true,
+      errors: [],
+      warnings: []
+    });
+
+      mockTemplateManagementService.createTemplate.mockResolvedValue({
         success: true,
         data: mockResult
       });
@@ -322,7 +559,8 @@ describe('Label Printing Controller Integration Tests', () => {
       expect(response.body).toEqual({
         success: true,
         data: mockResult,
-        message: 'Template created successfully'
+      message: 'Template created successfully',
+      warnings: []
       });
     });
 
@@ -336,8 +574,7 @@ describe('Label Printing Controller Integration Tests', () => {
         versions: []
       };
 
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.getTemplateById.mockResolvedValue({
+      mockTemplateManagementService.getTemplateById.mockResolvedValue({
         success: true,
         data: mockTemplate
       });
@@ -357,8 +594,7 @@ describe('Label Printing Controller Integration Tests', () => {
       const updateData = { name: 'Updated Template', is_active: false };
       const mockResult = { id: templateId, ...updateData };
 
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.updateTemplate.mockResolvedValue({
+      mockTemplateManagementService.updateTemplate.mockResolvedValue({
         success: true,
         data: mockResult
       });
@@ -386,8 +622,7 @@ describe('Label Printing Controller Integration Tests', () => {
         warnings: []
       };
 
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.validateTemplate.mockResolvedValue(mockResult);
+      mockTemplateManagementService.validateTemplate.mockResolvedValue(mockResult);
 
       const response = await request(app)
         .post('/api/v1/label-printing/validate-template')
@@ -407,8 +642,7 @@ describe('Label Printing Controller Integration Tests', () => {
         { id: 1, name: 'Zebra ZT410', connection_type: 'NETWORK' }
       ];
 
-      const { printerManagementService } = await import('../../services/printerManagementService.js');
-      printerManagementService.getPrinterTypes.mockResolvedValue({
+      mockPrinterManagementService.getPrinterTypes.mockResolvedValue({
         success: true,
         data: mockTypes
       });
@@ -433,8 +667,7 @@ describe('Label Printing Controller Integration Tests', () => {
         }
       ];
 
-      const { printerManagementService } = await import('../../services/printerManagementService.js');
-      printerManagementService.getPrinterConfigurations.mockResolvedValue({
+      mockPrinterManagementService.getPrinterConfigurations.mockResolvedValue({
         success: true,
         data: mockConfigs
       });
@@ -460,8 +693,7 @@ describe('Label Printing Controller Integration Tests', () => {
       };
       const mockResult = { id: 1, name: configData.name };
 
-      const { printerManagementService } = await import('../../services/printerManagementService.js');
-      printerManagementService.createPrinterConfiguration.mockResolvedValue({
+      mockPrinterManagementService.createPrinterConfiguration.mockResolvedValue({
         success: true,
         data: mockResult
       });
@@ -489,8 +721,7 @@ describe('Label Printing Controller Integration Tests', () => {
         recent_maintenance: []
       };
 
-      const { printerManagementService } = await import('../../services/printerManagementService.js');
-      printerManagementService.getPrinterConfigurationById.mockResolvedValue({
+      mockPrinterManagementService.getPrinterConfigurationById.mockResolvedValue({
         success: true,
         data: mockConfig
       });
@@ -510,8 +741,7 @@ describe('Label Printing Controller Integration Tests', () => {
       const updateData = { name: 'Updated Printer', is_active: false };
       const mockResult = { id: configId, ...updateData };
 
-      const { printerManagementService } = await import('../../services/printerManagementService.js');
-      printerManagementService.updatePrinterConfiguration.mockResolvedValue({
+      mockPrinterManagementService.updatePrinterConfiguration.mockResolvedValue({
         success: true,
         data: mockResult
       });
@@ -537,8 +767,7 @@ describe('Label Printing Controller Integration Tests', () => {
         responseTime: 50
       };
 
-      const { printerManagementService } = await import('../../services/printerManagementService.js');
-      printerManagementService.testPrinterConnectivity.mockResolvedValue({
+      mockPrinterManagementService.testPrinterConnectivity.mockResolvedValue({
         success: true,
         data: mockResult
       });
@@ -565,8 +794,7 @@ describe('Label Printing Controller Integration Tests', () => {
         }
       ];
 
-      const { printerManagementService } = await import('../../services/printerManagementService.js');
-      printerManagementService.getPrinterUsageStats.mockResolvedValue({
+      mockPrinterManagementService.getPrinterUsageStats.mockResolvedValue({
         success: true,
         data: mockStats
       });
@@ -584,8 +812,7 @@ describe('Label Printing Controller Integration Tests', () => {
 
   describe('Error Handling', () => {
     test('should handle service errors gracefully', async () => {
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.getCategories.mockRejectedValue(new Error('Database error'));
+      mockTemplateManagementService.getCategories.mockRejectedValue(new Error('Database error'));
 
       const response = await request(app)
         .get('/api/v1/label-printing/categories')
@@ -595,15 +822,14 @@ describe('Label Printing Controller Integration Tests', () => {
         success: false,
         error: {
           code: 'GET_CATEGORIES_FAILED',
-          message: 'Failed to retrieve template categories',
+        message: 'Failed to retrieve categories',
           details: 'Database error'
         }
       });
     });
 
     test('should handle not found errors', async () => {
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.getTemplateById.mockResolvedValue({
+      mockTemplateManagementService.getTemplateById.mockResolvedValue({
         success: false,
         error: 'Template not found'
       });
@@ -622,10 +848,10 @@ describe('Label Printing Controller Integration Tests', () => {
     });
 
     test('should handle validation errors', async () => {
-      const { templateManagementService } = await import('../../services/templateManagementService.js');
-      templateManagementService.createTemplate.mockResolvedValue({
-        success: false,
-        error: 'Template name is required'
+    mockTemplateManagementService.validateTemplate.mockResolvedValue({
+      isValid: false,
+      errors: ['Template name is required'],
+      warnings: []
       });
 
       const response = await request(app)
@@ -636,8 +862,9 @@ describe('Label Printing Controller Integration Tests', () => {
       expect(response.body).toEqual({
         success: false,
         error: {
-          code: 'CREATE_TEMPLATE_FAILED',
-          message: 'Template name is required'
+        code: 'TEMPLATE_VALIDATION_FAILED',
+        message: 'Template validation failed',
+        details: ['Template name is required']
         }
       });
     });

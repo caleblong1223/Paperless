@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { encryptionService } from './encryptionService';
 
 // TypeScript interfaces for our database schema
 export interface InspectionData {
@@ -89,8 +90,32 @@ export interface StorageMetrics {
   lastCleanup: Date;
 }
 
+export interface RetentionArchiveRecord {
+  id: string;
+  recordType: 'inspection';
+  recordId: string;
+  archivedAt: Date;
+  rangeStart: Date;
+  rangeEnd: Date;
+  archiveFile: string;
+  archiveLocation?: string;
+  archiveChecksum: string;
+  archiveSize: number;
+}
+
+export interface RetentionArchiveMetadata {
+  archiveFile: string;
+  archiveLocation?: string;
+  archiveChecksum: string;
+  archiveSize: number;
+  rangeStart: Date;
+  rangeEnd: Date;
+}
+
 // Database class extending Dexie
 export class OfflineDatabase extends Dexie {
+  private static readonly SENSITIVE_INSPECTION_FIELDS = ['operatorId', 'criteria', 'notes'];
+
   // Table declarations
   inspections!: Table<InspectionData>;
   syncQueue!: Table<SyncQueue>;
@@ -98,6 +123,7 @@ export class OfflineDatabase extends Dexie {
   auditLogs!: Table<AuditLog>;
   userSessions!: Table<UserSession>;
   storageMetrics!: Table<StorageMetrics>;
+  retentionArchives!: Table<RetentionArchiveRecord>;
 
   constructor() {
     super('ManufacturingOfflineDB');
@@ -122,6 +148,17 @@ export class OfflineDatabase extends Dexie {
       auditLogs: 'id, action, tableName, recordId, userId, timestamp',
       userSessions: 'id, userId, startTime, isActive, lastActivity, syncStatus',
       storageMetrics: 'id, timestamp, totalSize, inspectionCount'
+    });
+
+    // Retention archive tracking
+    this.version(3).stores({
+      inspections: 'id, panelId, stationId, lineId, timestamp, syncStatus, version, createdAt',
+      syncQueue: 'id, status, priority, timestamp, [status+priority+timestamp]',
+      conflicts: 'id, tableName, recordId, resolution, createdAt, resolvedAt',
+      auditLogs: 'id, action, tableName, recordId, userId, timestamp',
+      userSessions: 'id, userId, startTime, isActive, lastActivity, syncStatus',
+      storageMetrics: 'id, timestamp, totalSize, inspectionCount',
+      retentionArchives: 'id, recordType, recordId, archivedAt, archiveFile'
     });
 
     // Add hooks for data validation and encryption
@@ -159,17 +196,7 @@ export class OfflineDatabase extends Dexie {
       obj.checksum = 'test-checksum';
     }
 
-    // Encrypt sensitive fields (skip in test environment)
-    if (obj.operatorId && typeof window !== 'undefined') {
-      try {
-        obj.encryptedFields = await this.encryptSensitiveData({
-          operatorId: obj.operatorId
-        });
-      } catch (error) {
-        // Skip encryption in test environment
-        console.log('Encryption skipped in test environment');
-      }
-    }
+    await this.applyInspectionEncryption(obj);
 
     return obj;
   }
@@ -181,6 +208,20 @@ export class OfflineDatabase extends Dexie {
     // Regenerate checksum
     const updatedObj = { ...obj, ...modifications };
     modifications.checksum = await this.generateChecksum(updatedObj);
+
+    const shouldEncrypt = OfflineDatabase.SENSITIVE_INSPECTION_FIELDS.some(field => field in modifications);
+    if (shouldEncrypt) {
+      const workingCopy = { ...obj, ...modifications };
+      await this.applyInspectionEncryption(workingCopy);
+      if (workingCopy.encryptedFields) {
+        modifications.encryptedFields = workingCopy.encryptedFields;
+      }
+      OfflineDatabase.SENSITIVE_INSPECTION_FIELDS.forEach(field => {
+        if (field in modifications) {
+          delete modifications[field];
+        }
+      });
+    }
 
     return modifications;
   }
@@ -223,10 +264,96 @@ export class OfflineDatabase extends Dexie {
     }
   }
 
-  private async encryptSensitiveData(data: any): Promise<string> {
-    // For now, return base64 encoded data
-    // In production, implement proper encryption using Web Crypto API
+  private async applyInspectionEncryption(target: any): Promise<void> {
+    if (!target) return;
+
+    const payload = this.extractSensitiveFields(target);
+    if (Object.keys(payload).length === 0) {
+      return;
+    }
+
+    if (this.canUseModernEncryption()) {
+      try {
+        const clone = { ...target };
+        const encrypted = await encryptionService.encryptFields(clone, OfflineDatabase.SENSITIVE_INSPECTION_FIELDS);
+        if (encrypted.encryptedFields) {
+          target.encryptedFields = encrypted.encryptedFields;
+        }
+      } catch (error) {
+        console.warn('Failed to apply modern encryption, falling back to legacy encoding', error);
+        target.encryptedFields = this.legacyEncodeSensitiveData(payload);
+      }
+    } else {
+      target.encryptedFields = this.legacyEncodeSensitiveData(payload);
+    }
+
+    OfflineDatabase.SENSITIVE_INSPECTION_FIELDS.forEach(field => {
+      if (field in target) {
+        delete target[field];
+      }
+    });
+  }
+
+  private async decryptInspectionRecord(record: InspectionData): Promise<InspectionData> {
+    if (!record) {
+      return record;
+    }
+
+    if (!record.encryptedFields) {
+      return { ...record };
+    }
+
+    const result: InspectionData = { ...record };
+
+    if (this.canUseModernEncryption()) {
+      try {
+        const decrypted = await encryptionService.decryptFields({ ...result }, OfflineDatabase.SENSITIVE_INSPECTION_FIELDS);
+        OfflineDatabase.SENSITIVE_INSPECTION_FIELDS.forEach(field => {
+          if (decrypted[field] !== undefined) {
+            (result as any)[field] = decrypted[field];
+          }
+        });
+        return result;
+      } catch (error) {
+        console.warn('Modern decryption failed, attempting legacy decode', error);
+      }
+    }
+
+    try {
+      const legacyPayload = this.legacyDecodeSensitiveData(record.encryptedFields);
+      OfflineDatabase.SENSITIVE_INSPECTION_FIELDS.forEach(field => {
+        if (legacyPayload[field] !== undefined) {
+          (result as any)[field] = legacyPayload[field];
+        }
+      });
+    } catch (error) {
+      console.warn('Failed to decode legacy encrypted inspection fields', error);
+    }
+
+    delete (result as any).encryptedFields;
+    return result;
+  }
+
+  private extractSensitiveFields(source: any): Record<string, any> {
+    const payload: Record<string, any> = {};
+    OfflineDatabase.SENSITIVE_INSPECTION_FIELDS.forEach(field => {
+      if (source && source[field] !== undefined && source[field] !== null) {
+        payload[field] = source[field];
+      }
+    });
+    return payload;
+  }
+
+  private legacyEncodeSensitiveData(data: Record<string, any>): string {
     return btoa(JSON.stringify(data));
+  }
+
+  private legacyDecodeSensitiveData(raw: string): Record<string, any> {
+    return JSON.parse(atob(raw));
+  }
+
+  private canUseModernEncryption(): boolean {
+    return typeof window !== 'undefined' && encryptionService.isEncryptionAvailable();
   }
 
   // Public methods for data operations
@@ -258,8 +385,9 @@ export class OfflineDatabase extends Dexie {
       throw new Error(`Inspection with id ${id} not found`);
     }
 
-    const newVersion = inspection.version + 1;
-    const updatedInspection = { ...inspection, ...updates, version: newVersion };
+    const decryptedInspection = await this.decryptInspectionRecord(inspection);
+    const newVersion = decryptedInspection.version + 1;
+    const updatedInspection = { ...decryptedInspection, ...updates, version: newVersion };
 
     await this.inspections.update(id, updatedInspection);
     
@@ -273,19 +401,24 @@ export class OfflineDatabase extends Dexie {
       throw new Error(`Inspection with id ${id} not found`);
     }
 
+    const decryptedInspection = await this.decryptInspectionRecord(inspection);
+
     await this.inspections.delete(id);
     
     // Add to sync queue
-    await this.addToSyncQueue('delete', 'inspections', id, inspection);
+    await this.addToSyncQueue('delete', 'inspections', id, decryptedInspection);
   }
 
   async getInspectionsByStation(stationId: number, limit: number = 100): Promise<InspectionData[]> {
-    return await this.inspections
+    const inspections = await this.inspections
       .where('stationId')
       .equals(stationId)
       .reverse()
-      .sortBy('timestamp')
-      .then(results => results.slice(0, limit));
+      .sortBy('timestamp');
+
+    const slice = inspections.slice(0, limit);
+    const decrypted = await Promise.all(slice.map(record => this.decryptInspectionRecord(record)));
+    return decrypted;
   }
 
   async getPendingSyncOperations(): Promise<SyncQueue[]> {
@@ -306,6 +439,76 @@ export class OfflineDatabase extends Dexie {
   async getNextPendingBatch(limit: number = 25): Promise<SyncQueue[]> {
     const items = await this.getPendingSyncOperations();
     return items.slice(0, Math.max(0, limit));
+  }
+
+  async getArchiveCandidates(beforeDate: Date, limit: number = 500): Promise<InspectionData[]> {
+    const collection = this.inspections
+      .where('timestamp')
+      .below(beforeDate)
+      .and(record => record.syncStatus === 'synced');
+
+    const rawRecords = limit > 0 ? await collection.limit(limit).toArray() : await collection.toArray();
+    if (rawRecords.length === 0) {
+      return [];
+    }
+
+    const ids = rawRecords.map(record => record.id);
+    const archivedEntries = ids.length
+      ? await this.retentionArchives.where('recordId').anyOf(ids).toArray()
+      : [];
+    const archivedIds = new Set(archivedEntries.map(entry => entry.recordId));
+
+    const unarchived = rawRecords.filter(record => !archivedIds.has(record.id));
+    if (unarchived.length === 0) {
+      return [];
+    }
+
+    const decrypted = await Promise.all(unarchived.map(record => this.decryptInspectionRecord(record)));
+    return decrypted.map(record => {
+      const copy = { ...record };
+      delete (copy as any).encryptedFields;
+      return copy;
+    });
+  }
+
+  async countArchiveCandidates(beforeDate: Date): Promise<number> {
+    const records = await this.getArchiveCandidates(beforeDate, 0);
+    return records.length;
+  }
+
+  async markRecordsArchived(records: InspectionData[], metadata: RetentionArchiveMetadata): Promise<void> {
+    if (!records.length) {
+      return;
+    }
+
+    const entries: RetentionArchiveRecord[] = records.map(record => ({
+      id: crypto.randomUUID(),
+      recordType: 'inspection',
+      recordId: record.id,
+      archivedAt: new Date(),
+      rangeStart: metadata.rangeStart,
+      rangeEnd: metadata.rangeEnd,
+      archiveFile: metadata.archiveFile,
+      archiveLocation: metadata.archiveLocation,
+      archiveChecksum: metadata.archiveChecksum,
+      archiveSize: metadata.archiveSize
+    }));
+
+    const ids = records.map(record => record.id);
+
+    await this.transaction('rw', this.retentionArchives, this.inspections, async () => {
+      await this.retentionArchives.bulkAdd(entries);
+      await this.inspections.bulkDelete(ids);
+    });
+  }
+
+  async getRetentionHistory(limit: number = 50): Promise<RetentionArchiveRecord[]> {
+    const entries = await this.retentionArchives
+      .orderBy('archivedAt')
+      .reverse()
+      .limit(limit)
+      .toArray();
+    return entries;
   }
 
   async addToSyncQueue(operation: SyncQueue['operation'], tableName: string, recordId: string, data: any, priority: SyncQueue['priority'] = 'medium'): Promise<string> {
@@ -410,13 +613,15 @@ export class OfflineDatabase extends Dexie {
     conflicts: ConflictRecord[];
     auditLogs: AuditLog[];
     userSessions: UserSession[];
+    retentionArchives: RetentionArchiveRecord[];
   }> {
-    const [inspections, syncQueue, conflicts, auditLogs, userSessions] = await Promise.all([
+    const [inspections, syncQueue, conflicts, auditLogs, userSessions, retentionArchives] = await Promise.all([
       this.inspections.toArray(),
       this.syncQueue.toArray(),
       this.conflicts.toArray(),
       this.auditLogs.toArray(),
-      this.userSessions.toArray()
+      this.userSessions.toArray(),
+      this.retentionArchives.toArray()
     ]);
 
     return {
@@ -426,7 +631,8 @@ export class OfflineDatabase extends Dexie {
       syncQueue,
       conflicts,
       auditLogs,
-      userSessions
+      userSessions,
+      retentionArchives
     };
   }
 
@@ -451,6 +657,9 @@ export class OfflineDatabase extends Dexie {
     }
     if (Array.isArray(payload.userSessions) && payload.userSessions.length) {
       await this.userSessions.bulkPut(payload.userSessions);
+    }
+    if (Array.isArray(payload.retentionArchives) && payload.retentionArchives.length) {
+      await this.retentionArchives.bulkPut(payload.retentionArchives);
     }
   }
 
@@ -487,29 +696,46 @@ export class OfflineDatabase extends Dexie {
     // Take only what we can safely remove (synced records)
     const toRemove = oldestSynced.slice(0, Math.min(toRemoveCount, oldestSynced.length));
     
-    if (toRemove.length > 0) {
-      const idsToRemove = toRemove.map(i => i.id);
-      await this.inspections.bulkDelete(idsToRemove);
-      
-      console.log(`Storage limit enforced: Removed ${toRemove.length} oldest synced inspection(s)`);
-      
-      // Log this action in audit logs
-      await this.auditLogs.add({
-        id: crypto.randomUUID(),
-        tableName: 'inspections',
-        operation: 'cleanup',
-        recordId: 'storage-limit',
-        changes: { 
-          removed: toRemove.length,
-          reason: 'storage_limit_enforcement',
-          maxPanels 
-        },
-        timestamp: new Date(),
-        userId: 'system'
-      });
+    if (toRemove.length === 0) {
+      return 0;
     }
 
-    return toRemove.length;
+    const deletable: string[] = [];
+    for (const record of toRemove) {
+      const archivedCount = await this.retentionArchives
+        .where('recordId')
+        .equals(record.id)
+        .count();
+      if (archivedCount > 0) {
+        deletable.push(record.id);
+      }
+    }
+
+    if (deletable.length === 0) {
+      console.warn('Storage limit enforcement: No archived inspections available for deletion. Please run the retention archival workflow before pruning.');
+      return 0;
+    }
+
+    await this.inspections.bulkDelete(deletable);
+    
+    console.log(`Storage limit enforced: Removed ${deletable.length} archived inspection(s)`);
+    
+    await this.auditLogs.add({
+      id: crypto.randomUUID(),
+      action: 'storage_limit_cleanup',
+      tableName: 'inspections',
+      recordId: 'storage-limit',
+      oldValue: null,
+      newValue: { 
+        removed: deletable.length,
+        reason: 'storage_limit_enforcement',
+        maxPanels 
+      },
+      timestamp: new Date(),
+      userId: 'system'
+    });
+
+    return deletable.length;
   }
 
   /**

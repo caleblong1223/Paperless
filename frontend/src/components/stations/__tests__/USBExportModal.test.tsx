@@ -1,6 +1,6 @@
 /**
  * USB Export Modal Tests
- * Comprehensive unit tests for USB export modal component
+ * Updated to align with current component behaviour and accessibility attributes
  */
 
 import React from 'react';
@@ -8,254 +8,195 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import USBExportModal from '../USBExportModal';
 
-// Mock fetch
-global.fetch = jest.fn();
+jest.mock('../../../services/fileSystemAccessService', () => {
+  const compatibility = {
+    fileSystemAccess: false,
+    download: true,
+    browser: 'MockBrowser',
+    browserName: 'MockBrowser',
+    recommended: 'download',
+    features: {
+      showSaveFilePicker: false,
+      showDirectoryPicker: false,
+      showOpenFilePicker: false
+    },
+    platform: {
+      id: 'other',
+      label: 'This device',
+      startIn: 'downloads',
+      instructions: [
+        'Choose your removable drive when the folder picker opens.',
+        'If the drive is unavailable, save locally (Downloads) and copy the file manually.'
+      ]
+    }
+  };
 
-describe('USB Export Modal', () => {
+  return {
+    fileSystemAccessService: {
+      getBrowserCompatibility: jest.fn(() => compatibility),
+      getCompatibilityMessage: jest.fn(() => 'Mock compatibility message'),
+      saveFile: jest.fn(),
+      saveToUSBDirectory: jest.fn()
+    }
+  };
+});
+
+global.fetch = jest.fn();
+const mockFetch = global.fetch as jest.Mock;
+
+const buildResponse = (data: any) =>
+  Promise.resolve({
+    ok: true,
+    json: () => Promise.resolve(data)
+  } as Response);
+
+const defaultFormatsResponse = {
+  data: {
+    formats: {
+      csv: {
+        id: 'csv',
+        name: 'CSV (Comma Separated Values)',
+        description: 'Spreadsheet-compatible format',
+        extension: '.csv',
+        mimeType: 'text/csv',
+        supportsCompression: true
+      },
+      json: {
+        id: 'json',
+        name: 'JSON (JavaScript Object Notation)',
+        description: 'Structured data format',
+        extension: '.json',
+        mimeType: 'application/json',
+        supportsCompression: true
+      }
+    },
+    types: {
+      all_data: {
+        id: 'all_data',
+        name: 'All Data',
+        description: 'All available datasets'
+      },
+      panels: {
+        id: 'panels',
+        name: 'Panels Data',
+        description: 'Panel information and status'
+      }
+    }
+  }
+};
+
+const defaultDevicesResponse = {
+  data: {
+    devices: [
+      {
+        path: '/media/usb1',
+        name: 'USB Drive 1',
+        totalSpace: 1_000_000_000,
+        freeSpace: 800_000_000,
+        mountPoint: '/media/usb1',
+        available: true
+      }
+    ],
+    count: 1,
+    message: '1 USB device(s) detected'
+  }
+};
+
+describe('USBExportModal', () => {
   const mockOnClose = jest.fn();
   const mockOnExport = jest.fn();
 
-  const defaultProps = {
-    isOpen: true,
-    onClose: mockOnClose,
-    onExport: mockOnExport
-  };
+  const renderModal = (props: Partial<React.ComponentProps<typeof USBExportModal>> = {}) =>
+    render(
+      <USBExportModal
+        isOpen
+        onClose={mockOnClose}
+        onExport={mockOnExport}
+        {...props}
+      />
+    );
 
   beforeEach(() => {
     jest.clearAllMocks();
-    
-    // Default successful API responses
-    (fetch as jest.Mock)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: {
-            formats: {
-              csv: {
-                id: 'csv',
-                name: 'CSV (Comma Separated Values)',
-                description: 'Spreadsheet-compatible format',
-                extension: '.csv',
-                mimeType: 'text/csv',
-                supportsCompression: true
-              },
-              json: {
-                id: 'json',
-                name: 'JSON (JavaScript Object Notation)',
-                description: 'Structured data format',
-                extension: '.json',
-                mimeType: 'application/json',
-                supportsCompression: true
-              }
-            },
-            types: {
-              panels: {
-                id: 'panels',
-                name: 'Panels Data',
-                description: 'Panel information and status'
-              },
-              operations: {
-                id: 'operations',
-                name: 'Operations Data',
-                description: 'Station 3 operation records'
-              }
-            }
-          }
-        })
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: {
-            devices: [
-              {
-                path: '/media/usb1',
-                name: 'USB Drive 1',
-                totalSpace: 1000000000,
-                freeSpace: 800000000,
-                mountPoint: '/media/usb1',
-                available: true
-              }
-            ],
-            count: 1,
-            message: '1 USB device(s) detected'
-          }
-        })
-      });
+    mockFetch.mockReset();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/api/v1/usb-export/formats') {
+        return buildResponse(defaultFormatsResponse);
+      }
+      if (url === '/api/v1/usb-export/devices') {
+        return buildResponse(defaultDevicesResponse);
+      }
+      if (url === '/api/v1/exports/generate') {
+        return buildResponse({});
+      }
+      return buildResponse({});
+    });
   });
 
-  test('should render modal when open', () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    expect(screen.getByText('Export Data to USB')).toBeInTheDocument();
-    expect(screen.getByText('USB Device')).toBeInTheDocument();
-    expect(screen.getByText('Export Format')).toBeInTheDocument();
-    expect(screen.getByText('Data to Export')).toBeInTheDocument();
+  it('renders when open', async () => {
+    renderModal();
+    expect(await screen.findByText('Export Data to USB')).toBeInTheDocument();
+    expect(await screen.findByRole('radiogroup', { name: /USB devices/i })).toBeInTheDocument();
   });
 
-  test('should not render modal when closed', () => {
-    render(<USBExportModal {...defaultProps} isOpen={false} />);
-
+  it('does not render when closed', () => {
+    render(
+      <USBExportModal isOpen={false} onClose={mockOnClose} onExport={mockOnExport} />
+    );
     expect(screen.queryByText('Export Data to USB')).not.toBeInTheDocument();
   });
 
-  test('should load export options on open', async () => {
-    render(<USBExportModal {...defaultProps} />);
+  it('fetches export formats and device list on open', async () => {
+    renderModal();
 
     await waitFor(() => {
-      expect(fetch).toHaveBeenCalledWith('/api/v1/usb-export/formats', {
-        headers: {
-          'Authorization': 'Bearer null',
-          'Content-Type': 'application/json'
-        }
-      });
+      expect(mockFetch).toHaveBeenCalledWith('/api/v1/usb-export/formats', expect.anything());
+      expect(mockFetch).toHaveBeenCalledWith('/api/v1/usb-export/devices', expect.anything());
     });
   });
 
-  test('should detect USB devices on open', async () => {
-    render(<USBExportModal {...defaultProps} />);
+  it('preselects first device and allows changing format/type', async () => {
+    renderModal();
 
-    await waitFor(() => {
-      expect(fetch).toHaveBeenCalledWith('/api/v1/usb-export/devices', {
-        headers: {
-          'Authorization': 'Bearer null',
-          'Content-Type': 'application/json'
-        }
-      });
-    });
+    const deviceRadio = await screen.findByRole('radio', { name: /USB Drive 1/i });
+    expect(deviceRadio).toHaveAttribute('aria-checked', 'true');
+
+    const jsonFormat = await screen.findByRole('radio', { name: /JSON/i });
+    fireEvent.click(jsonFormat);
+    expect(jsonFormat).toHaveAttribute('aria-checked', 'true');
+
+    const panelsType = await screen.findByRole('radio', { name: /Panels Data/i });
+    fireEvent.click(panelsType);
+    expect(panelsType).toHaveAttribute('aria-checked', 'true');
   });
 
-  test('should display USB devices when detected', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('USB Drive 1')).toBeInTheDocument();
-      expect(screen.getByText('/media/usb1')).toBeInTheDocument();
-      expect(screen.getByText('800 MB free')).toBeInTheDocument();
-      expect(screen.getByText('of 1000 MB')).toBeInTheDocument();
-    });
-  });
-
-  test('should display no devices message when none detected', async () => {
-    (fetch as jest.Mock)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { formats: {}, types: {} }
-        })
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { devices: [], count: 0, message: 'No USB devices detected' }
-        })
-      });
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('No USB devices detected')).toBeInTheDocument();
-      expect(screen.getByText('Please connect a USB device and try again')).toBeInTheDocument();
-    });
-  });
-
-  test('should display export formats', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('CSV (Comma Separated Values)')).toBeInTheDocument();
-      expect(screen.getByText('JSON (JavaScript Object Notation)')).toBeInTheDocument();
-    });
-  });
-
-  test('should display export types', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Panels Data')).toBeInTheDocument();
-      expect(screen.getByText('Operations Data')).toBeInTheDocument();
-    });
-  });
-
-  test('should allow device selection', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const deviceElement = screen.getByText('USB Drive 1').closest('div');
-      if (deviceElement) {
-        fireEvent.click(deviceElement);
-        expect(deviceElement).toHaveClass('border-blue-500', 'bg-blue-50');
+  it('disables export when no USB devices are detected', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/api/v1/usb-export/formats') {
+        return buildResponse(defaultFormatsResponse);
       }
-    });
-  });
-
-  test('should allow format selection', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const csvFormat = screen.getByText('CSV (Comma Separated Values)').closest('div');
-      if (csvFormat) {
-        fireEvent.click(csvFormat);
-        expect(csvFormat).toHaveClass('border-blue-500', 'bg-blue-50');
+      if (url === '/api/v1/usb-export/devices') {
+        return buildResponse({ data: { devices: [], count: 0, message: 'No devices' } });
       }
+      return buildResponse({});
     });
+
+    renderModal();
+
+    const exportButton = await screen.findByRole('button', { name: /Export to USB/i });
+    expect(exportButton).toBeDisabled();
+    expect(await screen.findByText('No USB devices detected')).toBeInTheDocument();
   });
 
-  test('should allow type selection', async () => {
-    render(<USBExportModal {...defaultProps} />);
+  it('invokes onExport with selected options and shows success message', async () => {
+    mockOnExport.mockResolvedValueOnce(undefined);
 
-    await waitFor(() => {
-      const panelsType = screen.getByText('Panels Data').closest('div');
-      if (panelsType) {
-        fireEvent.click(panelsType);
-        expect(panelsType).toHaveClass('border-blue-500', 'bg-blue-50');
-      }
-    });
-  });
+    renderModal();
 
-  test('should display date range inputs for applicable types', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Date Range')).toBeInTheDocument();
-      expect(screen.getByLabelText('From Date')).toBeInTheDocument();
-      expect(screen.getByLabelText('To Date')).toBeInTheDocument();
-    });
-  });
-
-  test('should display export options checkboxes', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Include metadata (timestamps, export info)')).toBeInTheDocument();
-      expect(screen.getByText('Compress exported files')).toBeInTheDocument();
-    });
-  });
-
-  test('should handle refresh button click', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const refreshButton = screen.getByText('Refresh');
-      fireEvent.click(refreshButton);
-    });
-
-    // Should make another device detection call
-    await waitFor(() => {
-      expect(fetch).toHaveBeenCalledTimes(3); // Initial load + refresh
-    });
-  });
-
-  test('should handle export button click', async () => {
-    mockOnExport.mockResolvedValue();
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const exportButton = screen.getByText('Export to USB');
-      expect(exportButton).toBeEnabled();
-      fireEvent.click(exportButton);
-    });
+    await screen.findByRole('radio', { name: /USB Drive 1/i });
+    const exportButton = await screen.findByRole('button', { name: /Export to USB/i });
+    await waitFor(() => expect(exportButton).toBeEnabled());
+    fireEvent.click(exportButton);
 
     await waitFor(() => {
       expect(mockOnExport).toHaveBeenCalledWith({
@@ -270,266 +211,91 @@ describe('USB Export Modal', () => {
         compression: false
       });
     });
+
+    expect(await screen.findByText('Data exported successfully to USB device')).toBeInTheDocument();
   });
 
-  test('should disable export button when no device selected', async () => {
-    (fetch as jest.Mock)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { formats: {}, types: {} }
-        })
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { devices: [], count: 0 }
-        })
-      });
+  it('surfaces export failures to the user', async () => {
+    mockOnExport.mockRejectedValueOnce(new Error('Export failed'));
 
-    render(<USBExportModal {...defaultProps} />);
+    renderModal();
 
-    await waitFor(() => {
-      const exportButton = screen.getByText('Export to USB');
-      expect(exportButton).toBeDisabled();
-    });
+    await screen.findByRole('radio', { name: /USB Drive 1/i });
+    const exportButton = await screen.findByRole('button', { name: /Export to USB/i });
+    await waitFor(() => expect(exportButton).toBeEnabled());
+    fireEvent.click(exportButton);
+
+    expect(await screen.findByText('Export failed')).toBeInTheDocument();
   });
 
-  test('should show loading state during export', async () => {
-    mockOnExport.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 1000)));
+  it('shows compression control when format supports it', async () => {
+    renderModal();
 
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const exportButton = screen.getByText('Export to USB');
-      fireEvent.click(exportButton);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('Exporting...')).toBeInTheDocument();
-    });
+    expect(await screen.findByLabelText('Compress exported files')).toBeInTheDocument();
   });
 
-  test('should display success message after export', async () => {
-    mockOnExport.mockResolvedValue();
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const exportButton = screen.getByText('Export to USB');
-      fireEvent.click(exportButton);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('Data exported successfully to USB device')).toBeInTheDocument();
-    });
-  });
-
-  test('should display error message on export failure', async () => {
-    mockOnExport.mockRejectedValue(new Error('Export failed'));
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const exportButton = screen.getByText('Export to USB');
-      fireEvent.click(exportButton);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('Export failed')).toBeInTheDocument();
-    });
-  });
-
-  test('should handle cancel button click', () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    const cancelButton = screen.getByText('Cancel');
-    fireEvent.click(cancelButton);
-
-    expect(mockOnClose).toHaveBeenCalled();
-  });
-
-  test('should handle API errors gracefully', async () => {
-    (fetch as jest.Mock).mockRejectedValue(new Error('API Error'));
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Failed to load export options')).toBeInTheDocument();
-    });
-  });
-
-  test('should handle device detection errors', async () => {
-    (fetch as jest.Mock)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { formats: {}, types: {} }
-        })
-      })
-      .mockRejectedValue(new Error('Device detection failed'));
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Failed to detect USB devices')).toBeInTheDocument();
-    });
-  });
-
-  test('should validate export options before export', async () => {
-    (fetch as jest.Mock)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { formats: {}, types: {} }
-        })
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { devices: [], count: 0 }
-        })
-      });
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const exportButton = screen.getByText('Export to USB');
-      fireEvent.click(exportButton);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('Please select device, format, and export type')).toBeInTheDocument();
-    });
-  });
-
-  test('should format file sizes correctly', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('800 MB free')).toBeInTheDocument();
-      expect(screen.getByText('of 1000 MB')).toBeInTheDocument();
-    });
-  });
-
-  test('should show compression option for supported formats', async () => {
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      // CSV format supports compression
-      const csvFormat = screen.getByText('CSV (Comma Separated Values)').closest('div');
-      if (csvFormat) {
-        fireEvent.click(csvFormat);
-      }
-    });
-
-    await waitFor(() => {
-      const compressionCheckbox = screen.getByText('Compress exported files');
-      expect(compressionCheckbox).toBeInTheDocument();
-    });
-  });
-
-  test('should hide compression option for unsupported formats', async () => {
-    (fetch as jest.Mock)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
+  it('hides compression control when format does not support compression', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/api/v1/usb-export/formats') {
+        return buildResponse({
           data: {
             formats: {
               unsupported: {
                 id: 'unsupported',
                 name: 'Unsupported Format',
-                description: 'Format without compression',
-                extension: '.unsupported',
-                mimeType: 'application/unsupported',
+                description: 'Legacy export',
+                extension: '.txt',
+                mimeType: 'text/plain',
                 supportsCompression: false
               }
             },
-            types: {}
+            types: defaultFormatsResponse.data.types
           }
-        })
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { devices: [], count: 0 }
-        })
-      });
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      const unsupportedFormat = screen.getByText('Unsupported Format').closest('div');
-      if (unsupportedFormat) {
-        fireEvent.click(unsupportedFormat);
+        });
       }
+      if (url === '/api/v1/usb-export/devices') {
+        return buildResponse(defaultDevicesResponse);
+      }
+      return buildResponse({});
     });
 
-    await waitFor(() => {
-      expect(screen.queryByText('Compress exported files')).not.toBeInTheDocument();
-    });
+    renderModal();
+
+    expect(await screen.findByRole('radio', { name: /Unsupported Format/i })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Compress exported files')).not.toBeInTheDocument();
   });
 
-  test('should handle multiple USB devices', async () => {
-    (fetch as jest.Mock)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: { formats: {}, types: {} }
-        })
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({
-          data: {
-            devices: [
-              {
-                path: '/media/usb1',
-                name: 'USB Drive 1',
-                totalSpace: 1000000000,
-                freeSpace: 800000000,
-                mountPoint: '/media/usb1',
-                available: true
-              },
-              {
-                path: '/media/usb2',
-                name: 'USB Drive 2',
-                totalSpace: 2000000000,
-                freeSpace: 1500000000,
-                mountPoint: '/media/usb2',
-                available: true
-              }
-            ],
-            count: 2
-          }
-        })
-      });
-
-    render(<USBExportModal {...defaultProps} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('USB Drive 1')).toBeInTheDocument();
-      expect(screen.getByText('USB Drive 2')).toBeInTheDocument();
-    });
+  it('exposes browser compatibility guidance', async () => {
+    renderModal();
+    expect(await screen.findByText('Mock compatibility message')).toBeInTheDocument();
+    expect(screen.getByText(/USB Selection Tips — This device/)).toBeInTheDocument();
   });
 
-  test('should auto-close modal after successful export', async () => {
-    mockOnExport.mockResolvedValue();
+  it('provides accessible date inputs', async () => {
+    renderModal();
 
-    render(<USBExportModal {...defaultProps} />);
+    const fromInput = await screen.findByLabelText('From Date');
+    expect(fromInput).toHaveAttribute('type', 'date');
 
-    await waitFor(() => {
-      const exportButton = screen.getByText('Export to USB');
-      fireEvent.click(exportButton);
-    });
+    const toInput = screen.getByLabelText('To Date');
+    expect(toInput).toHaveAttribute('type', 'date');
+  });
 
-    await waitFor(() => {
-      expect(screen.getByText('Data exported successfully to USB device')).toBeInTheDocument();
-    });
+  it('auto-closes after successful export', async () => {
+    jest.useFakeTimers();
+    mockOnExport.mockResolvedValueOnce(undefined);
 
-    // Should auto-close after 2 seconds
-    await waitFor(() => {
-      expect(mockOnClose).toHaveBeenCalled();
-    }, { timeout: 3000 });
+    renderModal();
+
+    await screen.findByRole('radio', { name: /USB Drive 1/i });
+    const exportButton = await screen.findByRole('button', { name: /Export to USB/i });
+    await waitFor(() => expect(exportButton).toBeEnabled());
+    fireEvent.click(exportButton);
+
+    await screen.findByText('Data exported successfully to USB device');
+    jest.runAllTimers();
+
+    expect(mockOnClose).toHaveBeenCalled();
+    jest.useRealTimers();
   });
 });

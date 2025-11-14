@@ -5,12 +5,9 @@
 
 import { describe, test, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import request from 'supertest';
-import app from '../../server.js';
+import { createTestApp } from '../utils/mockServer.js';
 
-// Mock dependencies
-jest.mock('../../services/station3Service.js');
-jest.mock('../../services/offlineOperationsService.js');
-jest.mock('../../services/syncEngineService.js');
+const app = createTestApp();
 
 describe('Station 3 API Integration Tests', () => {
   let mockStation3Service;

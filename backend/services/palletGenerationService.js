@@ -8,6 +8,11 @@ import db from '../config/database.js';
 import { manufacturingLogger } from '../middleware/logger.js';
 import { getEventWebSocket } from './eventWebSocket.js';
 
+const ACTIVE_PALLET_CONFIG_KEY = 'pallet_manager.current_pallet_id';
+const ACTIVE_PALLET_CONFIG_NAME = 'Current Pallet Selection';
+const ACTIVE_PALLET_CONFIG_DESCRIPTION =
+  'Stores the pallet that operators have marked as the active pallet within the Pallet Manager UI.';
+
 /**
  * Pallet Generation Service Error
  */
@@ -335,8 +340,16 @@ export class PalletGenerationService {
    * @param {Object} params - { palletId, panelId, position (optional), addedBy }
    * @returns {Object} - Result with position and panel info
    */
-  async addPanelToPallet({ palletId, panelId, position, addedBy }) {
+  async addPanelToPallet({ palletId, panelId, position, addedBy, finalGrade }) {
     try {
+      if (finalGrade && String(finalGrade).toUpperCase() !== 'A') {
+        throw new PalletGenerationError(
+          'Only panels graded A can be added to pallets',
+          'INVALID_FINAL_GRADE',
+          { panelId, finalGrade }
+        );
+      }
+      
       // Get panel data (panelId is UUID string)
       const panelQuery = `
         SELECT id, barcode, panel_type, wattage_pmax, vmp, imp, status, mo_id, station_4_completed_at
@@ -830,29 +843,78 @@ export class PalletGenerationService {
       return null;
     }
     
+    const baseSelect = `
+      SELECT 
+        p.id,
+        p.pallet_number as "palletNumber",
+        p.mo_id as "moId",
+        mo.order_number as "orderNumber",
+        p.max_capacity as "capacity",
+        p.current_panel_count as "currentPanelCount",
+        p.total_wattage as "totalWattage",
+        p.avg_wattage as "averageWattage",
+        p.status,
+        p.completed_at as "completedAt",
+        p.last_panel_added_at as "lastPanelAddedAt",
+        p.created_at as "createdAt"
+      FROM pallets p
+      LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+    `;
+    
     try {
-      const query = `
-        SELECT 
-          p.id,
-          p.pallet_number as "palletNumber",
-          p.mo_id as "moId",
-          mo.order_number as "orderNumber",
-          p.max_capacity as "capacity",
-          p.current_panel_count as "currentPanelCount",
-          p.total_wattage as "totalWattage",
-          p.avg_wattage as "averageWattage",
-          p.status,
-          p.completed_at as "completedAt",
-          p.last_panel_added_at as "lastPanelAddedAt",
-          p.created_at as "createdAt"
-        FROM pallets p
-        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+      // First, attempt to use the operator-selected pallet stored in system configuration
+      try {
+        const configResult = await db.query(
+          `
+            SELECT config_value_numeric, config_value
+            FROM system_configurations
+            WHERE config_key = $1
+              AND is_active = true
+            ORDER BY updated_at DESC
+            LIMIT 1
+          `,
+          [ACTIVE_PALLET_CONFIG_KEY]
+        );
+        
+        if (configResult.rows.length > 0) {
+          const configRow = configResult.rows[0];
+          const configuredIdRaw =
+            configRow.config_value_numeric ??
+            (configRow.config_value ? Number(configRow.config_value) : null);
+          
+          const configuredId = configuredIdRaw != null ? Number(configuredIdRaw) : null;
+          
+          if (!Number.isNaN(configuredId) && configuredId) {
+            const configuredPalletResult = await db.query(
+              `${baseSelect}
+                WHERE p.id = $1
+                LIMIT 1`,
+              [configuredId]
+            );
+            
+            if (configuredPalletResult.rows.length > 0) {
+              const configuredPallet = configuredPalletResult.rows[0];
+              if (configuredPallet.status === 'OPEN') {
+                return configuredPallet;
+              }
+            }
+          }
+        }
+      } catch (configError) {
+        this.logger.warn('Failed to read active pallet configuration', {
+          error: configError.message
+        });
+      }
+      
+      // Fallback to latest open pallet
+      const fallbackQuery = `
+        ${baseSelect}
         WHERE p.status = 'OPEN'
         ORDER BY p.created_at DESC
         LIMIT 1
       `;
       
-      const result = await db.query(query);
+      const result = await db.query(fallbackQuery);
       return result.rows.length > 0 ? result.rows[0] : null;
     } catch (error) {
       this.logger.error('Failed to get current pallet', { error: error.message });
@@ -1295,6 +1357,151 @@ export class PalletGenerationService {
         'Failed to update pallet status',
         'UPDATE_STATUS_FAILED',
         { originalError: error.message, palletId, status }
+      );
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Mark a pallet as the current active pallet (used by Pallet Manager UI)
+   * @param {Object} params - { palletId, updatedBy }
+   */
+  async setCurrentPallet({ palletId, updatedBy }) {
+    if (!db || !db.getPool()) {
+      throw new PalletGenerationError(
+        'Database connection is not available',
+        'DATABASE_NOT_INITIALIZED'
+      );
+    }
+
+    const client = await db.getClient();
+    const actingUser = updatedBy || null;
+    const configMetadata = JSON.stringify({
+      palletId,
+      updatedAt: new Date().toISOString()
+    });
+
+    try {
+      await client.query('BEGIN');
+
+      const palletResult = await client.query(
+        `
+          SELECT id, pallet_number, status, mo_id
+          FROM pallets
+          WHERE id = $1
+          FOR UPDATE
+        `,
+        [palletId]
+      );
+
+      if (palletResult.rows.length === 0) {
+        throw new PalletGenerationError(
+          `Pallet ${palletId} not found`,
+          'PALLET_NOT_FOUND'
+        );
+      }
+
+      const pallet = palletResult.rows[0];
+
+      if (pallet.status !== 'OPEN') {
+        throw new PalletGenerationError(
+          `Only pallets with OPEN status can be set as active (current status: ${pallet.status})`,
+          'PALLET_NOT_OPEN',
+          { palletId, status: pallet.status }
+        );
+      }
+
+      await client.query(
+        `
+          INSERT INTO system_configurations (
+            config_key,
+            config_name,
+            config_description,
+            config_category,
+            config_subcategory,
+            config_value,
+            config_value_numeric,
+            config_value_json,
+            data_type,
+            scope,
+            created_by,
+            updated_by,
+            is_active
+          )
+          VALUES (
+            $1,
+            $2,
+            $3,
+            'MANUFACTURING',
+            'PALLET_MANAGER',
+            $4,
+            $5,
+            $6::jsonb,
+            'NUMERIC',
+            'GLOBAL',
+            $7,
+            $7,
+            true
+          )
+          ON CONFLICT (config_key) DO UPDATE
+          SET 
+            config_value = EXCLUDED.config_value,
+            config_value_numeric = EXCLUDED.config_value_numeric,
+            config_value_json = EXCLUDED.config_value_json,
+            config_name = EXCLUDED.config_name,
+            config_description = EXCLUDED.config_description,
+            config_category = EXCLUDED.config_category,
+            config_subcategory = EXCLUDED.config_subcategory,
+            data_type = EXCLUDED.data_type,
+            scope = EXCLUDED.scope,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = CURRENT_TIMESTAMP,
+            is_active = true
+        `,
+        [
+          ACTIVE_PALLET_CONFIG_KEY,
+          ACTIVE_PALLET_CONFIG_NAME,
+          ACTIVE_PALLET_CONFIG_DESCRIPTION,
+          palletId.toString(),
+          palletId,
+          configMetadata,
+          actingUser
+        ]
+      );
+
+      await client.query('COMMIT');
+
+      this.logger.info('Set active pallet via Pallet Manager', {
+        palletId,
+        palletNumber: pallet.pallet_number,
+        moId: pallet.mo_id,
+        updatedBy: actingUser
+      });
+
+      return {
+        palletId: pallet.id,
+        palletNumber: pallet.pallet_number,
+        status: pallet.status,
+        moId: pallet.mo_id
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+
+      if (error instanceof PalletGenerationError) {
+        throw error;
+      }
+
+      this.logger.error('Failed to set current pallet', {
+        error: error.message,
+        palletId,
+        updatedBy: actingUser
+      });
+
+      throw new PalletGenerationError(
+        'Failed to set active pallet',
+        'SET_ACTIVE_PALLET_FAILED',
+        { palletId, originalError: error.message }
       );
     } finally {
       client.release();

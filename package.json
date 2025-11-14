@@ -49,6 +49,11 @@
     "cache-test": "node backend/scripts/loadTest.js cache",
     "test-db-pool": "node backend/scripts/test-postgresql-pool.js",
     "test-api-routes": "node backend/scripts/test-api-routes.js",
+    "perf:seed": "node backend/scripts/performance/seedPerformanceData.js",
+    "perf:k6:station": "k6 run backend/test/performance/k6/stationWorkflow.js",
+    "perf:k6:station:ci": "node backend/test/performance/runStationWorkflowCi.js",
+    "perf:k6:offline": "k6 run backend/test/performance/k6/offlineSync.js",
+    "perf:k6:offline:ci": "node backend/test/performance/runOfflineSyncCi.js",
     "frontend:dev": "cd frontend && npm run dev",
     "test-validation": "node backend/middleware/__tests__/validation.test.js",
     "test:station2": "node backend/scripts/run-station2-tests.js",
@@ -120,6 +125,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@babel/plugin-syntax-import-meta": "^7.10.4",
     "@babel/preset-env": "^7.28.3",
     "@babel/preset-react": "^7.27.1",
     "@babel/preset-typescript": "^7.27.1",

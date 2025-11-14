@@ -9,6 +9,7 @@ import importValidationService from './importValidationService.js';
 import moDataUpdateService from './moDataUpdateService.js';
 import { databaseManager } from '../config/index.js';
 import { EventEmitter } from 'events';
+import importSessionService from './importSessionService.js';
 
 const logger = new ManufacturingLogger('DataImportService');
 
@@ -61,7 +62,7 @@ export class DataImportService extends EventEmitter {
    */
   async processImport(filePath, options = {}) {
     const startTime = Date.now();
-    const importId = this.generateImportId();
+    const importId = options.importId || this.generateImportId();
 
     this.logger.info('Starting import processing', {
       importId,
@@ -71,6 +72,11 @@ export class DataImportService extends EventEmitter {
 
     try {
       // Step 1: Parse file
+      await importSessionService.updateStatus(importId, IMPORT_STATUS.PARSING, {
+        file_format: this.fileParser.detectFormatFromPath
+          ? this.fileParser.detectFormatFromPath(filePath)
+          : null
+      });
       this.emit('progress', { importId, status: IMPORT_STATUS.PARSING, progress: 10 });
       const parseResult = await this.fileParser.parseFile(filePath, options.parseOptions);
 
@@ -88,7 +94,14 @@ export class DataImportService extends EventEmitter {
         format: parseResult.format
       });
 
+      await importSessionService.updateProgress(importId, {
+        total_records: parseResult.records?.length || 0,
+        parsed_records: parseResult.records?.length || 0,
+        file_format: parseResult.format || null
+      });
+
       // Step 2: Map data
+      await importSessionService.updateStatus(importId, IMPORT_STATUS.MAPPING);
       this.emit('progress', { importId, status: IMPORT_STATUS.MAPPING, progress: 30 });
       const mappingEngine = createDataMappingEngine({
         template: options.mappingTemplate || 'GENERIC',
@@ -112,7 +125,14 @@ export class DataImportService extends EventEmitter {
         errors: mappingResult.summary.errorRecords
       });
 
+      await importSessionService.updateProgress(importId, {
+        mapped_records: mappingResult.summary.mappedRecords,
+        failed_records: mappingResult.summary.errorRecords,
+        total_records: mappingResult.summary.totalRecords
+      });
+
       // Step 3: Validate data
+      await importSessionService.updateStatus(importId, IMPORT_STATUS.VALIDATING);
       this.emit('progress', { importId, status: IMPORT_STATUS.VALIDATING, progress: 50 });
       const validationResult = await this.validationService.validateImport(
         mappingResult.records,
@@ -133,7 +153,15 @@ export class DataImportService extends EventEmitter {
         invalidRecords: validationResult.summary.invalidRecords
       });
 
+      await importSessionService.updateProgress(importId, {
+        validated_records: validationResult.summary.validRecords,
+        failed_records: validationResult.summary.invalidRecords,
+        total_errors: validationResult.summary.totalErrors,
+        total_warnings: validationResult.summary.totalWarnings
+      });
+
       // Step 4: Process valid records
+      await importSessionService.updateStatus(importId, IMPORT_STATUS.PROCESSING);
       this.emit('progress', { importId, status: IMPORT_STATUS.PROCESSING, progress: 70 });
       
       // Filter out invalid records
@@ -141,6 +169,11 @@ export class DataImportService extends EventEmitter {
       
       // Process in batches
       const processResult = await this.processBatch(validRecords, options);
+
+      await importSessionService.updateProgress(importId, {
+        processed_records: processResult.processedCount,
+        failed_records: processResult.errorCount
+      });
 
       this.emit('progress', { importId, status: IMPORT_STATUS.COMPLETED, progress: 100 });
 
@@ -182,6 +215,13 @@ export class DataImportService extends EventEmitter {
         ...result.summary
       });
 
+      await importSessionService.completeSession(importId, {
+        summary: result.summary,
+        details: result.details,
+        startedAt: options.sessionContext?.startedAt,
+        options
+      });
+
       return result;
 
     } catch (error) {
@@ -193,6 +233,11 @@ export class DataImportService extends EventEmitter {
         importId,
         error: error.message,
         duration: `${duration}ms`
+      });
+
+      await importSessionService.failSession(importId, error, {
+        duration,
+        options
       });
 
       if (error instanceof DataImportError) {
@@ -333,6 +378,8 @@ export class DataImportService extends EventEmitter {
    * @returns {Promise<Object>} Import result
    */
   async processImportWithTransaction(filePath, options = {}) {
+    const sessionContext = options.sessionContext || {};
+    const importId = options.importId || sessionContext.importId;
     // Use provided client or get from database manager
     const client = options.dbClient || await databaseManager.pool.connect();
     
@@ -347,6 +394,8 @@ export class DataImportService extends EventEmitter {
       // Process import (will use client for database operations)
       const result = await this.processImport(filePath, {
         ...options,
+        importId,
+        sessionContext,
         dbClient: client
       });
 
@@ -365,6 +414,10 @@ export class DataImportService extends EventEmitter {
 
       this.logger.error('Transaction rolled back', {
         error: error.message
+      });
+
+      await importSessionService.failSession(importId, error, {
+        context: 'transaction'
       });
 
       throw error;

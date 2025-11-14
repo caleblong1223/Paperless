@@ -565,17 +565,38 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
   const [backsheetType, setBacksheetType] = useState('TRANSPARENT')
   const [isCreating, setIsCreating] = useState(false)
 
-  // Auto-generate order number when modal opens
+  const buildFallbackOrderNumber = () => {
+    const now = new Date()
+    const year = now.getFullYear()
+    const randomSequence = Math.floor(Math.random() * 10000)
+    return `MO-${year}-${String(randomSequence).padStart(4, '0')}`
+  }
+
+  const fetchNextOrderNumber = useCallback(async () => {
+    try {
+      const response = await apiClient.getNextManufacturingOrderNumber()
+      const nextNumber =
+        response?.data?.orderNumber ??
+        response?.orderNumber ??
+        null
+
+      if (nextNumber) {
+        setOrderNumber(nextNumber)
+        return
+      }
+    } catch (error) {
+      console.error('⚠️ [CreateOrderModal] Failed to fetch next manufacturing order number:', error)
+    }
+
+    setOrderNumber(buildFallbackOrderNumber())
+  }, [])
+
+  // Auto-fetch order number when modal opens
   useEffect(() => {
     if (isOpen) {
-      const now = new Date()
-      const year = now.getFullYear()
-      const month = String(now.getMonth() + 1).padStart(2, '0')
-      const day = String(now.getDate()).padStart(2, '0')
-      const time = String(now.getTime()).slice(-6)
-      setOrderNumber(`MO-${year}${month}${day}-${time}`)
+      void fetchNextOrderNumber()
     }
-  }, [isOpen])
+  }, [isOpen, fetchNextOrderNumber])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -650,12 +671,7 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
               variant="secondary"
               size="sm"
               onClick={() => {
-                const now = new Date()
-                const year = now.getFullYear()
-                const month = String(now.getMonth() + 1).padStart(2, '0')
-                const day = String(now.getDate()).padStart(2, '0')
-                const time = String(now.getTime()).slice(-6)
-                setOrderNumber(`MO-${year}${month}${day}-${time}`)
+                void fetchNextOrderNumber()
               }}
             >
               🔄 Regenerate

@@ -90,6 +90,16 @@ router.post('/jobs',
 );
 
 /**
+ * @route   GET /api/v1/label-printing/jobs
+ * @desc    List print jobs with optional filtering
+ * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
+ */
+router.get('/jobs',
+  authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+  asyncHandler(labelPrintingController.listPrintJobs)
+);
+
+/**
  * @route   GET /api/v1/label-printing/jobs/:id
  * @desc    Get print job by ID
  * @access  Private (QC_MANAGER, SYSTEM_ADMIN)

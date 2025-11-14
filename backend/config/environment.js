@@ -2,13 +2,11 @@
 // Manufacturing-optimized settings for dual-line production environment
 
 import dotenv from 'dotenv';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import path from 'path';
 
-// Load environment variables from backend/.env
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-dotenv.config({ path: join(__dirname, '../.env') });
+// Load environment variables from backend/.env regardless of module system
+const envPath = path.resolve(process.cwd(), 'backend/.env');
+dotenv.config({ path: envPath });
 
 const environment = process.env.NODE_ENV || 'development';
 
@@ -46,6 +44,14 @@ const baseConfig = {
     bcryptRounds: parseInt(process.env.BCRYPT_ROUNDS) || 12,
     rateLimitWindowMs: 15 * 60 * 1000, // 15 minutes
     rateLimitMax: 1000, // High limit for manufacturing operations
+    transport: {
+      enforceHttps: process.env.ENFORCE_HTTPS === 'true',
+      trustProxy: process.env.TRUST_PROXY === 'true',
+      httpsPort: parseInt(process.env.HTTPS_PORT || process.env.PORT || '3000', 10),
+      sslCertPath: process.env.SSL_CERT_PATH || null,
+      sslKeyPath: process.env.SSL_KEY_PATH || null,
+      sslCaPath: process.env.SSL_CA_PATH || null
+    }
   },
 
   // Redis configuration for session management and caching
@@ -181,6 +187,15 @@ export const validateEnvironment = () => {
         errors.push(`Required environment variable ${varName} is not set`);
       }
     });
+
+    if (config.security?.transport?.enforceHttps) {
+      const hasCertificates = Boolean(config.security.transport.sslCertPath && config.security.transport.sslKeyPath);
+      const usingTrustedProxy = config.security.transport.trustProxy;
+
+      if (!hasCertificates && !usingTrustedProxy) {
+        errors.push('ENFORCE_HTTPS is enabled but no SSL certificate is configured and TRUST_PROXY is not set. Provide SSL_CERT_PATH/SSL_KEY_PATH or enable TRUST_PROXY when TLS is terminated upstream.');
+      }
+    }
   }
 
   if (errors.length > 0) {

@@ -10,7 +10,7 @@ import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { StatusIndicator } from '../ui/StatusIndicator';
 import { Toast } from '../ui/Toast';
 import { performanceMonitoringService } from '../../services/performanceMonitoringService';
-import { useAuth } from '../../hooks/useAuth';
+import { useAuth } from '../../contexts/AuthContext';
 
 interface PerformanceMetrics {
   responseTime: {

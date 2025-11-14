@@ -3,7 +3,7 @@
 
 import { databaseManager } from '../config/database.js';
 import { ManufacturingLogger } from '../middleware/logger.js';
-import { BarcodeError } from '../utils/barcodeProcessor.js';
+import { BarcodeError, BARCODE_CONFIG } from '../utils/barcodeProcessor.js';
 
 const logger = new ManufacturingLogger('PanelModel');
 
@@ -78,8 +78,11 @@ export class Panel {
 
     if (!this.barcode) {
       errors.push('Barcode is required');
-    } else if (this.barcode.length !== 13) {
-      errors.push('Barcode must be exactly 13 characters');
+    } else if (
+      this.barcode.length < BARCODE_CONFIG.MIN_LENGTH ||
+      this.barcode.length > BARCODE_CONFIG.MAX_LENGTH
+    ) {
+      errors.push(`Barcode must be ${BARCODE_CONFIG.MIN_LENGTH}-${BARCODE_CONFIG.MAX_LENGTH} characters`);
     }
 
     if (!this.panelType) {

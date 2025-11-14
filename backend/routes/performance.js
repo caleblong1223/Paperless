@@ -6,6 +6,7 @@
 import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import performanceMonitoringService from '../services/performanceMonitoringService.js';
+import { getTrendSummary } from '../services/performanceTrendService.js';
 
 const router = express.Router();
 
@@ -54,6 +55,36 @@ router.get('/metrics', asyncHandler(async (req, res) => {
       success: false,
       error: 'Failed to get performance metrics',
       code: 'PERFORMANCE_METRICS_FAILED',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/performance/k6/trends
+ * @desc    Get aggregated k6 performance trend data
+ * @access  Private (All roles)
+ * @query   ?scenario=name&limit=number
+ */
+router.get('/k6/trends', asyncHandler(async (req, res) => {
+  const { scenario, limit } = req.query;
+
+  try {
+    const numericLimit = limit ? parseInt(limit, 10) : undefined;
+    const trend = await getTrendSummary({
+      scenario: scenario ? String(scenario) : undefined,
+      limit: Number.isNaN(numericLimit) ? undefined : numericLimit
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: trend
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to load k6 performance trends',
+      code: 'PERFORMANCE_TRENDS_FAILED',
       details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }

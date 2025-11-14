@@ -191,9 +191,11 @@ export class PalletDataService {
         p.status, p.current_station_id, p.station_4_completed_at as completed_at, 
         p.mo_id as manufacturing_order_id, p.panel_type,
         p.wattage_pmax, p.vmp, p.imp,
-        bal.metadata as final_grade_metadata
+        bal.metadata as final_grade_metadata,
+        mo.order_number as manufacturing_order_number
       FROM pallet_panels pp
       LEFT JOIN panels p ON pp.panel_id = p.id
+      LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
       LEFT JOIN LATERAL (
         SELECT metadata
         FROM barcode_audit_log
@@ -228,7 +230,8 @@ export class PalletDataService {
         panel_wattage: row.wattage_pmax || row.panel_wattage,
         panel_vmp: row.vmp || row.panel_vmp,
         panel_imp: row.imp || row.panel_imp,
-        final_grade: finalGrade || 'A' // Default to 'A' if no grade found (panels on pallet should have grade)
+        final_grade: finalGrade || 'A', // Default to 'A' if no grade found (panels on pallet should have grade)
+        manufacturing_order_number: row.manufacturing_order_number
       };
     });
   }

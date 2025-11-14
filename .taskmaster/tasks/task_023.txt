@@ -9,3 +9,22 @@ Optimize for <2 second barcode scan to workflow response time, support 800 panel
 
 # Test Strategy:
 Performance load tests, concurrent user tests, response time tests
+
+# Subtasks:
+## 1. Instrument SLA Metrics [done]
+### Dependencies: None
+### Description: Track barcode and sync response times
+### Details:
+Add telemetry for barcode-to-workflow latency and background sync intervals, with dashboards and alerts when PRD thresholds are exceeded.
+
+## 2. Run Concurrent Load Tests [pending]
+### Dependencies: 23.1
+### Description: Simulate 8-station and 800-panel workloads
+### Details:
+Develop automated load scenarios that stress the system under PRD-scale usage, capturing throughput, latency, and bottlenecks.
+
+## 3. Automate Performance Gating [pending]
+### Dependencies: 23.2
+### Description: Fail builds when SLAs regress
+### Details:
+Integrate performance benchmarks into CI so PRD SLAs become merge blockers, with historical reporting for trend analysis.

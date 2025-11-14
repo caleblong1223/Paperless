@@ -5,10 +5,16 @@
 
 import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
+import { ManufacturingLogger } from '../middleware/logger.js';
 import syncEngineService from '../services/syncEngineService.js';
 import offlineOperationsService from '../services/offlineOperationsService.js';
 
 const router = express.Router();
+const logger = new ManufacturingLogger('SyncRoutes');
+
+const SYNC_PERFORMANCE_THRESHOLDS = {
+  triggerMs: 750
+};
 
 /**
  * @route   GET /api/v1/sync/status
@@ -66,8 +72,26 @@ router.get('/pending-count', asyncHandler(async (req, res) => {
  */
 router.post('/trigger', asyncHandler(async (req, res) => {
   try {
+    const syncStart = process.hrtime.bigint();
     const result = await syncEngineService.forceSync();
-    
+
+    const durationMs = Number(process.hrtime.bigint() - syncStart) / 1e6;
+    const summary = {
+      durationMs: Number(durationMs.toFixed(2)),
+      thresholdMs: SYNC_PERFORMANCE_THRESHOLDS.triggerMs,
+      status: result?.status,
+      processed: result?.results?.successful ?? null,
+      failed: result?.results?.failed ?? null,
+      conflicts: result?.results?.conflicts ?? null,
+      triggeredBy: req.user?.id || 'system'
+    };
+
+    if (durationMs > SYNC_PERFORMANCE_THRESHOLDS.triggerMs) {
+      logger.warn('Slow manual sync detected', summary);
+    } else {
+      logger.info('Sync trigger completed', summary);
+    }
+
     return res.status(200).json({
       success: true,
       data: result

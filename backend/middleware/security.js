@@ -175,6 +175,40 @@ export const barcodeRateLimit = rateLimit({
 });
 
 /**
+ * Enforce HTTPS middleware
+ * Redirects insecure requests when transport security requires HTTPS
+ */
+export const enforceHttps = (req, res, next) => {
+  const transport = config.security?.transport || {};
+  if (!transport.enforceHttps) {
+    return next();
+  }
+
+  const headers = req.headers || {};
+  const forwardedProto = (headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const isSecure = req.secure || forwardedProto === 'https';
+
+  if (isSecure) {
+    return next();
+  }
+
+  const host = headers.host;
+
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if (host) {
+      const redirectUrl = `https://${host}${req.originalUrl || req.url || ''}`;
+      return res.redirect(301, redirectUrl);
+    }
+  }
+
+  return res.status(403).json({
+    success: false,
+    error: 'HTTPS_REQUIRED',
+    message: 'HTTPS is required for this endpoint'
+  });
+};
+
+/**
  * Station identification middleware
  * Validates and tracks station IDs from tablets
  */

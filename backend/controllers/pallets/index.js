@@ -1,7 +1,7 @@
 // Pallet Controllers
 // API endpoints for pallet management operations
 
-import palletGenerationService from '../../services/palletGenerationService.js';
+import palletGenerationService, { PalletGenerationError } from '../../services/palletGenerationService.js';
 import palletDataService from '../../services/palletDataService.js';
 import palletSheetService from '../../services/palletSheetService.js';
 import { manufacturingLogger } from '../../middleware/logger.js';
@@ -267,6 +267,59 @@ class PalletController {
   }
 
   /**
+   * Set the current active pallet
+   * POST /api/v1/pallets/:id/activate
+   */
+  async setCurrentPallet(req, res) {
+    try {
+      const palletId = parseInt(req.params.id, 10);
+
+      if (Number.isNaN(palletId)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid pallet ID'
+        });
+      }
+
+      const result = await palletGenerationService.setCurrentPallet({
+        palletId,
+        updatedBy: req.user?.id ?? null
+      });
+
+      const currentPallet = await palletGenerationService.getCurrentPallet();
+
+      return res.json({
+        success: true,
+        message: `Pallet ${result.palletNumber} is now the active pallet`,
+        data: currentPallet ?? {
+          id: result.palletId,
+          palletNumber: result.palletNumber,
+          status: result.status,
+          moId: result.moId
+        }
+      });
+    } catch (error) {
+      const statusCode = error instanceof PalletGenerationError
+        ? (error.code === 'PALLET_NOT_FOUND' ? 404 : 400)
+        : 500;
+
+      logger.error('Failed to set current pallet via API', {
+        error: error.message,
+        errorCode: error.code,
+        palletId: req.params.id,
+        userId: req.user?.id
+      });
+
+      return res.status(statusCode).json({
+        success: false,
+        message: error.message || 'Failed to set current pallet',
+        code: error.code,
+        details: error.details
+      });
+    }
+  }
+
+  /**
    * Create new pallet (automatic or manual)
    * POST /api/v1/pallets
    */
@@ -393,7 +446,8 @@ class PalletController {
         palletId,
         panelId: panelId, // UUID string, not integer
         position: position ? parseInt(position) : undefined,
-        addedBy: req.user?.id || null
+        addedBy: req.user?.id || null,
+        finalGrade: finalGrade
       });
 
       logger.info('Panel added to pallet via API', {

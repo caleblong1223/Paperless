@@ -51,6 +51,37 @@ class ManufacturingOrderController {
   }
 
   /**
+   * Get next manufacturing order number
+   * GET /api/manufacturing-orders/next-order-number
+   */
+  async getNextOrderNumber(req, res) {
+    try {
+      const yearParam = req.query.year ? parseInt(req.query.year) : null;
+      const year = Number.isNaN(yearParam) ? null : yearParam;
+      const orderNumber = await manufacturingOrderService.getNextOrderNumber(year);
+
+      res.json({
+        success: true,
+        data: {
+          orderNumber
+        }
+      });
+    } catch (error) {
+      manufacturingLogger.error('Failed to generate next manufacturing order number', {
+        error: error.message,
+        userId: req.user?.id,
+        query: req.query
+      });
+
+      res.status(500).json({
+        success: false,
+        message: 'Failed to generate manufacturing order number',
+        error: process.env.NODE_ENV === 'development' ? error.stack : undefined
+      });
+    }
+  }
+
+  /**
    * Get manufacturing order by ID
    * GET /api/manufacturing-orders/:id
    */

@@ -1159,14 +1159,16 @@ export class WorkflowRoutingService extends EventEmitter {
     let failedCount = 0;
     let numericStationId = null;
     
+    let stationNumber = null;
+    let line = physicalStationId.includes('LINE_2') ? 'LINE_2' : 'LINE_1';
+    
     try {
       // First, get the numeric station ID from the stations table
       // Extract station number from physical ID (e.g., "STATION_1_LINE_1" -> 1)
       const match = physicalStationId.match(/STATION_(\d+)_/);
       if (match) {
-        const stationNumber = parseInt(match[1]);
-        // Get line from physical ID
-        const line = physicalStationId.includes('LINE_2') ? 'LINE_2' : 'LINE_1';
+        stationNumber = parseInt(match[1]);
+        // Use previously derived line
         
         const stationLookupQuery = `
           SELECT id FROM stations 
@@ -1183,15 +1185,17 @@ export class WorkflowRoutingService extends EventEmitter {
       // If we couldn't find the station, return default values
       if (!numericStationId) {
         console.warn('[QUEUE] Station not found in database:', physicalStationId);
+        const shouldHideInProgress = stationNumber && stationNumber >= 1 && stationNumber <= 4;
+        const inProgressQueue = shouldHideInProgress ? [] : reworkQueue;
         return {
           stationId: physicalStationId,
           pending: normalQueue,
-          inProgress: reworkQueue,
+          inProgress: inProgressQueue,
           completed: 0,
           failed: 0,
           normalQueueLength: normalQueue.length,
-          reworkQueueLength: reworkQueue.length,
-          totalQueueLength: normalQueue.length + reworkQueue.length,
+          reworkQueueLength: inProgressQueue.length,
+          totalQueueLength: normalQueue.length + inProgressQueue.length,
           nextPanel: this.getNextPanelFromQueue(physicalStationId),
           estimatedWaitTime: this.calculateWaitTime(physicalStationId)
         };
@@ -1244,15 +1248,18 @@ export class WorkflowRoutingService extends EventEmitter {
       });
     }
     
-    return {
+      const shouldHideInProgress = stationNumber && stationNumber >= 1 && stationNumber <= 4;
+      const inProgressQueue = shouldHideInProgress ? [] : reworkQueue;
+
+      return {
       stationId: physicalStationId,
       pending: normalQueue,
-      inProgress: reworkQueue,
+        inProgress: inProgressQueue,
       completed: completedCount,
       failed: failedCount,
       normalQueueLength: normalQueue.length,
-      reworkQueueLength: reworkQueue.length,
-      totalQueueLength: normalQueue.length + reworkQueue.length,
+        reworkQueueLength: inProgressQueue.length,
+        totalQueueLength: normalQueue.length + inProgressQueue.length,
       nextPanel: this.getNextPanelFromQueue(physicalStationId),
       estimatedWaitTime: this.calculateWaitTime(physicalStationId)
     };

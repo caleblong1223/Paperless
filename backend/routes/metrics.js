@@ -155,6 +155,37 @@ router.post('/record/barcode', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * POST /api/v1/metrics/record/sync
+ * Record a background sync event (internal use)
+ */
+router.post('/record/sync', asyncHandler(async (req, res) => {
+  const { duration } = req.body || {};
+
+  if (typeof duration !== 'number' || !Number.isFinite(duration)) {
+    return res.status(400).json(errorResponse(
+      'Missing or invalid duration',
+      'INVALID_DURATION',
+      { duration }
+    ));
+  }
+
+  try {
+    const event = metricsService.recordSyncEvent(req.body);
+    res.status(201).json(successResponse(event, 'Sync event recorded successfully'));
+  } catch (error) {
+    if (error instanceof MetricsServiceError) {
+      res.status(400).json(errorResponse(
+        error.message,
+        error.code,
+        error.details
+      ));
+    } else {
+      throw error;
+    }
+  }
+}));
+
+/**
  * POST /api/v1/metrics/record/panel
  * Record a panel creation event (internal use)
  */

@@ -15,7 +15,8 @@ import {
   CheckCircleIcon,
   ExclamationTriangleIcon,
   InformationCircleIcon,
-  FolderOpenIcon
+  FolderOpenIcon,
+  DatabaseIcon
 } from '@heroicons/react/24/outline';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -23,6 +24,8 @@ import { Select } from '../ui/Select';
 import { Checkbox } from '../ui/Checkbox';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { fileSystemAccessService } from '../../services/fileSystemAccessService';
+
+const sanitizeTestId = (value: string) => value.replace(/[^a-z0-9]+/gi, '-');
 
 interface USBDevice {
   path: string;
@@ -76,13 +79,30 @@ export default function USBExportModal({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [useModernFileSaving, setUseModernFileSaving] = useState(false);
-  const [browserCompatibility, setBrowserCompatibility] = useState(
-    fileSystemAccessService.getBrowserCompatibility()
-  );
+  const initialCompatibility = fileSystemAccessService.getBrowserCompatibility();
+  const [browserCompatibility, setBrowserCompatibility] = useState(initialCompatibility);
+  const [usbInstructions, setUsbInstructions] = useState<string[]>(initialCompatibility.platform.instructions);
+  const [platformLabel, setPlatformLabel] = useState<string>(initialCompatibility.platform.label);
+  const handleRadioKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+    onSelect: () => void
+  ) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onSelect();
+    }
+  };
+
+  const fromInputId = 'usb-export-from-date';
+  const toInputId = 'usb-export-to-date';
 
   // Load initial data
   useEffect(() => {
     if (isOpen) {
+      const compatibility = fileSystemAccessService.getBrowserCompatibility();
+      setBrowserCompatibility(compatibility);
+      setUsbInstructions(compatibility.platform.instructions);
+      setPlatformLabel(compatibility.platform.label);
       loadExportOptions();
       detectUSBDevices();
     }
@@ -277,7 +297,9 @@ export default function USBExportModal({
       const result = await fileSystemAccessService.saveToUSBDirectory(filename, blob);
 
       if (result.success) {
-        setSuccess(`File saved to ${result.location || 'selected directory'}`);
+        const locationLabel = result.location || 'selected directory';
+        const platformInfo = result.platform ? ` (${result.platform})` : '';
+        setSuccess(`File saved to ${locationLabel}${platformInfo}`);
         setTimeout(() => {
           onClose();
         }, 2000);
@@ -363,16 +385,22 @@ export default function USBExportModal({
           </div>
           
           {devices.length > 0 ? (
-            <div className="space-y-2">
+            <div className="space-y-2" role="radiogroup" aria-label="USB devices">
               {devices.map((device) => (
                 <div
                   key={device.path}
+                  role="radio"
+                  aria-checked={selectedDevice === device.path}
+                  data-selected={selectedDevice === device.path}
                   className={`p-3 border rounded-lg cursor-pointer transition-colors ${
                     selectedDevice === device.path
                       ? 'border-blue-500 bg-blue-50'
                       : 'border-gray-200 hover:border-gray-300'
                   }`}
                   onClick={() => setSelectedDevice(device.path)}
+                  onKeyDown={(event) => handleRadioKeyDown(event, () => setSelectedDevice(device.path))}
+                  tabIndex={0}
+                  data-testid={`usb-device-${sanitizeTestId(device.path)}`}
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center">
@@ -406,16 +434,26 @@ export default function USBExportModal({
         {/* Export Format Selection */}
         <div>
           <h4 className="text-md font-medium text-gray-900 mb-3">Export Format</h4>
-          <div className="grid grid-cols-2 gap-3">
+          <div
+            className="grid grid-cols-2 gap-3"
+            role="radiogroup"
+            aria-label="Export formats"
+          >
             {formats.map((format) => (
               <div
                 key={format.id}
+                role="radio"
+                aria-checked={selectedFormat === format.id}
+                data-selected={selectedFormat === format.id}
                 className={`p-3 border rounded-lg cursor-pointer transition-colors ${
                   selectedFormat === format.id
                     ? 'border-blue-500 bg-blue-50'
                     : 'border-gray-200 hover:border-gray-300'
                 }`}
                 onClick={() => setSelectedFormat(format.id)}
+                onKeyDown={(event) => handleRadioKeyDown(event, () => setSelectedFormat(format.id))}
+                tabIndex={0}
+                data-testid={`usb-format-${sanitizeTestId(format.id)}`}
               >
                 <div className="flex items-center">
                   {getFormatIcon(format.id)}
@@ -432,16 +470,26 @@ export default function USBExportModal({
         {/* Export Type Selection */}
         <div>
           <h4 className="text-md font-medium text-gray-900 mb-3">Data to Export</h4>
-          <div className="space-y-2">
+          <div
+            className="space-y-2"
+            role="radiogroup"
+            aria-label="Export data types"
+          >
             {types.map((type) => (
               <div
                 key={type.id}
+                role="radio"
+                aria-checked={selectedType === type.id}
+                data-selected={selectedType === type.id}
                 className={`p-3 border rounded-lg cursor-pointer transition-colors ${
                   selectedType === type.id
                     ? 'border-blue-500 bg-blue-50'
                     : 'border-gray-200 hover:border-gray-300'
                 }`}
                 onClick={() => setSelectedType(type.id)}
+                onKeyDown={(event) => handleRadioKeyDown(event, () => setSelectedType(type.id))}
+                tabIndex={0}
+                data-testid={`usb-type-${sanitizeTestId(type.id)}`}
               >
                 <div className="flex items-center">
                   {getTypeIcon(type.id)}
@@ -461,10 +509,11 @@ export default function USBExportModal({
             <h4 className="text-md font-medium text-gray-900 mb-3">Date Range</h4>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor={fromInputId}>
                   From Date
                 </label>
                 <input
+                  id={fromInputId}
                   type="date"
                   value={dateRange.from}
                   onChange={(e) => setDateRange(prev => ({ ...prev, from: e.target.value }))}
@@ -472,10 +521,11 @@ export default function USBExportModal({
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor={toInputId}>
                   To Date
                 </label>
                 <input
+                  id={toInputId}
                   type="date"
                   value={dateRange.to}
                   onChange={(e) => setDateRange(prev => ({ ...prev, to: e.target.value }))}
@@ -527,18 +577,24 @@ export default function USBExportModal({
         )}
 
         {/* Browser Compatibility Badge */}
-        <div className={`p-3 rounded-lg border ${
-          browserCompatibility.fileSystemAccess 
-            ? 'bg-green-50 border-green-200' 
-            : 'bg-blue-50 border-blue-200'
-        }`}>
+        <div
+          className={`p-3 rounded-lg border ${
+            browserCompatibility.fileSystemAccess
+              ? 'bg-green-50 border-green-200'
+              : 'bg-blue-50 border-blue-200'
+          }`}
+        >
           <div className="flex items-start">
-            <InformationCircleIcon className={`h-5 w-5 mr-2 mt-0.5 ${
-              browserCompatibility.fileSystemAccess ? 'text-green-600' : 'text-blue-600'
-            }`} />
+            <InformationCircleIcon
+              className={`h-5 w-5 mr-2 mt-0.5 ${
+                browserCompatibility.fileSystemAccess ? 'text-green-600' : 'text-blue-600'
+              }`}
+            />
             <div className="flex-1">
               <p className="text-sm font-medium text-gray-900">
-                {browserCompatibility.fileSystemAccess ? 'Advanced File Saving Available' : 'Standard Download Mode'}
+                {browserCompatibility.fileSystemAccess
+                  ? 'Advanced File Saving Available'
+                  : 'Standard Download Mode'}
               </p>
               <p className="text-xs text-gray-600 mt-1">
                 {fileSystemAccessService.getCompatibilityMessage()}
@@ -546,6 +602,20 @@ export default function USBExportModal({
             </div>
           </div>
         </div>
+
+        {/* Platform-specific USB guidance */}
+        {browserCompatibility.platform && (
+          <div className="p-3 rounded-lg border border-gray-200 bg-white">
+            <p className="text-sm font-medium text-gray-900">
+              USB Selection Tips — {platformLabel}
+            </p>
+            <ul className="mt-2 space-y-1 text-xs text-gray-600 list-disc list-inside">
+              {usbInstructions.map((tip, index) => (
+                <li key={index}>{tip}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Export Mode Toggle */}
         {browserCompatibility.fileSystemAccess && (

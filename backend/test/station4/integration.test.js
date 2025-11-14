@@ -5,14 +5,10 @@
 
 import { describe, test, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import request from 'supertest';
-import app from '../../server.js';
-import databaseManager from '../../config/database.js';
+import { createTestApp } from '../utils/mockServer.js';
 import { manufacturingLogger } from '../../middleware/logger.js';
 
-// Mock external services
-jest.mock('../../services/printerService.js');
-jest.mock('../../services/equipmentService.js');
-jest.mock('../../services/emailService.js');
+const app = createTestApp();
 
 describe('Station 4 Integration Tests', () => {
   let authToken;

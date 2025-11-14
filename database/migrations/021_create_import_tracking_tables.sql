@@ -77,7 +77,7 @@ CREATE TABLE import_sessions (
     duration_ms INTEGER, -- Total duration in milliseconds
     
     -- User tracking
-    initiated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    initiated_by UUID REFERENCES users(id) ON DELETE SET NULL,
     initiated_by_username VARCHAR(100),
     
     -- Validation options used
@@ -87,7 +87,7 @@ CREATE TABLE import_sessions (
     -- Rollback support
     can_rollback BOOLEAN DEFAULT TRUE,
     rolled_back_at TIMESTAMP,
-    rolled_back_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    rolled_back_by UUID REFERENCES users(id) ON DELETE SET NULL,
     rollback_reason TEXT,
     
     -- Audit trail
@@ -122,7 +122,7 @@ CREATE TABLE import_records (
     barcode VARCHAR(13) NOT NULL, -- Panel barcode
     
     -- Panel association
-    panel_id INTEGER REFERENCES panels(id) ON DELETE SET NULL,
+    panel_id UUID REFERENCES panels(id) ON DELETE SET NULL,
     
     -- Record action
     action VARCHAR(20) NOT NULL CHECK (action IN (

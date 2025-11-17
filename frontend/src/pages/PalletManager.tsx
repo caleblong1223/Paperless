@@ -1091,7 +1091,6 @@ const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null
                   <th className="text-left p-3 font-semibold text-gray-700">Pallet Number</th>
                   <th className="text-left p-3 font-semibold text-gray-700">Status</th>
                   <th className="text-left p-3 font-semibold text-gray-700">Panels</th>
-                  <th className="text-left p-3 font-semibold text-gray-700">Total Wattage</th>
                   <th className="text-left p-3 font-semibold text-gray-700">Completed</th>
                   <th className="text-left p-3 font-semibold text-gray-700">Actions</th>
                 </tr>
@@ -1112,11 +1111,10 @@ const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null
                       </span>
                     </td>
                     <td className="p-3">{pallet.currentPanelCount} / {pallet.maxCapacity}</td>
-                    <td className="p-3">{pallet.totalWattage ? `${Math.round(pallet.totalWattage)}W` : 'N/A'}</td>
                     <td className="p-3">{pallet.completedAt ? new Date(pallet.completedAt).toLocaleString() : 'N/A'}</td>
                     <td className="p-3">
                       <div className="flex gap-2">
-                        {pallet.status === 'OPEN' && (
+                        {pallet.status === 'OPEN' && palletInfo?.id !== pallet.id && (
                           <Button
                             variant="primary"
                             size="sm"

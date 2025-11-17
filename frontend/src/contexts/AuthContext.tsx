@@ -85,6 +85,16 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
 
 // Initial state with hydration from localStorage
 const hydratedAuth = loadInitialAuth();
+
+// Ensure apiClient has the token before any components mount
+if (hydratedAuth.tokens?.accessToken) {
+  try {
+    apiClient.setAuthToken(hydratedAuth.tokens.accessToken);
+    console.log('[AuthContext] Primed API auth token from hydrated state');
+  } catch (e) {
+    console.error('[AuthContext] Failed to prime API token from hydrated state:', e);
+  }
+}
 const initialState: AuthState = {
   ...hydratedAuth,
   isLoading: false,

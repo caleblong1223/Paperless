@@ -384,10 +384,31 @@ class PalletController {
         createdBy: req.user.id
       });
 
+      let activationResult = null;
+      try {
+        activationResult = await palletGenerationService.setCurrentPallet({
+          palletId: newPallet.palletId,
+          updatedBy: req.user.id
+        });
+        logger.info('Newly created pallet set as active', {
+          palletId: newPallet.palletId,
+          palletNumber: newPallet.palletNumber,
+          moId: newPallet.moId
+        });
+      } catch (activationError) {
+        logger.warn('Created pallet but failed to set as active', {
+          palletId: newPallet.palletId,
+          error: activationError.message
+        });
+      }
+
       res.status(201).json({
         success: true,
         message: 'Pallet created successfully',
-        data: newPallet
+        data: {
+          ...newPallet,
+          activated: Boolean(activationResult)
+        }
       });
 
     } catch (error) {

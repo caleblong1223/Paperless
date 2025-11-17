@@ -1158,11 +1158,31 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         });
       }
       
-      const panelStatus = panelCheck.rows[0].status;
+      const panelStatusRow = panelCheck.rows[0];
+      const panelStatus = panelStatusRow.status;
+      const currentStationId = panelStatusRow.current_station_id;
+
       if (panelStatus !== 'IN_PROGRESS' && panelStatus !== 'COMPLETED') {
-        // Update panel status to IN_PROGRESS if it's not already set correctly
-        await db.query('UPDATE panels SET status = $1 WHERE id = $2', ['IN_PROGRESS', panelId]);
-        logger.warn('Panel status updated to IN_PROGRESS before inspection', { panelId, previousStatus: panelStatus });
+        // Update panel status to IN_PROGRESS and ensure current_station_id is set
+        await db.query(
+          'UPDATE panels SET status = $1, current_station_id = COALESCE(current_station_id, $2) WHERE id = $3',
+          ['IN_PROGRESS', numericStationId, panelId]
+        );
+        logger.warn('Panel status updated to IN_PROGRESS before inspection', { 
+          panelId, 
+          previousStatus: panelStatus,
+          assignedStationId: numericStationId
+        });
+      } else if (!currentStationId) {
+        // Panel already in progress/completed but missing station assignment; set it now
+        await db.query(
+          'UPDATE panels SET current_station_id = $1 WHERE id = $2',
+          [numericStationId, panelId]
+        );
+        logger.info('Backfilled panel current_station_id before inspection', {
+          panelId,
+          stationId: numericStationId
+        });
       }
       
       // Get station type for later use (must be before inspectionQuery definition)

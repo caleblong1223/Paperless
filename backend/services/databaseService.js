@@ -27,6 +27,14 @@ export class DatabaseService {
    */
   async initializeDatabase() {
     try {
+      const allowedEventTypes = [
+        'GENERATED',
+        'INSPECTION_PASS',
+        'INSPECTION_FAIL',
+        'FINAL_VISUAL_INSPECTION',
+        'PALLET_ASSIGN'
+      ];
+
       const client = await databaseManager.getClient();
       
       // Create tables if they don't exist
@@ -513,7 +521,12 @@ export class DatabaseService {
           p.panel_type,
           p.line_assignment,
           p.status as panel_status,
-          COALESCE(s.name, s_insp.name, 'Unknown Station') as station_name,
+          COALESCE(s.name, s_insp.name,
+            CASE 
+              WHEN pal.pallet_number IS NOT NULL THEN 'Pallet Manager'
+              ELSE 'Unknown Station'
+            END
+          ) as station_name,
           mo.order_number
         FROM barcode_events be
         LEFT JOIN panels p ON be.barcode = p.barcode
@@ -544,17 +557,20 @@ export class DatabaseService {
         LEFT JOIN pallet_panels pp ON pp.panel_id = p.id
         LEFT JOIN pallets pal ON pal.id = pp.pallet_id
         WHERE be.barcode = $1
+          AND be.event_type = ANY($2::text[])
         ORDER BY be.timestamp DESC
       `;
       
-      const values = [barcode];
-      let paramCount = 2;
+      const values = [barcode, allowedEventTypes];
+      let paramCount = 3;
+      let limitClause = '';
 
       if (options.limit) {
-        query += ` LIMIT $${paramCount}`;
+        limitClause = ` LIMIT $${paramCount}`;
         values.push(options.limit);
         paramCount++;
       }
+      query += limitClause;
 
       let result;
       try {
@@ -594,7 +610,12 @@ export class DatabaseService {
             p.panel_type,
             p.line_assignment,
             p.status as panel_status,
-            COALESCE(s.name, s_insp.name, 'Unknown Station') as station_name,
+            COALESCE(s.name, s_insp.name,
+              CASE 
+                WHEN pal.pallet_number IS NOT NULL THEN 'Pallet Manager'
+                ELSE 'Unknown Station'
+              END
+            ) as station_name,
             mo.order_number
           FROM barcode_audit_log bal
           LEFT JOIN panels p ON bal.barcode = p.barcode
@@ -615,7 +636,8 @@ export class DatabaseService {
           LEFT JOIN pallet_panels pp ON pp.panel_id = p.id
           LEFT JOIN pallets pal ON pal.id = pp.pallet_id
           WHERE bal.barcode = $1
-          ORDER BY bal.performed_at DESC
+            AND bal.action = ANY($2::text[])
+          ORDER BY bal.performed_at DESC${limitClause}
         `;
         try {
           result = await client.query(fallbackQuery, values);

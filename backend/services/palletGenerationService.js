@@ -593,6 +593,17 @@ export class PalletGenerationService {
         `UPDATE panels SET pallet_id = $1, pallet_position = $2 WHERE id = $3`,
         [palletId, finalPosition, panelId]
       );
+
+      // Log pallet assignment event for barcode history
+      await this.logPalletAssignmentEvent({
+        panelBarcode: panel.barcode,
+        panelId: panel.id,
+        moId: panel.mo_id,
+        palletId,
+        palletNumber: pallet.pallet_number,
+        position: finalPosition,
+        addedBy
+      });
       
       return {
         id: insertResult.rows[0].id,
@@ -623,6 +634,96 @@ export class PalletGenerationService {
         'ADD_PANEL_FAILED',
         { originalError: error.message, errorCode: error.code, errorDetail: error.detail }
       );
+    }
+  }
+
+  /**
+   * Log pallet assignment event for barcode history/audit
+   */
+  async logPalletAssignmentEvent({ panelBarcode, panelId, moId, palletId, palletNumber, position, addedBy }) {
+    try {
+      const barcodeResult = await db.query(
+        `SELECT id FROM mo_barcodes WHERE barcode = $1 LIMIT 1`,
+        [panelBarcode]
+      );
+      const barcodeId = barcodeResult.rows[0]?.id || null;
+
+      const metadata = {
+        palletId,
+        palletNumber,
+        position,
+        assignedAt: new Date().toISOString()
+      };
+
+      // Update barcode status to COMPLETED once panel is palletized
+      if (barcodeId) {
+        const statusUpdate = await db.query(
+          `UPDATE mo_barcodes
+           SET 
+             status = 'COMPLETED',
+             panel_id = COALESCE(panel_id, $2),
+             updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1
+           RETURNING mo_id`,
+          [barcodeId, panelId]
+        );
+
+        if (statusUpdate.rows.length > 0) {
+          await db.query(
+            `INSERT INTO barcode_audit_log (
+               barcode,
+               mo_id,
+               barcode_id,
+               action,
+               action_category,
+               metadata,
+               notes,
+               performed_by,
+               performed_at
+             ) VALUES (
+               $1, $2, $3, 'STATUS_CHANGED', 'SYSTEM_ACTION', $4::jsonb,
+               $5, $6, CURRENT_TIMESTAMP
+             )`,
+            [
+              panelBarcode,
+              statusUpdate.rows[0].mo_id,
+              barcodeId,
+              JSON.stringify({
+                panel_id: panelId,
+                new_status: 'COMPLETED',
+                reason: 'PANEL_PALLETIZED'
+              }),
+              'Barcode status updated to COMPLETED after pallet assignment',
+              addedBy || null
+            ]
+          );
+        }
+      }
+
+      await db.query(
+        `INSERT INTO barcode_audit_log (
+           barcode,
+           mo_id,
+           barcode_id,
+           action,
+           action_category,
+           station_id,
+           metadata,
+           notes,
+           performed_by,
+           performed_at
+         ) VALUES (
+           $1, $2, $3, 'PALLET_ASSIGN', 'PALLET', NULL, $4::jsonb, $5, $6, CURRENT_TIMESTAMP
+         )`,
+        [panelBarcode, moId, barcodeId, JSON.stringify(metadata),
+         `Panel assigned to pallet ${palletNumber}`, addedBy || null]
+      );
+    } catch (error) {
+      this.logger.warn('Failed to log pallet assignment event', {
+        error: error.message,
+        panelBarcode,
+        palletId
+      });
     }
   }
 
@@ -894,7 +995,7 @@ export class PalletGenerationService {
             
             if (configuredPalletResult.rows.length > 0) {
               const configuredPallet = configuredPalletResult.rows[0];
-              if (configuredPallet.status === 'OPEN') {
+              if (configuredPallet.status !== 'SHIPPED') {
                 return configuredPallet;
               }
             }
@@ -909,8 +1010,15 @@ export class PalletGenerationService {
       // Fallback to latest open pallet
       const fallbackQuery = `
         ${baseSelect}
-        WHERE p.status = 'OPEN'
-        ORDER BY p.created_at DESC
+        WHERE p.status IN ('OPEN','FULL','CLOSED')
+        ORDER BY 
+          CASE 
+            WHEN p.status = 'OPEN' THEN 0
+            WHEN p.status = 'FULL' THEN 1
+            WHEN p.status = 'CLOSED' THEN 2
+            ELSE 3
+          END,
+          p.updated_at DESC
         LIMIT 1
       `;
       

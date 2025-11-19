@@ -1208,10 +1208,10 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       }
 
       // Verify panel exists and has correct status before creating inspection
-      const panelCheck = await db.query(
+  const panelCheck = await db.query(
         'SELECT id, status FROM panels WHERE id = $1',
-        [panelId]
-      );
+    [panelId]
+  );
       
       if (panelCheck.rows.length === 0) {
         return res.status(404).json({
@@ -1228,13 +1228,13 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
 
       if (panelStatus !== 'IN_PROGRESS' && panelStatus !== 'COMPLETED') {
         // Update panel status to IN_PROGRESS and ensure current_station_id is set
-        await db.query(
+    await db.query(
           'UPDATE panels SET status = $1, current_station_id = COALESCE(current_station_id, $2) WHERE id = $3',
-          ['IN_PROGRESS', numericStationId, panelId]
-        );
-        logger.warn('Panel status updated to IN_PROGRESS before inspection', { 
-          panelId, 
-          previousStatus: panelStatus,
+      ['IN_PROGRESS', numericStationId, panelId]
+    );
+    logger.warn('Panel status updated to IN_PROGRESS before inspection', {
+      panelId,
+      previousStatus: panelStatus,
           assignedStationId: numericStationId
         });
       } else if (!currentStationId) {
@@ -1245,8 +1245,8 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         );
         logger.info('Backfilled panel current_station_id before inspection', {
           panelId,
-          stationId: numericStationId
-        });
+      stationId: numericStationId
+    });
       }
       
       // Get station type for later use (must be before inspectionQuery definition)
@@ -1283,11 +1283,11 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           inspection_completed_at = EXCLUDED.inspection_completed_at
         RETURNING id
       `;
-      
+
       // Ensure criteria is always an object, not an array
       let criteriaResults = criteria || {};
       let wattageFromCriteria = null; // Extract wattage from criteria array if present
-      
+
       if (Array.isArray(criteriaResults)) {
         logger.warn('Criteria passed as array, converting to object', { 
           criteria, 
@@ -1358,7 +1358,7 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         if (!wattagePmax && criteriaResults.wattage_measured && typeof criteriaResults.wattage_measured === 'object' && criteriaResults.wattage_measured.value) {
           wattagePmax = criteriaResults.wattage_measured.value;
         }
-        
+
         // Convert to number if it's a valid numeric value
         if (wattagePmax != null) {
           if (typeof wattagePmax === 'number' && !isNaN(wattagePmax)) {
@@ -1366,8 +1366,8 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           } else if (typeof wattagePmax === 'string' && !isNaN(parseFloat(wattagePmax))) {
             wattagePmax = parseFloat(wattagePmax);
           } else {
-            wattagePmax = null;
-          }
+          wattagePmax = null;
+        }
         }
       }
 

@@ -654,7 +654,7 @@ export class PalletGenerationService {
         position,
         assignedAt: new Date().toISOString()
       };
-
+    
       // Update barcode status to COMPLETED once panel is palletized
       if (barcodeId) {
         const statusUpdate = await db.query(
@@ -954,21 +954,21 @@ export class PalletGenerationService {
     }
     
     const baseSelect = `
-      SELECT 
-        p.id,
-        p.pallet_number as "palletNumber",
-        p.mo_id as "moId",
-        mo.order_number as "orderNumber",
-        p.max_capacity as "capacity",
-        p.current_panel_count as "currentPanelCount",
-        p.total_wattage as "totalWattage",
-        p.avg_wattage as "averageWattage",
-        p.status,
-        p.completed_at as "completedAt",
-        p.last_panel_added_at as "lastPanelAddedAt",
-        p.created_at as "createdAt"
-      FROM pallets p
-      LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+        SELECT 
+          p.id,
+          p.pallet_number as "palletNumber",
+          p.mo_id as "moId",
+          mo.order_number as "orderNumber",
+          p.max_capacity as "capacity",
+          p.current_panel_count as "currentPanelCount",
+          p.total_wattage as "totalWattage",
+          p.avg_wattage as "averageWattage",
+          p.status,
+          p.completed_at as "completedAt",
+          p.last_panel_added_at as "lastPanelAddedAt",
+          p.created_at as "createdAt"
+        FROM pallets p
+        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
     `;
     
     try {

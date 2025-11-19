@@ -305,24 +305,24 @@ describe('Station 3 Service Integration', () => {
     test('should trigger sync when online', async () => {
       jest.useFakeTimers();
       try {
-        const panelId = 1;
-        const criteria = {
-          pottingGelApplied: true,
-          jboxSoldered: true,
-          jboxCapped: true,
-          elTested: true,
-          barcodeVerified: true,
-          evaBacksheetAlignment: true
-        };
-        const result = 'pass';
-        const operatorId = 'operator123';
-        const line = 1;
+      const panelId = 1;
+      const criteria = {
+        pottingGelApplied: true,
+        jboxSoldered: true,
+        jboxCapped: true,
+        elTested: true,
+        barcodeVerified: true,
+        evaBacksheetAlignment: true
+      };
+      const result = 'pass';
+      const operatorId = 'operator123';
+      const line = 1;
 
-        // Mock online status
-        mockSyncEngineService.getSyncStatus.mockReturnValue({
-          networkMonitor: { isOnline: true },
-          isSyncing: false
-        });
+      // Mock online status
+      mockSyncEngineService.getSyncStatus.mockReturnValue({
+        networkMonitor: { isOnline: true },
+        isSyncing: false
+      });
 
         const inspectionPromise = station3Service.submitInspection(
           panelId, criteria, result, '', operatorId, line

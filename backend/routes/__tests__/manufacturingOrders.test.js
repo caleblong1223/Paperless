@@ -5,7 +5,7 @@
 
 import request from 'supertest';
 import express from 'express';
-import manufacturingOrdersRoutes from '../manufacturingOrders.js';
+import manufacturingOrdersRoutes from '../manufacturing-orders.js';
 import manufacturingOrderService from '../../services/manufacturingOrderService.js';
 
 // Mock the manufacturing order service

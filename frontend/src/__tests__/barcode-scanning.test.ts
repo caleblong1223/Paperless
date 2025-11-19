@@ -34,7 +34,11 @@ Object.defineProperty(navigator, 'onLine', {
 });
 
 const renderWithRouter = (component: React.ReactElement) => {
-  return render(<BrowserRouter>{component}</BrowserRouter>);
+  return render(
+    <BrowserRouter>
+      {component}
+    </BrowserRouter>
+  );
 };
 
 describe.skip('Barcode Scanning System Integration', () => {

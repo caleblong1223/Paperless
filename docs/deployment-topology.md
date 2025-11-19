@@ -71,3 +71,6 @@ graph LR
 - **Security Controls**: WAF/IP filtering optional, TLS termination at Nginx, JWT auth, audit logs persisted in Postgres (`security_events`, `audit_log`).
 
 
+
+
+

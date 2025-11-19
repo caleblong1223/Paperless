@@ -99,7 +99,13 @@ export class ServiceWorkerManager {
    * Setup background sync for offline data synchronization
    */
   private async setupBackgroundSync(): Promise<void> {
-    if (!this.registration || !('sync' in window.ServiceWorkerRegistration.prototype)) {
+    if (!this.registration) {
+      console.warn('Background Sync not supported: Service Worker not registered');
+      return;
+    }
+
+    // Check if sync is available on the registration
+    if (!('sync' in this.registration)) {
       console.warn('Background Sync not supported');
       return;
     }
@@ -291,9 +297,11 @@ export class ServiceWorkerManager {
     });
 
     // Service worker messages
-    navigator.serviceWorker.addEventListener('message', (event) => {
-      this.handleServiceWorkerMessage(event);
-    });
+    if (navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === 'function') {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        this.handleServiceWorkerMessage(event);
+      });
+    }
   }
 
   /**
@@ -344,6 +352,11 @@ export class ServiceWorkerManager {
     updateAvailable: boolean;
     registration: ServiceWorkerRegistration | null;
   } {
+    // Update isOnline from navigator.onLine dynamically
+    if (typeof navigator !== 'undefined' && 'onLine' in navigator) {
+      this.isOnline = navigator.onLine;
+    }
+    
     return {
       registered: !!this.registration,
       online: this.isOnline,

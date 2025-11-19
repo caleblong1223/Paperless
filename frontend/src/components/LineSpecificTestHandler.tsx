@@ -12,7 +12,7 @@ import {
   AlertTriangle,
   Info
 } from 'lucide-react';
-import stationWorkflowService from '../services/stationWorkflowService';
+// import stationWorkflowService from '../services/stationWorkflowService'; // Not currently used
 
 interface LineSpecificTestHandlerProps {
   stationId: string;
@@ -36,7 +36,7 @@ interface LineSpecificTest {
   id: string;
   name: string;
   description: string;
-  icon: React.ReactNode;
+  IconComponent: React.ComponentType<{ className?: string }>;
   applicableLines: ('LINE_1' | 'LINE_2')[];
   required: boolean;
   weight: number;
@@ -53,7 +53,7 @@ const LINE_SPECIFIC_TESTS: LineSpecificTest[] = [
     id: 'mirror_examination',
     name: 'Mirror Examination',
     description: 'Mirror examination completed (Line 1 only)',
-    icon: <Eye className="h-5 w-5" />,
+    IconComponent: Eye,
     applicableLines: ['LINE_1'],
     required: true,
     weight: 10,
@@ -63,7 +63,7 @@ const LINE_SPECIFIC_TESTS: LineSpecificTest[] = [
     id: 'second_el_test',
     name: 'Second EL Test',
     description: 'Second EL test completed (Line 2 only)',
-    icon: <Zap className="h-5 w-5" />,
+    IconComponent: Zap,
     applicableLines: ['LINE_2'],
     required: true,
     weight: 15,
@@ -134,7 +134,7 @@ const TestCard: React.FC<{
     `}>
       <div className="flex items-start space-x-3">
         <div className="flex-shrink-0">
-          {test.icon}
+          <test.IconComponent className="h-5 w-5" />
         </div>
         
         <div className="flex-1 min-w-0">
@@ -227,13 +227,14 @@ const LineSpecificTestHandler: React.FC<LineSpecificTestHandlerProps> = ({
   panelId,
   onTestChange,
   onValidationChange,
-  initialResults = {},
+  initialResults,
   disabled = false,
   className = ''
 }) => {
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
   const [isValid, setIsValid] = useState(true);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const memoizedInitialResults = React.useMemo(() => initialResults || {}, [initialResults]);
 
   // Initialize test results
   useEffect(() => {
@@ -241,7 +242,7 @@ const LineSpecificTestHandler: React.FC<LineSpecificTestHandlerProps> = ({
     
     LINE_SPECIFIC_TESTS.forEach(test => {
       if (test.applicableLines.includes(line)) {
-        initialTestResults[test.id] = initialResults[test.id] || {
+        initialTestResults[test.id] = memoizedInitialResults[test.id] || {
           status: 'PENDING',
           timestamp: new Date().toISOString()
         };
@@ -256,7 +257,7 @@ const LineSpecificTestHandler: React.FC<LineSpecificTestHandlerProps> = ({
     });
 
     setTestResults(initialTestResults);
-  }, [line, initialResults]);
+  }, [line, memoizedInitialResults]);
 
   // Validate test results
   const validateResults = useCallback(() => {

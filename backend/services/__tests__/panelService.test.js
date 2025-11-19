@@ -4,6 +4,12 @@
 import { jest } from '@jest/globals';
 import { PanelService, PanelServiceError } from '../panelService.js';
 import { BarcodeError } from '../../utils/barcodeProcessor.js';
+import { ManufacturingError } from '../../utils/errorHandling.js';
+import * as performanceOptimizer from '../../utils/performanceOptimizer.js';
+
+// Mock barcode processor
+const mockProcessBarcodeOptimized = jest.fn();
+jest.spyOn(performanceOptimizer, 'processBarcodeOptimized').mockImplementation(mockProcessBarcodeOptimized);
 
 // Mock database manager
 const mockDatabaseManager = {
@@ -22,6 +28,7 @@ describe('PanelService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockProcessBarcodeOptimized.mockClear();
     panelService = new PanelService();
     panelService.db = mockDatabaseManager;
   });
@@ -39,6 +46,39 @@ describe('PanelService', () => {
     };
 
     beforeEach(() => {
+      // Mock successful barcode processing
+      mockProcessBarcodeOptimized.mockResolvedValue({
+        success: true,
+        barcode: validBarcode,
+        components: {
+          companyPrefix: 'CRS',
+          year: '24',
+          frameType: 'W',
+          backsheetType: 'T',
+          panelType: '36',
+          sequence: '00001',
+          raw: validBarcode
+        },
+        lineAssignment: {
+          isValid: true,
+          lineName: 'LINE_1',
+          lineNumber: 1,
+          panelType: '36',
+          stationRange: [1, 2, 3, 4]
+        },
+        manufacturing: {
+          initialStation: 1,
+          lineType: 'LINE_1',
+          panelTypeEnum: 'TYPE_36'
+        },
+        validation: {
+          isValid: true,
+          errors: [],
+          validationTimestamp: new Date().toISOString()
+        },
+        processedAt: new Date().toISOString()
+      });
+
       mockDatabaseManager.getClient.mockResolvedValue(mockClient);
       mockClient.query
         .mockResolvedValueOnce(undefined) // BEGIN
@@ -63,24 +103,80 @@ describe('PanelService', () => {
     });
 
     test('should handle barcode uniqueness violation', async () => {
-      // Mock existing barcode
+      // Reset mocks
+      mockClient.query.mockReset();
+      
+      // Mock barcode processing to succeed
+      mockProcessBarcodeOptimized.mockResolvedValue({
+        success: true,
+        barcode: validBarcode,
+        components: {
+          companyPrefix: 'CRS',
+          year: '24',
+          frameType: 'W',
+          backsheetType: 'T',
+          panelType: '36',
+          sequence: '00001',
+          raw: validBarcode
+        },
+        lineAssignment: {
+          isValid: true,
+          lineName: 'LINE_1',
+          lineNumber: 1,
+          panelType: '36',
+          stationRange: [1, 2, 3, 4]
+        },
+        manufacturing: {
+          initialStation: 1,
+          lineType: 'LINE_1',
+          panelTypeEnum: 'TYPE_36'
+        },
+        validation: {
+          isValid: true,
+          errors: [],
+          validationTimestamp: new Date().toISOString()
+        },
+        processedAt: new Date().toISOString()
+      });
+
+      // Mock uniqueness check to fail (barcode already exists)
+      // The query is called with SQL string and parameters, so we need to match that
       mockClient.query
         .mockResolvedValueOnce(undefined) // BEGIN
-        .mockResolvedValueOnce({ rows: [{ id: 'existing-id' }] }); // uniqueness check fails
+        .mockImplementationOnce((query, params) => {
+          // Check if this is the uniqueness check query
+          if (query.includes('SELECT id, barcode FROM panels WHERE barcode')) {
+            return Promise.resolve({ rows: [{ id: 'existing-id', barcode: validBarcode }] });
+          }
+          return Promise.resolve({ rows: [] });
+        });
 
+      // The error gets wrapped by retry mechanism after retries
       await expect(panelService.createPanelFromBarcode(validBarcode))
         .rejects
-        .toThrow(PanelServiceError);
+        .toThrow(ManufacturingError);
       
+      // Verify rollback was called (may be called multiple times due to retries)
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
     });
 
     test('should handle invalid barcode format', async () => {
       const invalidBarcode = 'INVALID123';
 
+      // Mock barcode processing to fail
+      mockProcessBarcodeOptimized.mockResolvedValue({
+        success: false,
+        error: 'Invalid barcode format',
+        validation: {
+          isValid: false,
+          errors: ['Invalid barcode format']
+        }
+      });
+
+      // Invalid barcode format errors get wrapped by retry mechanism
       await expect(panelService.createPanelFromBarcode(invalidBarcode))
         .rejects
-        .toThrow(PanelServiceError);
+        .toThrow(ManufacturingError);
     });
 
     test('should apply manual overrides correctly', async () => {
@@ -174,7 +270,8 @@ describe('PanelService', () => {
         rows: [{
           id: 'uuid-123',
           barcode: 'CRS24WT3600001',
-          status: 'PENDING'
+          status: 'PENDING',
+          mo_id: null
         }]
       };
 
@@ -182,16 +279,29 @@ describe('PanelService', () => {
         rows: [{
           id: 'uuid-123',
           barcode: 'CRS24WT3600001',
-          status: 'IN_PROGRESS'
+          status: 'IN_PROGRESS',
+          mo_id: null
         }]
       };
 
       mockDatabaseManager.getClient.mockResolvedValue(mockClient);
       mockClient.query
         .mockResolvedValueOnce(undefined) // BEGIN
-        .mockResolvedValueOnce(mockCurrentPanel) // get current
-        .mockResolvedValueOnce(mockUpdatedPanel) // update
-        .mockResolvedValueOnce(undefined) // audit log
+        .mockImplementationOnce((query, params) => {
+          // Match the SELECT query for current panel
+          if (query.includes('SELECT * FROM panels WHERE id')) {
+            return Promise.resolve(mockCurrentPanel);
+          }
+          return Promise.resolve({ rows: [] });
+        })
+        .mockImplementationOnce((query, params) => {
+          // Match the UPDATE query
+          if (query.includes('UPDATE panels')) {
+            return Promise.resolve(mockUpdatedPanel);
+          }
+          return Promise.resolve({ rows: [] });
+        })
+        .mockResolvedValueOnce(undefined) // audit log (logStatusChange)
         .mockResolvedValueOnce(undefined); // COMMIT
 
       const result = await panelService.updatePanelStatus('uuid-123', 'IN_PROGRESS', 1);
@@ -243,9 +353,10 @@ describe('PanelService', () => {
     test('should handle database connection errors', async () => {
       mockDatabaseManager.getClient.mockRejectedValue(new Error('Connection failed'));
 
+      // Database connection errors get wrapped by retry mechanism
       await expect(panelService.createPanelFromBarcode('CRS24WT3600001'))
         .rejects
-        .toThrow(PanelServiceError);
+        .toThrow(ManufacturingError);
     });
 
     test('should properly rollback transactions on error', async () => {

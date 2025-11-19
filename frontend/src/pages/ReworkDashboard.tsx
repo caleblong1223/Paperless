@@ -115,6 +115,61 @@ export default function ReworkDashboard() {
     enabled: true
   });
 
+  // Handle rework decision: F (Failed) or B (Back to line)
+  const handleReworkDecision = async (panelId: string, decision: 'F' | 'B') => {
+    if (!window.confirm(
+      decision === 'F' 
+        ? 'Mark this panel as Failed (Final)? This cannot be undone.'
+        : 'Send this panel Back to Line for rework?'
+    )) {
+      return;
+    }
+
+    try {
+      setIsLoading(true);
+      setError(null);
+
+      const token = localStorage.getItem('auth_tokens');
+      const parsedTokens = token ? JSON.parse(token) : null;
+      const accessToken = parsedTokens?.accessToken;
+
+      const response = await fetch(`/api/v1/rework/${panelId}/decision`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          decision,
+          decidedBy: user?.username || 'admin',
+          notes: decision === 'F' ? 'Marked as final failure by admin' : 'Sent back to line for rework'
+        })
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.message || 'Failed to process rework decision');
+      }
+
+      const result = await response.json();
+      
+      alert(
+        decision === 'F' 
+          ? 'Panel marked as Failed (Final)'
+          : `Panel sent back to line. It will be available at Station ${result.data.reEntryStationId || 'original station'}`
+      );
+
+      // Reload dashboard data
+      await loadDashboardData();
+
+    } catch (err: any) {
+      console.error('Error processing rework decision:', err);
+      setError(err.message || 'Failed to process rework decision');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadDashboardData();
     
@@ -440,6 +495,7 @@ export default function ReworkDashboard() {
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Wait Time</th>
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Re-entry</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
@@ -476,6 +532,24 @@ export default function ReworkDashboard() {
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-600">
                           Station {item.re_entry_station_id}
+                        </td>
+                        <td className="px-4 py-3 text-sm">
+                          <div className="flex space-x-2">
+                            <button
+                              onClick={() => handleReworkDecision(item.panel_id, 'F')}
+                              className="px-3 py-1 bg-red-600 text-white rounded hover:bg-red-700 text-sm font-medium"
+                              title="Mark as Failed (Final)"
+                            >
+                              F
+                            </button>
+                            <button
+                              onClick={() => handleReworkDecision(item.panel_id, 'B')}
+                              className="px-3 py-1 bg-green-600 text-white rounded hover:bg-green-700 text-sm font-medium"
+                              title="Back to Line (Rework)"
+                            >
+                              B
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

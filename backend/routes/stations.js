@@ -1190,11 +1190,13 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       
       // Upsert inspection per (panel_id, station_id). Always include next_station_id (nullable) to satisfy routing rules.
       // For Station 4, include wattage_pmax in the insert
+      // For FAIL results, set requires_rework = TRUE so trigger routes to rework queue
+      const requiresRework = !overallResult; // TRUE if inspection failed
       const inspectionQuery = numericId === 4 || stationType === 'PERFORMANCE_FINAL' ? `
         INSERT INTO inspections (
           panel_id, station_id, inspector_id, overall_result, criteria_results, notes, next_station_id, inspection_completed_at,
-          wattage_pmax
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, $8)
+          wattage_pmax, requires_rework, failure_reason
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, $8, $9, $10)
         ON CONFLICT ON CONSTRAINT unique_panel_station_inspection
         DO UPDATE SET 
           inspector_id = EXCLUDED.inspector_id,
@@ -1203,12 +1205,15 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           notes = EXCLUDED.notes,
           next_station_id = EXCLUDED.next_station_id,
           inspection_completed_at = EXCLUDED.inspection_completed_at,
-          wattage_pmax = COALESCE(EXCLUDED.wattage_pmax, inspections.wattage_pmax)
+          wattage_pmax = COALESCE(EXCLUDED.wattage_pmax, inspections.wattage_pmax),
+          requires_rework = EXCLUDED.requires_rework,
+          failure_reason = EXCLUDED.failure_reason
         RETURNING id
       ` : `
         INSERT INTO inspections (
-          panel_id, station_id, inspector_id, overall_result, criteria_results, notes, next_station_id, inspection_completed_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
+          panel_id, station_id, inspector_id, overall_result, criteria_results, notes, next_station_id, inspection_completed_at,
+          requires_rework, failure_reason
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, $8, $9)
         ON CONFLICT ON CONSTRAINT unique_panel_station_inspection
         DO UPDATE SET 
           inspector_id = EXCLUDED.inspector_id,
@@ -1216,7 +1221,9 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           criteria_results = EXCLUDED.criteria_results,
           notes = EXCLUDED.notes,
           next_station_id = EXCLUDED.next_station_id,
-          inspection_completed_at = EXCLUDED.inspection_completed_at
+          inspection_completed_at = EXCLUDED.inspection_completed_at,
+          requires_rework = EXCLUDED.requires_rework,
+          failure_reason = EXCLUDED.failure_reason
         RETURNING id
       `;
       
@@ -1343,7 +1350,16 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         });
       }
       
-      // Build inspection parameters - include wattage for Station 4
+      // Build failure reason from notes or criteria
+      let failureReason = notes || null;
+      if (!failureReason && !overallResult && criteria && Array.isArray(criteria)) {
+        const failItems = criteria.filter(item => item.result === 'FAIL' || item.result === false);
+        if (failItems.length > 0) {
+          failureReason = failItems.map(item => item.name || item.id || 'Unknown').join(', ');
+        }
+      }
+
+      // Build inspection parameters - include wattage for Station 4, requires_rework and failure_reason for FAIL
       const inspectionParams = numericId === 4 || stationType === 'PERFORMANCE_FINAL' ? [
         panelId,
         numericStationId,
@@ -1352,7 +1368,9 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         JSON.stringify(criteriaResults),
         notes || null,
         nextStationDbId || null,
-        wattagePmax
+        wattagePmax,
+        requiresRework,
+        failureReason
       ] : [
         panelId,
         numericStationId,
@@ -1360,7 +1378,9 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         overallResult,
         JSON.stringify(criteriaResults),
         notes || null,
-        nextStationDbId || null
+        nextStationDbId || null,
+        requiresRework,
+        failureReason
       ];
 
       let inspectionResult;
@@ -1484,6 +1504,60 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         console.warn('[INSPECTION] Failed to record barcode history:', auditErr.message);
       }
       
+      // Route panel to rework queue if inspection failed
+      if (result === 'FAIL') {
+        try {
+          // Extract failure reasons from criteria
+          const failureReasons = [];
+          if (criteria && Array.isArray(criteria)) {
+            criteria.forEach(item => {
+              if (item.result === 'FAIL' || item.result === false) {
+                failureReasons.push({
+                  code: item.id || item.name || 'UNKNOWN',
+                  description: item.description || item.name || item.id || 'Unknown failure',
+                  category: item.category || 'COSMETIC',
+                  severity: item.severity || 'MINOR'
+                });
+              }
+            });
+          }
+
+          // Call routeToRework to create rework_queue entry
+          const inspectionData = {
+            inspectionId: createdInspectionId,
+            notes: notes || 'Panel failed inspection',
+            failureReasons: failureReasons,
+            criteria: criteriaResults
+          };
+
+          await workflowRoutingService.routeToRework(
+            panelId,
+            numericStationId,
+            inspectionData
+          );
+
+          console.log(`[REWORK] Panel routed to rework queue:`, {
+            panelId,
+            stationId: numericStationId,
+            failureReasons: failureReasons.length
+          });
+
+          logger.info('Panel routed to rework queue', {
+            panelId,
+            stationId: numericStationId,
+            failureReasons: failureReasons.length
+          });
+        } catch (reworkError) {
+          console.warn('[REWORK] Failed to route panel to rework:', reworkError.message);
+          logger.warn('Failed to route panel to rework queue', {
+            error: reworkError.message,
+            panelId,
+            stationId: numericStationId
+          });
+          // Don't fail the inspection if rework routing fails - panel status is already updated by trigger
+        }
+      }
+
       // Route panel to next station if inspection passed
       // Simple database-based routing: Update panel's current_station_id
       if (result === 'PASS') {

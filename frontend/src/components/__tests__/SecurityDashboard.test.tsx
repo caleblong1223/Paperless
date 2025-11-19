@@ -10,10 +10,67 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import SecurityDashboard from '../SecurityDashboard';
 import securityDashboardService from '../../services/securityDashboardService';
+import { useRBAC } from '../../hooks/useRBAC';
+import type { UseRBACReturn } from '../../hooks/useRBAC';
+
+jest.mock('../../hooks/useRBAC', () => ({
+  useRBAC: jest.fn(),
+}));
 
 // Mock the security dashboard service
 jest.mock('../../services/securityDashboardService');
 const mockSecurityDashboardService = securityDashboardService as jest.Mocked<typeof securityDashboardService>;
+const mockUseRBAC = useRBAC as jest.MockedFunction<typeof useRBAC>;
+
+beforeAll(() => {
+  (global as any).Notification = {
+    permission: 'granted',
+    requestPermission: jest.fn().mockResolvedValue('granted'),
+  };
+});
+
+const createMockRBACValue = (): UseRBACReturn => {
+  const mockRole = {
+    id: 'security-admin',
+    name: 'Security Admin',
+    description: 'Full access to security features',
+    level: 100,
+    permissions: []
+  };
+
+  return {
+    currentUser: {
+      id: 'user-123',
+      username: 'security-admin',
+      email: 'admin@company.com',
+      role: mockRole,
+      permissions: [],
+      lastLogin: new Date().toISOString(),
+      isActive: true
+    },
+    isAuthenticated: true,
+    userRole: mockRole,
+    userPermissions: [],
+    userRoleLevel: mockRole.level,
+    hasPermission: jest.fn().mockReturnValue(true),
+    hasAnyPermission: jest.fn().mockReturnValue(true),
+    hasAllPermissions: jest.fn().mockReturnValue(true),
+    canAccessFeature: jest.fn().mockReturnValue(true),
+    canPerformAction: jest.fn().mockReturnValue(true),
+    hasRole: jest.fn().mockReturnValue(true),
+    hasMinimumRoleLevel: jest.fn().mockReturnValue(true),
+    isAdmin: jest.fn().mockReturnValue(true),
+    isAnalystOrHigher: jest.fn().mockReturnValue(true),
+    isOperatorOrHigher: jest.fn().mockReturnValue(true),
+    setCurrentUser: jest.fn(),
+    clearCurrentUser: jest.fn(),
+    updateUserRole: jest.fn(),
+    availableRoles: [mockRole],
+    getRoleById: jest.fn().mockReturnValue(mockRole),
+    filterDataByPermissions: (data, permissionCheck) => data.filter(permissionCheck),
+    logAccessAttempt: jest.fn()
+  };
+};
 
 // Mock data
 const mockSecurityMetrics = {
@@ -187,6 +244,7 @@ describe('SecurityDashboard', () => {
   beforeEach(() => {
     // Reset all mocks
     jest.clearAllMocks();
+    mockUseRBAC.mockReturnValue(createMockRBACValue());
     
     // Setup default mock implementations
     mockSecurityDashboardService.getSecurityMetrics.mockResolvedValue(mockSecurityMetrics);

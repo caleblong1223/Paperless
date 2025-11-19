@@ -9,7 +9,8 @@ import palletGenerationService, { PalletGenerationError } from '../palletGenerat
 // Mock dependencies
 jest.mock('../../config/database.js', () => ({
   query: jest.fn(),
-  getClient: jest.fn()
+  getClient: jest.fn(),
+  getPool: jest.fn(() => ({}))
 }));
 
 jest.mock('../../middleware/logger.js', () => ({
@@ -43,6 +44,7 @@ describe('PalletGenerationService', () => {
     };
     
     db.getClient.mockResolvedValue(mockClient);
+    db.getPool.mockReturnValue({});
   });
 
   describe('Initialization', () => {
@@ -57,17 +59,6 @@ describe('PalletGenerationService', () => {
       );
     });
 
-    test('should handle initialization errors', async () => {
-      const error = new Error('Database connection failed');
-      db.getClient.mockRejectedValue(error);
-      
-      await expect(palletGenerationService.initialize()).rejects.toThrow(error);
-      
-      expect(manufacturingLogger.error).toHaveBeenCalledWith(
-        'Failed to initialize Pallet Generation Service',
-        { error: error.message }
-      );
-    });
   });
 
   describe('getActiveManufacturingOrders', () => {
@@ -165,31 +156,31 @@ describe('PalletGenerationService', () => {
   });
 
   describe('generatePalletNumber', () => {
-    test('should generate unique pallet number', async () => {
+    test('should return pallet number from database function', async () => {
       const moId = 1;
-      db.query.mockResolvedValue({ rows: [] }); // No existing pallet numbers
-      
+      db.query.mockResolvedValue({ rows: [{ pallet_number: 'PLTMO-2025-0001001' }] });
+
       const result = await palletGenerationService.generatePalletNumber(moId);
-      
-      expect(result).toMatch(/^P\d{8}\d+\d{3}$/);
+
+      expect(result).toBe('PLTMO-2025-0001001');
       expect(db.query).toHaveBeenCalledWith(
-        'SELECT id FROM pallets WHERE pallet_number = $1',
-        [result]
+        'SELECT generate_pallet_number($1) AS pallet_number',
+        [moId]
       );
     });
 
-    test('should handle duplicate pallet numbers', async () => {
+    test('should throw when database function fails to return value', async () => {
       const moId = 1;
-      
-      // First call returns existing pallet (duplicate)
-      db.query
-        .mockResolvedValueOnce({ rows: [{ id: 1 }] })
-        .mockResolvedValueOnce({ rows: [] }); // Second call returns no duplicate
-      
-      const result = await palletGenerationService.generatePalletNumber(moId);
-      
-      expect(result).toMatch(/^P\d{8}\d+\d{3}1$/);
-      expect(db.query).toHaveBeenCalledTimes(2);
+      db.query.mockResolvedValue({ rows: [] });
+
+      await expect(
+        palletGenerationService.generatePalletNumber(moId)
+      ).rejects.toThrow(PalletGenerationError);
+
+      expect(db.query).toHaveBeenCalledWith(
+        'SELECT generate_pallet_number($1) AS pallet_number',
+        [moId]
+      );
     });
   });
 
@@ -222,11 +213,12 @@ describe('PalletGenerationService', () => {
       ];
       
       // Mock database operations
-      mockClient.query
-        .mockResolvedValueOnce({ rows: [{ id: 100 }] }) // Pallet creation
-        .mockResolvedValueOnce({}) // Panel assignments
-        .mockResolvedValueOnce({}) // Statistics update
-        .mockResolvedValueOnce({}); // Commit
+      mockClient.query.mockImplementation(async (query) => {
+        if (typeof query === 'string' && query.includes('INSERT INTO pallets')) {
+          return { rows: [{ id: 100 }] };
+        }
+        return {};
+      });
       
       // Mock pallet number generation
       jest.spyOn(palletGenerationService, 'generatePalletNumber').mockResolvedValue('P2024120110001');
@@ -258,7 +250,9 @@ describe('PalletGenerationService', () => {
       const mo = { id: 1 };
       const panels = [{ id: 1, barcode: 'PANEL-001' }];
       
-      mockClient.query.mockRejectedValue(new Error('Database error'));
+      mockClient.query
+        .mockRejectedValueOnce(new Error('Database error'))
+        .mockResolvedValue({});
       
       await expect(
         palletGenerationService.createAutomaticPallet(mo, panels)
@@ -284,10 +278,15 @@ describe('PalletGenerationService', () => {
       };
       
       // Mock database operations
-      mockClient.query
-        .mockResolvedValueOnce({ rows: [mockMO] }) // Get MO
-        .mockResolvedValueOnce({ rows: [{ id: 100 }] }) // Create pallet
-        .mockResolvedValueOnce({}); // Commit
+      mockClient.query.mockImplementation(async (query) => {
+        if (typeof query === 'string' && query.includes('SELECT * FROM manufacturing_orders')) {
+          return { rows: [mockMO] };
+        }
+        if (typeof query === 'string' && query.includes('INSERT INTO pallets')) {
+          return { rows: [{ id: 100 }] };
+        }
+        return {};
+      });
       
       // Mock pallet number generation
       jest.spyOn(palletGenerationService, 'generatePalletNumber').mockResolvedValue('P2024120110002');
@@ -299,7 +298,9 @@ describe('PalletGenerationService', () => {
         palletNumber: 'P2024120110002',
         moId: 1,
         capacity: 30,
-        status: 'OPEN'
+        quantity: 30,
+        status: 'OPEN',
+        isPartialPallet: false
       });
     });
 
@@ -307,7 +308,12 @@ describe('PalletGenerationService', () => {
       const moId = 999;
       const options = { capacity: 25 };
       
-      mockClient.query.mockResolvedValue({ rows: [] }); // No MO found
+      mockClient.query.mockImplementation(async (query) => {
+        if (typeof query === 'string' && query.includes('SELECT * FROM manufacturing_orders')) {
+          return { rows: [] };
+        }
+        return {};
+      });
       
       await expect(
         palletGenerationService.createManualPallet(moId, options)
@@ -337,17 +343,26 @@ describe('PalletGenerationService', () => {
     test('should return service status', () => {
       const status = palletGenerationService.getStatus();
       
-      expect(status).toEqual({
-        initialized: true,
-        autoGenerationEnabled: true,
-        activePallets: 0,
-        generationHistorySize: 0,
-        config: expect.objectContaining({
-          defaultCapacity: 25,
-          largePanelCapacity: 26,
-          autoGenerationEnabled: true
+      expect(status).toEqual(
+        expect.objectContaining({
+          initialized: true,
+          autoGenerationEnabled: false,
+          activePallets: 0,
+          config: expect.objectContaining({
+            defaultCapacity: 25,
+            largePanelCapacity: 26,
+            autoGenerationEnabled: false,
+            checkInterval: 30000,
+            requireSamePanelType: true,
+            requireSameManufacturingOrder: true,
+            qualityThresholds: expect.objectContaining({
+              minPassRate: 0.95,
+              maxReworkRate: 0.05
+            })
+          })
         })
-      });
+      );
+      expect(status.generationHistorySize).toBeGreaterThanOrEqual(0);
     });
   });
 

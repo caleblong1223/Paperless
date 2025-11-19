@@ -1343,9 +1343,8 @@ export default function SecurityDashboard() {
             Save Settings
           </button>
         </div>
-          </div>
-        </PermissionGate>
-      </div>
+      </PermissionGate>
+    </div>
     );
   };
 

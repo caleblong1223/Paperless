@@ -57,3 +57,68 @@ Object.defineProperty(window, 'matchMedia', {
     dispatchEvent: jest.fn(),
   })),
 });
+
+// Mock import.meta for Vite-specific features in Jest
+// This allows tests to use import.meta.env.MODE and other Vite globals
+if (typeof global.importMeta === 'undefined') {
+  Object.defineProperty(global, 'importMeta', {
+    value: {
+      env: {
+        MODE: 'test',
+        DEV: false,
+        PROD: false,
+        SSR: false,
+      },
+    },
+    writable: true,
+  });
+}
+
+// Also define it on the module scope for direct access
+if (typeof (global as any).import?.meta === 'undefined') {
+  (global as any).import = {
+    meta: {
+      env: {
+        MODE: 'test',
+        DEV: false,
+        PROD: false,
+        SSR: false,
+      },
+    },
+  };
+}
+
+// Mock navigator.serviceWorker for service worker tests
+if (typeof navigator !== 'undefined' && !navigator.serviceWorker) {
+  const mockRegistration = {
+    installing: null,
+    waiting: null,
+    active: null,
+    scope: '/',
+    update: jest.fn(),
+    unregister: jest.fn().mockResolvedValue(true),
+    addEventListener: jest.fn(),
+    sync: {
+      register: jest.fn().mockResolvedValue(undefined)
+    }
+  };
+
+  Object.defineProperty(navigator, 'serviceWorker', {
+    value: {
+      register: jest.fn().mockResolvedValue(mockRegistration),
+      addEventListener: jest.fn(),
+      controller: null,
+      ready: Promise.resolve(mockRegistration),
+      getRegistration: jest.fn().mockResolvedValue(mockRegistration),
+      getRegistrations: jest.fn().mockResolvedValue([mockRegistration])
+    },
+    writable: true,
+    configurable: true
+  });
+
+  Object.defineProperty(navigator, 'onLine', {
+    value: true,
+    writable: true,
+    configurable: true
+  });
+}

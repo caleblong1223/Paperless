@@ -231,7 +231,8 @@ export class RetryMechanism {
     this.baseDelay = options.baseDelay || 1000; // 1 second
     this.maxDelay = options.maxDelay || 30000; // 30 seconds
     this.backoffMultiplier = options.backoffMultiplier || 2;
-    this.jitter = options.jitter || true;
+    // Use nullish coalescing to allow explicit false values
+    this.jitter = options.jitter !== undefined ? options.jitter : true;
     this.retryableErrors = options.retryableErrors || [
       'ECONNRESET',
       'ENOTFOUND',

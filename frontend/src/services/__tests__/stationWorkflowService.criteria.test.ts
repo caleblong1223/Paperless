@@ -3,6 +3,11 @@ import stationWorkflowService, { StationCriteriaResponse } from '../stationWorkf
 // Mock fetch
 global.fetch = jest.fn();
 
+// Disable dev mode fallback for tests
+beforeEach(() => {
+  (stationWorkflowService as any).setDevModeCheck(() => false);
+});
+
 describe('stationWorkflowService.getStationCriteria', () => {
   beforeEach(() => {
     jest.clearAllMocks();

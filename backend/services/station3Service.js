@@ -41,6 +41,10 @@ class Station3Service {
       if (!syncEngineService.isInitialized) {
         await syncEngineService.initialize();
       }
+
+      if (!stationCriteriaValidationEngine.initialized) {
+        await stationCriteriaValidationEngine.initialize();
+      }
       
       // Initialize operation statistics
       this.initializeOperationStats();
@@ -225,14 +229,15 @@ class Station3Service {
 
     try {
       // Validate criteria using station criteria validation engine
-      const validationResult = stationCriteriaValidationEngine.validateCriteria(
+      const validationResult = stationCriteriaValidationEngine.validateStationCriteria(
         'STATION_3',
-        criteria,
-        line === 2 ? 'LINE_2' : 'LINE_1'
+        line === 2 ? 'LINE_2' : 'LINE_1',
+        criteria
       );
-
-      if (!validationResult.isValid) {
-        throw new Error(`Criteria validation failed: ${validationResult.errors.join(', ')}`);
+      const validationPassed = validationResult.overallResult === 'PASS';
+      if (!validationPassed && result === 'pass') {
+        const errorMessages = (validationResult.errors || []).join(', ') || 'Unknown validation error';
+        throw new Error(`Criteria validation failed: ${errorMessages}`);
       }
 
       // Create inspection data
@@ -281,7 +286,7 @@ class Station3Service {
         inspectionId,
         panelId,
         result,
-        validationScore: validationResult.score,
+        validationScore: validationResult.percentageScore ?? validationResult.score ?? 0,
         nextStation: result === 'pass' ? 'Station 4 - Performance & Final' : 'Rework',
         syncTriggered,
         qualityMetrics: this.getQualityMetrics()
@@ -512,8 +517,11 @@ class Station3Service {
    * Calculate quality score
    */
   calculateQualityScore() {
-    const qualityMetrics = this.getQualityMetrics();
-    return Math.round(qualityMetrics.overallPassRate * 10) / 10;
+    const allStats = Array.from(this.operationStats.values());
+    const totalCompleted = allStats.reduce((sum, stat) => sum + stat.completed, 0);
+    const totalPassed = allStats.reduce((sum, stat) => sum + stat.passed, 0);
+    const passRate = totalCompleted > 0 ? (totalPassed / totalCompleted) * 100 : 0;
+    return Math.round(passRate * 10) / 10;
   }
 
   /**

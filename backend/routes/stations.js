@@ -19,6 +19,11 @@ const logger = new ManufacturingLogger('StationsRoute');
 
 // Minimal in-memory workflow state to support Station 1 integration
 const inMemoryWorkflows = new Map(); // key: stationId, value: WorkflowState
+let workflowMockMode = process.env.TEST_STATION_WORKFLOW_MODE === 'in-memory';
+export const setWorkflowMockMode = (enabled) => {
+  workflowMockMode = Boolean(enabled);
+};
+const isInMemoryWorkflowMock = () => workflowMockMode;
 
 function getDefaultStepsForType(type) {
   const stepsByType = {
@@ -290,6 +295,35 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
       error: 'Station not found',
       code: 'STATION_NOT_FOUND',
       stationId
+    });
+  }
+
+  if (isInMemoryWorkflowMock()) {
+    const steps = getDefaultStepsForType(station.stationType) || [];
+    const panelId = barcode;
+    const workflowState = {
+      currentStep: 0,
+      totalSteps: steps.length,
+      steps: steps.map((s, idx) => ({ ...s, status: idx === 0 ? 'IN_PROGRESS' : 'PENDING' })),
+      isCompleted: false,
+      canProceed: true,
+      nextAction: 'Begin inspection workflow',
+      panelBarcode: barcode,
+      panelId
+    };
+    inMemoryWorkflows.set(stationId, workflowState);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        panel: {
+          id: panelId,
+          barcode,
+          stationId,
+          status: 'IN_PROGRESS'
+        },
+        workflowState
+      }
     });
   }
 
@@ -875,6 +909,36 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
   const state = inMemoryWorkflows.get(stationId);
   if (!state) {
     return res.status(409).json({ success: false, error: 'Workflow not initialized', code: 'WORKFLOW_NOT_INITIALIZED' });
+  }
+
+  if (isInMemoryWorkflowMock()) {
+    if (stationId === '4') {
+      state.steps.forEach(step => (step.status = 'COMPLETED'));
+      state.currentStep = state.steps.length - 1;
+      state.isCompleted = true;
+    } else {
+      const currentIdx = state.steps.findIndex(s => s.status === 'IN_PROGRESS');
+      if (currentIdx >= 0) {
+        state.steps[currentIdx].status = 'COMPLETED';
+        if (currentIdx + 1 < state.steps.length) {
+          state.steps[currentIdx + 1].status = 'IN_PROGRESS';
+          state.currentStep = currentIdx + 1;
+          state.isCompleted = false;
+        } else {
+          state.currentStep = state.steps.length - 1;
+          state.isCompleted = true;
+        }
+      }
+    }
+
+    const nextStep = state.steps.find(s => s.status === 'IN_PROGRESS') || null;
+    return res.status(200).json({
+      success: true,
+      data: {
+        workflowState: state,
+        nextStep
+      }
+    });
   }
 
   // For Station 4: Complete ALL workflow steps in one submission (like other stations)

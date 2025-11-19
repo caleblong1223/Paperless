@@ -728,33 +728,42 @@ export class PalletGenerationService {
   }
 
   /**
-   * Generate unique pallet number
+   * Generate unique pallet number using database function
+   * Format: PLT + MO_NUMBER + SEQUENCE (e.g., PLTMO-2025-0001001)
    */
   async generatePalletNumber(moId) {
-    const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const randomSuffix = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-    
-    // Format: PLT + timestamp(8) + moId(padded) + random(3)
-    // Example: PLT20251010005123
-    let palletNumber = `PLT${timestamp}${moId.toString().padStart(3, '0')}${randomSuffix}`;
-    
-    // Ensure uniqueness
-    let counter = 1;
-    while (await this.isPalletNumberExists(palletNumber)) {
-      palletNumber = `PLT${timestamp}${moId.toString().padStart(3, '0')}${randomSuffix}${counter}`;
-      counter++;
-    }
-    
-    return palletNumber;
-  }
+    try {
+      const result = await db.query(
+        'SELECT generate_pallet_number($1) AS pallet_number',
+        [moId]
+      );
+      
+      const palletNumber = result.rows[0]?.pallet_number;
+      if (!palletNumber) {
+        throw new PalletGenerationError(
+          'Failed to generate pallet number',
+          'PALLET_NUMBER_GENERATION_FAILED',
+          { moId }
+        );
+      }
 
-  /**
-   * Check if pallet number exists
-   */
-  async isPalletNumberExists(palletNumber) {
-    const query = 'SELECT id FROM pallets WHERE pallet_number = $1';
-    const result = await db.query(query, [palletNumber]);
-    return result.rows.length > 0;
+      return palletNumber;
+    } catch (error) {
+      this.logger.error('Failed to generate pallet number', {
+        moId,
+        error: error.message
+      });
+      
+      if (error instanceof PalletGenerationError) {
+        throw error;
+      }
+
+      throw new PalletGenerationError(
+        'Failed to generate pallet number',
+        'PALLET_NUMBER_GENERATION_FAILED',
+        { moId, originalError: error.message }
+      );
+    }
   }
 
   /**

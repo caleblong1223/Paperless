@@ -99,12 +99,38 @@ export class StationWorkflowError extends Error {
   }
 }
 
+// Helper function to check if we're in development mode
+// This can be mocked in tests
+// Uses process.env.NODE_ENV for Jest compatibility, falls back to import.meta for Vite
+function isDevelopmentMode(): boolean {
+  // Check process.env first (works in Jest/Node)
+  if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'development') {
+    return true;
+  }
+  // Fallback to import.meta for Vite (only in browser/Vite context)
+  // Use eval to avoid TypeScript compilation of import.meta
+  try {
+    // eslint-disable-next-line no-eval
+    const importMeta = eval('typeof import.meta !== "undefined" ? import.meta : undefined');
+    return importMeta?.env?.MODE === 'development' ?? false;
+  } catch {
+    return false;
+  }
+}
+
 export class StationWorkflowService {
   private baseUrl: string;
   private defaultRetries = 2;
+  // Allow overriding the dev mode check for testing
+  private _isDevMode: () => boolean = isDevelopmentMode;
 
   constructor() {
     this.baseUrl = API_BASE_URL;
+  }
+
+  // Method to override dev mode check for testing
+  public setDevModeCheck(checkFn: () => boolean): void {
+    this._isDevMode = checkFn;
   }
 
   private async request<T>(input: RequestInfo, init?: RequestInit, retries: number = this.defaultRetries): Promise<T> {
@@ -148,7 +174,7 @@ export class StationWorkflowService {
       }
     }
     // Dev fallback: return mocked responses when backend is unavailable
-    if (import.meta?.env?.MODE === 'development') {
+    if (this._isDevMode()) {
       const url = typeof input === 'string' ? input : (input as any).toString();
       try {
         if (/\/api\/v1\/stations\/\d+$/.test(url)) {

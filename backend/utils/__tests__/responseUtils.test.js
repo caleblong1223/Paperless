@@ -661,11 +661,12 @@ describe('Response Utilities', () => {
     it('should handle null and undefined values gracefully', () => {
       const response = successResponse(null, undefined, {});
       
+      // When undefined is passed for message, it uses the default 'Success'
       expect(response).toEqual({
         success: true,
-        message: undefined,
+        message: 'Success', // Default value when undefined is passed
         data: null,
-        timestamp: '2024-01-15T10:30:00.000Z'
+        timestamp: expect.any(String) // Use any string since timestamp is dynamic
       });
     });
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { performanceMonitoringService, K6TrendSummary, K6TrendScenario } from '../services/performanceMonitoringService';
+import { performanceMonitoringService } from '../services/performanceMonitoringService';
+import type { K6TrendSummary, K6TrendScenario } from '../services/performanceMonitoringService';
 
 interface PerformanceMetrics {
   lcp: number | null;
@@ -22,6 +23,8 @@ interface PerformanceAlert {
 }
 
 const PerformanceMonitoringDashboard: React.FC = () => {
+  console.log('🔍 [PerformanceMonitoringDashboard] Component rendering');
+  
   const [metrics, setMetrics] = useState<PerformanceMetrics>({
     lcp: null,
     fid: null,
@@ -39,8 +42,13 @@ const PerformanceMonitoringDashboard: React.FC = () => {
   const [k6Summary, setK6Summary] = useState<K6TrendSummary | null>(null);
   const [k6Loading, setK6Loading] = useState(true);
   const [k6Error, setK6Error] = useState<string | null>(null);
+  const [componentError, setComponentError] = useState<Error | null>(null);
 
-  const { pwaStatus, webVitals, syncStatus } = useNetworkStatus();
+  // Get network status - hooks must be called unconditionally
+  const networkStatus = useNetworkStatus();
+  console.log('✅ [PerformanceMonitoringDashboard] Network status loaded');
+  
+  const { pwaStatus, webVitals, syncStatus } = networkStatus;
 
   // Web Vitals thresholds for production floor reliability
   const thresholds = {
@@ -277,10 +285,20 @@ const PerformanceMonitoringDashboard: React.FC = () => {
 
   useEffect(() => {
     // Start monitoring automatically
-    startMonitoring();
+    try {
+      console.log('🚀 [PerformanceMonitoringDashboard] Starting monitoring');
+      startMonitoring();
+    } catch (error: any) {
+      console.error('❌ [PerformanceMonitoringDashboard] Failed to start monitoring:', error);
+      setComponentError(error);
+    }
 
     return () => {
-      stopMonitoring();
+      try {
+        stopMonitoring();
+      } catch (error) {
+        console.error('❌ [PerformanceMonitoringDashboard] Error stopping monitoring:', error);
+      }
     };
   }, []); // Empty dependency array - only run once on mount
 
@@ -330,8 +348,36 @@ const PerformanceMonitoringDashboard: React.FC = () => {
     }
   }, [webVitals]);
 
+  // Display error if component failed to initialize
+  if (componentError) {
+    return (
+      <div className="max-w-7xl mx-auto p-6">
+        <div className="bg-red-50 border border-red-200 rounded-lg p-6">
+          <h2 className="text-xl font-bold text-red-800 mb-2">Error Loading Performance Dashboard</h2>
+          <p className="text-red-600 mb-4">{componentError.message}</p>
+          <button
+            onClick={() => {
+              setComponentError(null);
+              window.location.reload();
+            }}
+            className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+          >
+            Reload Page
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  console.log('🎨 [PerformanceMonitoringDashboard] Rendering UI');
+  
   return (
     <div className="max-w-7xl mx-auto p-6 space-y-6">
+      {/* Debug: Remove this after confirming component renders */}
+      <div className="bg-blue-100 border-2 border-blue-500 p-4 mb-4 rounded">
+        <p className="text-blue-800 font-bold">✅ Performance Dashboard Component Loaded Successfully</p>
+      </div>
+      
       <div className="bg-white rounded-lg shadow-lg p-6">
         <div className="flex items-center justify-between mb-6">
           <h1 className="text-3xl font-bold text-gray-900">Production Performance Monitor</h1>

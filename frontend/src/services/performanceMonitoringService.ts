@@ -130,6 +130,9 @@ export interface K6TrendSummary {
   cacheUnavailable?: boolean;
 }
 
+// Re-export types for easier importing
+export type { K6TrendScenario, K6TrendSummary, K6TrendEntry };
+
 class PerformanceMonitoringService {
   private baseUrl = '/api/v1/performance-monitoring';
 

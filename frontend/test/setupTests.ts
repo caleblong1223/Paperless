@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import 'fake-indexeddb/auto';
 
 // Mock service worker API for tests
 Object.defineProperty(global.navigator, 'serviceWorker', {
@@ -31,6 +32,10 @@ if (typeof (global as any).TextEncoder === 'undefined') {
   const { TextEncoder, TextDecoder } = require('util');
   (global as any).TextEncoder = TextEncoder;
   (global as any).TextDecoder = TextDecoder as any;
+}
+
+if (typeof (global as any).structuredClone === 'undefined') {
+  (global as any).structuredClone = (value: any) => JSON.parse(JSON.stringify(value));
 }
 
 // Mock performance monitoring service with stable defaults

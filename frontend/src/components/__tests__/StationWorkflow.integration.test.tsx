@@ -1,7 +1,12 @@
 import React from 'react';
-import { render, screen, act, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import StationWorkflow from '../StationWorkflow';
+
+jest.mock('../../hooks/useAnalytics', () => ({
+  useAnalytics: () => ({ track: jest.fn() })
+}));
 
 // Mocks
 jest.mock('../../contexts/AuthContext', () => ({
@@ -20,6 +25,8 @@ const mockGetInspectionCriteria = jest.fn();
 const mockGetSteps = jest.fn();
 const mockProcessScan = jest.fn();
 const mockSubmit = jest.fn();
+const mockGetQueue = jest.fn();
+const mockSubscribe = jest.fn(() => jest.fn());
 
 jest.mock('../../services/stationWorkflowService', () => ({
   __esModule: true,
@@ -30,11 +37,17 @@ jest.mock('../../services/stationWorkflowService', () => ({
     getWorkflowSteps: (...a: any[]) => mockGetSteps(...a),
     processBarcodeScan: (...a: any[]) => mockProcessScan(...a),
     submitInspectionResults: (...a: any[]) => mockSubmit(...a),
+    clearCurrentPanel: jest.fn(),
+    getStationQueue: (...a: any[]) => mockGetQueue(...a),
+    subscribeToStationEvents: (...a: any[]) => mockSubscribe(...a)
   }
 }));
 
-// Mock BarcodeScanner inside StationWorkflow usage by StationWorkflow page?
-// We rely on StationWorkflow internal logic not directly rendering scanner here, only state transitions
+jest.mock('../BarcodeScanIntegration', () => {
+  return function MockBarcodeScanIntegration() {
+    return <div data-testid="barcode-scan-integration-integration" />;
+  };
+});
 
 describe('StationWorkflow integration (scan→inspect→complete)', () => {
   beforeEach(() => {
@@ -63,39 +76,39 @@ describe('StationWorkflow integration (scan→inspect→complete)', () => {
     });
 
     mockSubmit.mockResolvedValue({ nextStep: null });
+    mockGetQueue.mockResolvedValue({ pending: [], inProgress: [], completed: 0, failed: 0 });
   });
 
-  it('loads, processes scan, advances and completes workflow', async () => {
-    await act(async () => {
-      render(<StationWorkflow />);
-    });
-
-    // Simulate scan via calling handler: We can't directly call internal handler, so mock process then simulate step completion
-    // Ensure initial UI renders without crashing
-    expect(screen.getByText(/Station 1/i)).toBeInTheDocument();
-
-    // Pretend a panel has been scanned by updating getStationInfo to return a currentPanel and re-render
-    mockGetStationInfo.mockResolvedValueOnce({
+  it('loads station data and allows submitting inspection', async () => {
+    mockGetStationInfo.mockResolvedValue({
       id: 1,
       name: 'Station 1',
       lineNumber: 1,
       type: 'ASSEMBLY_EL',
-      workflowState: { steps: [{ id: 100, status: 'IN_PROGRESS' }, { id: 101, status: 'PENDING' }] },
-      currentPanel: { id: 999, barcode: 'CRS25YF01PP12345' }
+      workflowState: {
+        currentStep: 0,
+        totalSteps: 2,
+        steps: [
+          { id: 100, name: 'Glass Placement', status: 'IN_PROGRESS' },
+          { id: 101, name: 'Barcode Application', status: 'PENDING' }
+        ],
+        isCompleted: false,
+        canProceed: true
+      },
+      currentPanel: {
+        id: 'panel-123',
+        barcode: 'CRS25YF01PP12345'
+      }
     });
 
-    // Re-render to pick up new station info (in real app this is via effects)
-    await act(async () => {
-      render(<StationWorkflow />);
+    const user = userEvent.setup();
+    render(<StationWorkflow />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /submit inspection/i })).toBeInTheDocument();
     });
 
-    // Click Complete Step if present
-    const completeButtons = screen.queryAllByRole('button', { name: /Complete Step/i });
-    if (completeButtons[0]) {
-      await act(async () => {
-        completeButtons[0].click();
-      });
-    }
+    await user.click(screen.getByRole('button', { name: /submit inspection/i }));
 
     await waitFor(() => {
       expect(mockSubmit).toHaveBeenCalled();

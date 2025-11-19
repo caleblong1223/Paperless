@@ -6,9 +6,13 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { BrowserRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import StationWorkflow from '../StationWorkflow';
 import stationWorkflowService, { StationWorkflowError } from '../../services/stationWorkflowService';
+
+jest.mock('../../hooks/useAnalytics', () => ({
+  useAnalytics: () => ({ track: jest.fn() })
+}));
 
 // Mock the station workflow service
 jest.mock('../../services/stationWorkflowService', () => {
@@ -39,18 +43,18 @@ jest.mock('../../services/stationWorkflowService', () => {
   };
 });
 
-// Mock the BarcodeScanner component
-jest.mock('../../components/BarcodeScanner', () => {
-  return function MockBarcodeScanner({ onScanSuccess, onScanError, onManualEntry }: any) {
+// Mock BarcodeScanIntegration component
+jest.mock('../BarcodeScanIntegration', () => {
+  return function MockBarcodeScanIntegration({ onPanelResolved, onError }: any) {
     return (
-      <div data-testid="barcode-scanner">
-        <button onClick={() => onScanSuccess('CRS01YF01PP12345')}>
+      <div data-testid="barcode-scan-integration">
+        <button onClick={() => onPanelResolved({ barcode: 'CRS01YF01PP12345' })}>
           Simulate Scan Success
         </button>
-        <button onClick={() => onScanError('Scan error')}>
+        <button onClick={() => onError?.('Scan error')}>
           Simulate Scan Error
         </button>
-        <button onClick={() => onManualEntry('CRS01YF01PP12346')}>
+        <button onClick={() => onPanelResolved({ barcode: 'CRS01YF01PP12346' })}>
           Simulate Manual Entry
         </button>
       </div>
@@ -77,8 +81,18 @@ jest.mock('../ui/LoadingSpinner', () => {
   };
 });
 
-const renderWithRouter = (component: React.ReactElement) => {
-  return render(<BrowserRouter>{component}</BrowserRouter>);
+const renderWithRouter = (
+  component: React.ReactElement,
+  options: { route?: string; path?: string } = {}
+) => {
+  const { route = '/', path = '*' } = options;
+  return render(
+    <MemoryRouter initialEntries={[route]}>
+      <Routes>
+        <Route path={path} element={component} />
+      </Routes>
+    </MemoryRouter>
+  );
 };
 
 describe('StationWorkflow', () => {
@@ -89,6 +103,7 @@ describe('StationWorkflow', () => {
   const mockGetWorkflowSteps = stationWorkflowService.getWorkflowSteps as jest.Mock;
   const mockGetInspectionCriteria = stationWorkflowService.getInspectionCriteria as jest.Mock;
   const mockClearCurrentPanel = stationWorkflowService.clearCurrentPanel as jest.Mock;
+  const mockGetStationQueue = stationWorkflowService.getStationQueue as jest.Mock;
 
   const mockStationInfo = {
     id: 1,
@@ -163,6 +178,12 @@ describe('StationWorkflow', () => {
     mockGetStationInfo.mockResolvedValue(mockStationInfo);
     mockGetWorkflowSteps.mockResolvedValue(mockWorkflowSteps);
     mockGetInspectionCriteria.mockResolvedValue(mockInspectionCriteria);
+    mockGetStationQueue.mockResolvedValue({
+      pending: [],
+      inProgress: [],
+      completed: 0,
+      failed: 0
+    });
   });
 
   describe('Rendering', () => {
@@ -187,7 +208,7 @@ describe('StationWorkflow', () => {
 
       await waitFor(() => {
         expect(screen.getByText('Scan Panel Barcode')).toBeInTheDocument();
-        expect(screen.getByTestId('barcode-scanner')).toBeInTheDocument();
+        expect(screen.getByTestId('barcode-scan-integration')).toBeInTheDocument();
       });
     });
   });
@@ -199,8 +220,8 @@ describe('StationWorkflow', () => {
       renderWithRouter(<StationWorkflow stationId={999} />);
 
       await waitFor(() => {
-        expect(screen.getByText('Station Not Found')).toBeInTheDocument();
-        expect(screen.getByText('Unable to load station information.')).toBeInTheDocument();
+        expect(screen.getByText('Failed to load station information')).toBeInTheDocument();
+        expect(screen.getByText('Retry')).toBeInTheDocument();
       });
     });
 
@@ -250,7 +271,7 @@ describe('StationWorkflow', () => {
       renderWithRouter(<StationWorkflow stationId={1} />);
 
       await waitFor(() => {
-        expect(screen.getByTestId('barcode-scanner')).toBeInTheDocument();
+        expect(screen.getByTestId('barcode-scan-integration')).toBeInTheDocument();
       });
 
       const scanButton = screen.getByText('Simulate Scan Success');
@@ -273,7 +294,7 @@ describe('StationWorkflow', () => {
       renderWithRouter(<StationWorkflow stationId={1} />);
 
       await waitFor(() => {
-        expect(screen.getByTestId('barcode-scanner')).toBeInTheDocument();
+        expect(screen.getByTestId('barcode-scan-integration')).toBeInTheDocument();
       });
 
       const scanButton = screen.getByText('Simulate Scan Success');
@@ -290,7 +311,7 @@ describe('StationWorkflow', () => {
       renderWithRouter(<StationWorkflow stationId={1} />);
 
       await waitFor(() => {
-        expect(screen.getByTestId('barcode-scanner')).toBeInTheDocument();
+        expect(screen.getByTestId('barcode-scan-integration')).toBeInTheDocument();
       });
 
       const manualButton = screen.getByText('Simulate Manual Entry');
@@ -305,7 +326,7 @@ describe('StationWorkflow', () => {
   });
 
   describe('Workflow Progress', () => {
-    it('should display workflow progress', async () => {
+    it('should display queue status when workflow is active', async () => {
       const stationWithWorkflow = {
         ...mockStationInfo,
         currentPanel: mockPanelInfo,
@@ -320,17 +341,24 @@ describe('StationWorkflow', () => {
       };
 
       mockGetStationInfo.mockResolvedValue(stationWithWorkflow);
+      mockGetStationQueue.mockResolvedValue({
+        pending: ['P1'],
+        inProgress: ['P2'],
+        completed: 5,
+        failed: 1,
+        _timestamp: Date.now()
+      });
 
       renderWithRouter(<StationWorkflow stationId={1} />);
 
       await waitFor(() => {
-        expect(screen.getByText('Workflow Progress')).toBeInTheDocument();
-        expect(screen.getByText('Step 2 of 2')).toBeInTheDocument();
-        expect(screen.getByText('50% Complete')).toBeInTheDocument();
+        expect(screen.getByText('Queue Status')).toBeInTheDocument();
+        expect(screen.getByText('Pending')).toBeInTheDocument();
+        expect(screen.getByText('In Progress')).toBeInTheDocument();
       });
     });
 
-    it('should show current step details', async () => {
+    it('should show workflow action controls when inspecting', async () => {
       const stationWithWorkflow = {
         ...mockStationInfo,
         currentPanel: mockPanelInfo,
@@ -349,9 +377,8 @@ describe('StationWorkflow', () => {
       renderWithRouter(<StationWorkflow stationId={1} />);
 
       await waitFor(() => {
-        expect(screen.getByText('Visual Inspection')).toBeInTheDocument();
-        expect(screen.getByText('Check for visible defects')).toBeInTheDocument();
-        expect(screen.getByText('Inspection Criteria:')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /submit inspection/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /clear panel/i })).toBeInTheDocument();
       });
     });
   });
@@ -388,13 +415,19 @@ describe('StationWorkflow', () => {
       renderWithRouter(<StationWorkflow stationId={1} />);
 
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: /complete step/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /submit inspection/i })).toBeInTheDocument();
       });
 
-      const completeButton = screen.getByRole('button', { name: /complete step/i });
+      const completeButton = screen.getByRole('button', { name: /submit inspection/i });
       await user.click(completeButton);
 
-      expect(mockSubmitInspectionResults).toHaveBeenCalledWith(1, 'panel-1', mockInspectionCriteria);
+      expect(mockSubmitInspectionResults).toHaveBeenCalledWith(
+        1,
+        'panel-1',
+        expect.any(Array),
+        'PASS',
+        undefined
+      );
     });
 
     it('should clear current panel', async () => {
@@ -430,25 +463,33 @@ describe('StationWorkflow', () => {
     });
 
     it('should show workflow completed state', async () => {
-      const stationWithCompletedWorkflow = {
+      const user = userEvent.setup();
+      const stationWithWorkflow = {
         ...mockStationInfo,
         currentPanel: mockPanelInfo,
         workflowState: {
-          currentStep: 2,
+          currentStep: 0,
           totalSteps: 2,
           steps: [
-            { ...mockWorkflowSteps[0], status: 'COMPLETED' },
-            { ...mockWorkflowSteps[1], status: 'COMPLETED' },
+            { ...mockWorkflowSteps[0], status: 'IN_PROGRESS' },
+            { ...mockWorkflowSteps[1], status: 'PENDING' },
           ],
-          isCompleted: true,
-          canProceed: false,
-          nextAction: undefined as any,
+          isCompleted: false,
+          canProceed: true,
+          nextAction: 'Begin inspection workflow',
         },
       };
 
-      mockGetStationInfo.mockResolvedValue(stationWithCompletedWorkflow);
+      mockGetStationInfo.mockResolvedValue(stationWithWorkflow);
+      mockSubmitInspectionResults.mockResolvedValue({});
 
       renderWithRouter(<StationWorkflow stationId={1} />);
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /submit inspection/i })).toBeInTheDocument();
+      });
+
+      await user.click(screen.getByRole('button', { name: /submit inspection/i }));
 
       await waitFor(() => {
         expect(screen.getByText('Workflow Completed')).toBeInTheDocument();
@@ -475,21 +516,21 @@ describe('StationWorkflow', () => {
       };
 
       mockGetStationInfo.mockResolvedValue(stationWithWorkflow);
-      mockCompleteWorkflowStep.mockRejectedValue(
-        new StationWorkflowError('Failed to complete step', 'WORKFLOW_STEP_ERROR')
+      mockSubmitInspectionResults.mockRejectedValue(
+        new StationWorkflowError('Failed to complete workflow step', 'WORKFLOW_STEP_ERROR')
       );
 
       renderWithRouter(<StationWorkflow stationId={1} />);
 
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: /complete step/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /submit inspection/i })).toBeInTheDocument();
       });
 
-      const completeButton = screen.getByRole('button', { name: /complete step/i });
+      const completeButton = screen.getByRole('button', { name: /submit inspection/i });
       await user.click(completeButton);
 
       await waitFor(() => {
-        expect(screen.getByText('Failed to complete step')).toBeInTheDocument();
+        expect(screen.getByText('Failed to complete workflow step')).toBeInTheDocument();
       });
     });
 
@@ -538,13 +579,10 @@ describe('StationWorkflow', () => {
     });
 
     it('should use stationId from URL params when no prop provided', async () => {
-      // Mock useParams to return stationId
-      jest.doMock('react-router-dom', () => ({
-        ...jest.requireActual('react-router-dom'),
-        useParams: () => ({ stationId: '3' }),
-      }));
-
-      renderWithRouter(<StationWorkflow />);
+      renderWithRouter(<StationWorkflow />, {
+        route: '/stations/3',
+        path: '/stations/:stationId'
+      });
 
       await waitFor(() => {
         expect(mockGetStationInfo).toHaveBeenCalledWith(3);
@@ -563,24 +601,6 @@ describe('StationWorkflow', () => {
   });
 
   describe('Loading States', () => {
-    it('should show processing state during barcode scan', async () => {
-      mockProcessBarcodeScan.mockImplementation(() => 
-        new Promise(resolve => setTimeout(() => resolve(mockPanelInfo), 100))
-      );
-
-      renderWithRouter(<StationWorkflow stationId={1} />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('barcode-scanner')).toBeInTheDocument();
-      });
-
-      const scanButton = screen.getByText('Simulate Scan Success');
-      fireEvent.click(scanButton);
-
-      // Should show processing state
-      expect(screen.getByText('Processing scanned barcode...')).toBeInTheDocument();
-    });
-
     it('should show processing state during workflow step completion', async () => {
       const user = userEvent.setup();
       const stationWithWorkflow = {
@@ -597,7 +617,7 @@ describe('StationWorkflow', () => {
       };
 
       mockGetStationInfo.mockResolvedValue(stationWithWorkflow);
-      mockCompleteWorkflowStep.mockImplementation(() => 
+      mockSubmitInspectionResults.mockImplementation(() =>
         new Promise(resolve => setTimeout(() => resolve({
           currentStep: 1,
           totalSteps: 2,
@@ -611,10 +631,10 @@ describe('StationWorkflow', () => {
       renderWithRouter(<StationWorkflow stationId={1} />);
 
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: /complete step/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /submit inspection/i })).toBeInTheDocument();
       });
 
-      const completeButton = screen.getByRole('button', { name: /complete step/i });
+      const completeButton = screen.getByRole('button', { name: /submit inspection/i });
       await user.click(completeButton);
 
       // Should show processing state

@@ -232,6 +232,9 @@ export class StationConfigService extends EventEmitter {
    * Initialize the station configuration service
    */
   async initialize() {
+    if (this.initialized) {
+      return;
+    }
     // Initialize station types
     Object.values(STATION_TYPES).forEach(stationType => {
       this.stationTypes.set(stationType.id, stationType);
@@ -248,6 +251,16 @@ export class StationConfigService extends EventEmitter {
       stationCount: this.stations.size,
       stationTypeCount: this.stationTypes.size
     });
+  }
+
+  /**
+   * Reset service state (primarily for tests)
+   */
+  resetForTests() {
+    this.removeAllListeners();
+    this.stations.clear();
+    this.stationTypes.clear();
+    this.initialized = false;
   }
 
   /**

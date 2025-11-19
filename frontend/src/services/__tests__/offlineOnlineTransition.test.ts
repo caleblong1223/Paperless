@@ -1,9 +1,11 @@
 // Ensure navigator SW mock for service init paths
+import { waitFor } from '@testing-library/react'
+
 Object.defineProperty(global, 'navigator', {
   value: { serviceWorker: { addEventListener: () => {} } },
   configurable: true
 })
-import { backgroundSyncService } from '../BackgroundSyncService'
+import { BackgroundSyncService } from '../BackgroundSyncService'
 import { networkService } from '../networkService'
 import { offlineDB } from '../offlineDatabase'
 
@@ -11,6 +13,10 @@ import { offlineDB } from '../offlineDatabase'
 global.fetch = jest.fn().mockResolvedValue({ ok: true }) as any
 
 describe('Offline→Online transition', () => {
+  let syncSpy: jest.SpyInstance
+  let service: BackgroundSyncService
+  let listenerCallback: ((status: any) => void) | undefined
+
   beforeEach(async () => {
     jest.clearAllMocks()
     // Seed one pending operation
@@ -35,28 +41,31 @@ describe('Offline→Online transition', () => {
     jest.spyOn(networkService, 'isSuitableForSync').mockReturnValue(true)
     // Mock listener to proxy window online events into the callback with a minimal status
     jest.spyOn(networkService, 'addListener').mockImplementation((cb: any) => {
-      const handler = () => cb({ isOnline: true } as any)
-      window.addEventListener('online', handler)
-      return () => window.removeEventListener('online', handler)
+      listenerCallback = cb
+      return () => {
+        listenerCallback = undefined
+      }
     })
-    await backgroundSyncService.start()
+    service = new BackgroundSyncService()
+    syncSpy = jest.spyOn(service, 'syncPendingOperations')
+    await service.start()
+    syncSpy.mockClear()
+  })
+
+  afterEach(() => {
+    service?.stop()
+    syncSpy?.mockRestore()
+    listenerCallback = undefined
   })
 
   it('triggers sync when coming online', async () => {
-    // Simulate offline to online event
-    const status = networkService.getStatus()
-    expect(status.isOnline).toBeDefined()
+    expect(listenerCallback).toBeDefined()
+    listenerCallback?.({ isOnline: false })
+    listenerCallback?.({ isOnline: true })
 
-    // Fire offline then online to ensure a status change and listener notification
-    window.dispatchEvent(new Event('offline'))
-    await new Promise(res => setTimeout(res, 5))
-    window.dispatchEvent(new Event('online'))
-
-    // Give service a moment to react
-    await new Promise(res => setTimeout(res, 50))
-
-    // Because fetch is mocked to ok: true, the sync should attempt
-    expect(fetch).toHaveBeenCalled()
+    await waitFor(() => {
+      expect(syncSpy).toHaveBeenCalled()
+    }, { timeout: 200 })
   })
 })
 

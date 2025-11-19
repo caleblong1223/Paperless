@@ -72,8 +72,29 @@ export class PanelWorkflowEngine extends EventEmitter {
    * Initialize the workflow engine
    */
   async initialize() {
+    if (this.initialized) {
+      return;
+    }
     this.initialized = true;
     this.emit('initialized', { timestamp: new Date() });
+  }
+
+  /**
+   * Reset engine state (tests)
+   */
+  resetForTests() {
+    this.removeAllListeners();
+    this.activePanels.clear();
+    this.workflowHistory.clear();
+    this.reworkQueue.clear();
+    this.completionStats = {
+      totalProcessed: 0,
+      completed: 0,
+      failed: 0,
+      reworked: 0,
+      averageProcessingTime: 0
+    };
+    this.initialized = false;
   }
 
   /**
@@ -407,12 +428,14 @@ export class PanelWorkflowEngine extends EventEmitter {
     const completionTime = new Date().toISOString();
     const totalDuration = this.calculateTotalDuration(workflow.startTime, completionTime);
 
+    const finalQualityScore = completionData.qualityScore ?? workflow.qualityScore ?? null;
+
     this.updateWorkflowState(panelId, {
       currentState: PANEL_WORKFLOW_STATES.COMPLETED,
       status: 'COMPLETED',
       completionTime,
       workflowProgress: 100,
-      finalQualityScore: completionData.qualityScore || workflow.qualityScore
+      finalQualityScore
     });
 
     // Update completion stats
@@ -437,7 +460,7 @@ export class PanelWorkflowEngine extends EventEmitter {
       completionTime,
       totalDuration,
       reworkCount: workflow.reworkCount || 0,
-      finalQualityScore: workflow.finalQualityScore
+      finalQualityScore
     };
   }
 

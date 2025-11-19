@@ -8,13 +8,13 @@ import stationConfigService, { STATION_TYPES, PHYSICAL_STATIONS, STATION_STATUS 
 
 describe('StationConfigService', () => {
   beforeEach(async () => {
-    // Initialize service before each test
+    stationConfigService.resetForTests();
     await stationConfigService.initialize();
   });
 
   afterEach(() => {
     // Clean up after each test
-    stationConfigService.removeAllListeners();
+    stationConfigService.resetForTests();
   });
 
   describe('Initialization', () => {
@@ -26,13 +26,18 @@ describe('StationConfigService', () => {
       expect(status.stationTypeCount).toBe(4); // 4 station types
     });
 
-    test('should emit initialized event', (done) => {
-      stationConfigService.once('initialized', (data) => {
-        expect(data.stationCount).toBe(8);
-        expect(data.stationTypeCount).toBe(4);
-        expect(data.timestamp).toBeInstanceOf(Date);
-        done();
+    test('should emit initialized event', async () => {
+      stationConfigService.resetForTests();
+      const emitted = new Promise((resolve) => {
+        stationConfigService.once('initialized', (data) => {
+          expect(data.stationCount).toBe(8);
+          expect(data.stationTypeCount).toBe(4);
+          expect(data.timestamp).toBeInstanceOf(Date);
+          resolve();
+        });
       });
+      await stationConfigService.initialize();
+      await emitted;
     });
   });
 

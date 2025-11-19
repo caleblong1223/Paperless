@@ -9,16 +9,26 @@ import panelWorkflowEngine, {
   INSPECTION_RESULTS, 
   REWORK_REASONS 
 } from '../panelWorkflowEngine.js';
+import stationConfigService from '../stationConfigService.js';
+import workflowRoutingService from '../workflowRoutingService.js';
 
 describe('PanelWorkflowEngine', () => {
   beforeEach(async () => {
-    // Initialize engine before each test
+    stationConfigService.resetForTests();
+    await stationConfigService.initialize();
+    panelWorkflowEngine.resetForTests();
     await panelWorkflowEngine.initialize();
+    jest.spyOn(workflowRoutingService, 'initializeWorkflow').mockImplementation(() => {});
+    jest.spyOn(workflowRoutingService, 'routeToStation').mockImplementation(() => {});
+    jest.spyOn(workflowRoutingService, 'routeToNextStation').mockImplementation(() => {});
+    jest.spyOn(workflowRoutingService, 'routeToRework').mockImplementation(() => {});
+    jest.spyOn(workflowRoutingService, 'completeWorkflow').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    // Clean up after each test
-    panelWorkflowEngine.removeAllListeners();
+    panelWorkflowEngine.resetForTests();
+    stationConfigService.resetForTests();
+    jest.restoreAllMocks();
   });
 
   describe('Initialization', () => {
@@ -30,11 +40,16 @@ describe('PanelWorkflowEngine', () => {
       expect(status.completionStats).toBeDefined();
     });
 
-    test('should emit initialized event', (done) => {
-      panelWorkflowEngine.once('initialized', (data) => {
-        expect(data.timestamp).toBeInstanceOf(Date);
-        done();
+    test('should emit initialized event', async () => {
+      panelWorkflowEngine.resetForTests();
+      const promise = new Promise((resolve) => {
+        panelWorkflowEngine.once('initialized', (data) => {
+          expect(data.timestamp).toBeInstanceOf(Date);
+          resolve(undefined);
+        });
       });
+      await panelWorkflowEngine.initialize();
+      await promise;
     });
   });
 

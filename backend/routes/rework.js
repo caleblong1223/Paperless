@@ -286,6 +286,249 @@ router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, re
 }));
 
 /**
+ * POST /api/v1/rework/:panelId/decision
+ * Admin decision for rework panel: F (Failed - Final) or B (Back to Line)
+ */
+router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']), 
+  asyncHandler(async (req, res) => {
+    const { panelId } = req.params;
+    const { decision, decidedBy, notes } = req.body;
+
+    logger.info('POST /rework/:panelId/decision', { 
+      panelId, 
+      decision,
+      decidedBy,
+      userId: req.user?.id 
+    });
+
+    // Validate decision
+    if (!decision || !['F', 'B'].includes(decision)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid decision. Must be F (Failed) or B (Back to Line)',
+        code: 'INVALID_DECISION'
+      });
+    }
+
+    const { databaseManager } = await import('../config/database.js');
+    const db = databaseManager;
+    const client = await db.getClient();
+    
+    try {
+      await client.query('BEGIN');
+
+      // Get panel and rework queue entry
+      const panelQuery = `
+        SELECT p.id, p.barcode, p.status, p.line_assignment, p.current_station_id
+        FROM panels p
+        WHERE p.id = $1
+      `;
+      const panelResult = await client.query(panelQuery, [panelId]);
+
+      if (panelResult.rows.length === 0) {
+        await client.query('ROLLBACK');
+        client.release();
+        return res.status(404).json({
+          success: false,
+          error: 'Panel not found',
+          code: 'PANEL_NOT_FOUND'
+        });
+      }
+
+      const panel = panelResult.rows[0];
+
+      // Get rework queue entry
+      const reworkQuery = `
+        SELECT 
+          rq.id,
+          rq.failure_station_id,
+          rq.re_entry_station_id,
+          rq.status,
+          s.station_number,
+          s.line
+        FROM rework_queue rq
+        LEFT JOIN stations s ON rq.failure_station_id = s.id
+        WHERE rq.panel_id = $1
+        ORDER BY rq.created_at DESC
+        LIMIT 1
+      `;
+      const reworkResult = await client.query(reworkQuery, [panelId]);
+
+      if (reworkResult.rows.length === 0) {
+        await client.query('ROLLBACK');
+        client.release();
+        return res.status(404).json({
+          success: false,
+          error: 'No rework queue entry found for this panel',
+          code: 'REWORK_ENTRY_NOT_FOUND'
+        });
+      }
+
+      const reworkEntry = reworkResult.rows[0];
+
+      if (decision === 'F') {
+        // Mark panel as final failure
+        await client.query(`
+          UPDATE panels 
+          SET status = 'FAILED', 
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $1
+        `, [panelId]);
+
+        // Update rework queue entry status
+        await client.query(`
+          UPDATE rework_queue
+          SET status = 'FINAL_FAILED',
+              admin_decision = 'F',
+              admin_decided_by = $1,
+              admin_decision_notes = $2,
+              admin_decided_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $3
+        `, [decidedBy || req.user?.username || 'admin', notes || 'Marked as final failure by admin', reworkEntry.id]);
+
+        await client.query('COMMIT');
+        client.release();
+
+        logger.info('Panel marked as final failure', { panelId, decidedBy });
+
+        return res.json({
+          success: true,
+          data: {
+            panelId,
+            decision: 'F',
+            status: 'FAILED',
+            message: 'Panel marked as final failure'
+          }
+        });
+
+      } else if (decision === 'B') {
+        // Route panel back to the original failure station (or re-entry station if available)
+        const targetStationId = reworkEntry.re_entry_station_id || reworkEntry.failure_station_id;
+        
+        if (!targetStationId) {
+          await client.query('ROLLBACK');
+          client.release();
+          return res.status(400).json({
+            success: false,
+            error: 'Cannot determine target station for re-entry',
+            code: 'TARGET_STATION_UNKNOWN'
+          });
+        }
+
+        // Get station details
+        const stationQuery = `
+          SELECT id, station_number, line, name
+          FROM stations
+          WHERE id = $1
+        `;
+        const stationResult = await client.query(stationQuery, [targetStationId]);
+
+        if (stationResult.rows.length === 0) {
+          await client.query('ROLLBACK');
+          client.release();
+          return res.status(404).json({
+            success: false,
+            error: 'Target station not found',
+            code: 'STATION_NOT_FOUND'
+          });
+        }
+
+        const targetStation = stationResult.rows[0];
+        const line = panel.line_assignment || (targetStation.line === 2 ? 'LINE_2' : 'LINE_1');
+        const stationIdString = `STATION_${targetStation.station_number}`;
+
+        // Update panel status and current_station_id
+        await client.query(`
+          UPDATE panels 
+          SET status = 'IN_PROGRESS',
+              current_station_id = $1,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2
+        `, [targetStationId, panelId]);
+
+        // Update rework queue entry
+        await client.query(`
+          UPDATE rework_queue
+          SET status = 'BACK_TO_LINE',
+              admin_decision = 'B',
+              admin_decided_by = $1,
+              admin_decision_notes = $2,
+              admin_decided_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $3
+        `, [decidedBy || req.user?.username || 'admin', notes || 'Sent back to line for rework', reworkEntry.id]);
+
+        await client.query('COMMIT');
+        client.release();
+
+        // Route panel to station using workflow routing service
+        try {
+          await workflowRoutingService.routeToStation(
+            panelId,
+            stationIdString,
+            line,
+            'REWORK_BACK_TO_LINE'
+          );
+        } catch (routingError) {
+          logger.warn('Failed to route panel via workflow service', {
+            panelId,
+            error: routingError.message
+          });
+          // Don't fail the request if routing service fails - database update already succeeded
+        }
+
+        logger.info('Panel sent back to line', { 
+          panelId, 
+          targetStationId: targetStation.id,
+          stationNumber: targetStation.station_number,
+          line,
+          decidedBy 
+        });
+
+        return res.json({
+          success: true,
+          data: {
+            panelId,
+            decision: 'B',
+            status: 'IN_PROGRESS',
+            reEntryStationId: targetStation.id,
+            reEntryStationNumber: targetStation.station_number,
+            reEntryStationName: targetStation.name,
+            line,
+            message: `Panel sent back to line at Station ${targetStation.station_number}`
+          }
+        });
+      }
+
+    } catch (error) {
+      // Rollback transaction if it was started
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        logger.warn('Failed to rollback transaction', { error: rollbackError.message });
+      } finally {
+        client.release();
+      }
+
+      logger.error('Error processing rework decision', {
+        panelId,
+        decision,
+        error: error.message,
+        stack: error.stack
+      });
+
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to process rework decision',
+        code: 'DECISION_PROCESSING_ERROR',
+        details: process.env.NODE_ENV === 'development' ? error.message : undefined
+      });
+    }
+  })
+);
+
+/**
  * GET /api/v1/rework/:panelId/history
  * Get complete rework history for a panel
  */

@@ -41,6 +41,30 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [panelWattage, setPanelWattage] = useState<string>(''); // For Station 4 performance testing
   const [stationCriteria, setStationCriteria] = useState<StationCriteriaResponse | null>(null);
   const [selectedFailCriteria, setSelectedFailCriteria] = useState<Set<string>>(new Set());
+  const [selectedCommonFailChecklist, setSelectedCommonFailChecklist] = useState<Set<string>>(new Set());
+  
+  // Common failure checklist - applies to all stations when FAIL is selected
+  const COMMON_FAIL_CHECKLIST = [
+    'Cell/Metal on Cell',
+    'Other debris (ex, tabber belt or paper)',
+    'Cells touching',
+    'Strings crossing',
+    'Major scratch',
+    'Major crack or chip spanning cells',
+    'Minor crack/chip',
+    'Backsheet puncture',
+    'Broken panel',
+    'Questionable strings',
+    'Bubbles',
+    'Busbars touching cells',
+    'Jbox installation incorrect',
+    'Power out of range',
+    'HiPOT failure',
+    'Questionable EL',
+    'Frame repair',
+    'Other'
+  ];
+  
   const [isLoading, setIsLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -449,26 +473,49 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         selectedFailCriteria: Array.from(selectedFailCriteria)
       });
       
-      // If FAIL result, add selected fail criteria to the criteria array
-      if (inspectionResult === 'FAIL' && selectedFailCriteria.size > 0 && stationCriteria) {
-        const failCriteriaItems = stationCriteria.criteria.fail.filter(item => 
-          selectedFailCriteria.has(item.id)
-        );
+      // If FAIL result, add selected fail criteria and common failure checklist to the criteria array
+      if (inspectionResult === 'FAIL') {
+        const failCriteriaItems: InspectionCriteria[] = [];
         
-        // Add selected fail criteria to the criteria array
-        criteriaToSubmit = [
-          ...inspectionCriteria,
-          ...failCriteriaItems.map(item => ({
+        // Add station-specific fail criteria
+        if (selectedFailCriteria.size > 0 && stationCriteria) {
+          const stationFailItems = stationCriteria.criteria.fail.filter(item => 
+            selectedFailCriteria.has(item.id)
+          );
+          
+          failCriteriaItems.push(...stationFailItems.map(item => ({
             id: item.id,
             name: item.label,
-            type: 'VISUAL' as const, // Use VISUAL as default type for fail criteria
+            type: 'VISUAL' as const,
             description: item.label,
             isRequired: item.notesRequired || false,
             result: 'FAIL' as const,
-            value: 'true' as string, // Convert to string to match type
-            passCondition: 'N/A' // Required by InspectionCriteria type
-          }))
-        ];
+            value: 'true' as string,
+            passCondition: 'N/A'
+          })));
+        }
+        
+        // Add common failure checklist items
+        if (selectedCommonFailChecklist.size > 0) {
+          failCriteriaItems.push(...Array.from(selectedCommonFailChecklist).map(item => ({
+            id: `common_fail_${item.toLowerCase().replace(/\s+/g, '_')}`,
+            name: item,
+            type: 'VISUAL' as const,
+            description: `Common failure: ${item}`,
+            isRequired: false,
+            result: 'FAIL' as const,
+            value: 'true' as string,
+            passCondition: 'N/A'
+          })));
+        }
+        
+        // Add all fail criteria to the criteria array
+        if (failCriteriaItems.length > 0) {
+          criteriaToSubmit = [
+            ...inspectionCriteria,
+            ...failCriteriaItems
+          ];
+        }
       }
       
       if (currentStationId === 4 && panelWattage) {
@@ -556,6 +603,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setCurrentStep(null);
       setInspectionCriteria([]);
       setSelectedFailCriteria(new Set()); // Clear selected fail criteria
+      setSelectedCommonFailChecklist(new Set()); // Clear common failure checklist
       track('workflow_completed', { stationId: currentStationId });
       setLastActionMessage('Inspection submitted. Panel workflow completed.');
       playTone('success');
@@ -595,6 +643,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setInspectionCriteria([]);
       setPanelWattage(''); // Clear wattage input
       setSelectedFailCriteria(new Set()); // Clear selected fail criteria
+      setSelectedCommonFailChecklist(new Set()); // Clear common failure checklist
       setWorkflowStatus('idle');
       
       // Reload station info
@@ -824,6 +873,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                     onClick={() => {
                       setInspectionResult('PASS');
                       setSelectedFailCriteria(new Set()); // Clear fail criteria when switching to PASS
+                      setSelectedCommonFailChecklist(new Set()); // Clear common failure checklist
                     }}
                     className={`px-3 py-1 rounded border text-sm ${inspectionResult === 'PASS' ? 'bg-green-600 text-white border-green-600' : 'bg-white text-gray-700 border-gray-300'}`}
                     disabled={isProcessing}
@@ -908,6 +958,35 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                         ))}
                       </ul>
                     )}
+                  </div>
+                </div>
+              )}
+
+              {/* Common Failure Checklist - Appears when FAIL is selected */}
+              {inspectionResult === 'FAIL' && (
+                <div className="mt-6">
+                  <h5 className="font-medium text-gray-900 mb-3">Common Failure Checklist (Select all that apply)</h5>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-96 overflow-y-auto border border-gray-200 rounded-lg p-4 bg-gray-50">
+                    {COMMON_FAIL_CHECKLIST.map(item => (
+                      <label key={item} className="flex items-start space-x-2 cursor-pointer p-2 rounded hover:bg-white transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={selectedCommonFailChecklist.has(item)}
+                          onChange={(e) => {
+                            const newSet = new Set(selectedCommonFailChecklist);
+                            if (e.target.checked) {
+                              newSet.add(item);
+                            } else {
+                              newSet.delete(item);
+                            }
+                            setSelectedCommonFailChecklist(newSet);
+                          }}
+                          className="mt-1 h-4 w-4 text-red-600 border-gray-300 rounded focus:ring-red-500"
+                          disabled={isProcessing}
+                        />
+                        <span className="text-sm text-gray-700">{item}</span>
+                      </label>
+                    ))}
                   </div>
                 </div>
               )}

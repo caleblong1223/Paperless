@@ -3,7 +3,7 @@
  * Tests for the pass/fail interface hook logic
  */
 
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import usePassFailInterface from '../usePassFailInterface';
 import stationWorkflowService from '../../services/stationWorkflowService';
 
@@ -139,11 +139,16 @@ describe('usePassFailInterface', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
 
+    // Wait for handlePass to complete (including error handling)
     await act(async () => {
-      result.current.handlePass();
+      await result.current.handlePass();
     });
 
-    expect(result.current.error).toBe('Failed to process pass result');
+    // Wait for state updates to propagate
+    await waitFor(() => {
+      expect(result.current.error).toBe('Failed to process pass result');
+    });
+
     expect(defaultProps.onError).toHaveBeenCalledWith('Failed to process pass result');
   });
 
@@ -206,11 +211,16 @@ describe('usePassFailInterface', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
 
+    // Wait for handleFailConfirm to complete (including error handling)
     await act(async () => {
-      result.current.handleFailConfirm(['solderJoints']);
+      await result.current.handleFailConfirm(['solderJoints']);
     });
 
-    expect(result.current.error).toBe('Failed to process fail result');
+    // Wait for state updates to propagate
+    await waitFor(() => {
+      expect(result.current.error).toBe('Failed to process fail result');
+    });
+
     expect(defaultProps.onError).toHaveBeenCalledWith('Failed to process fail result');
   });
 

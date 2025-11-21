@@ -4,7 +4,8 @@
  */
 
 import { jest } from '@jest/globals';
-import BarcodeScannerService, {
+import { BarcodeScannerService } from '../barcodeScannerService.js';
+import {
   SCANNING_STATES,
   SUPPORTED_FORMATS,
   AUDIO_FEEDBACK,
@@ -136,25 +137,41 @@ describe('BarcodeScannerService', () => {
     test('should fail initialization without browser environment', async () => {
       delete global.window;
       
+      // Listen for error event to prevent unhandled error warning
+      const errorHandler = jest.fn();
+      service.on('error', errorHandler);
+      
       const result = await service.initialize();
       
       expect(result).toBe(false);
       expect(service.currentState).toBe(SCANNING_STATES.CAMERA_ERROR);
+      expect(errorHandler).toHaveBeenCalled();
+      
+      service.removeListener('error', errorHandler);
     });
 
     test('should fail initialization without camera support', async () => {
       delete global.navigator.mediaDevices;
       
+      // Listen for error event to prevent unhandled error warning
+      const errorHandler = jest.fn();
+      service.on('error', errorHandler);
+      
       const result = await service.initialize();
       
       expect(result).toBe(false);
       expect(service.currentState).toBe(SCANNING_STATES.CAMERA_ERROR);
+      expect(errorHandler).toHaveBeenCalled();
+      
+      service.removeListener('error', errorHandler);
     });
   });
 
   describe('Barcode Validation', () => {
     test('should validate solar panel barcode format', () => {
-      const validBarcode = 'CRS23WB123456789';
+      // Valid barcode format: CRSYYFBPP#####
+      // Example: CRS23WT3600001 (CRS + 23 + W + T + 36 + 00001)
+      const validBarcode = 'CRS23WT3600001';
       const result = service.validateBarcode(validBarcode);
       
       expect(result.isValid).toBe(true);
@@ -278,7 +295,8 @@ describe('BarcodeScannerService', () => {
     });
 
     test('should handle successful scan', async () => {
-      const mockDecodedText = 'CRS23WB123456789';
+      // Valid barcode format: CRSYYFBPP#####
+      const mockDecodedText = 'CRS23WT3600001';
       const mockResult = { format: 'CODE_128' };
       
       // Mock the success callback
@@ -356,7 +374,8 @@ describe('BarcodeScannerService', () => {
     });
 
     test('should process valid manual barcode', () => {
-      const barcode = 'CRS23WB123456789';
+      // Valid barcode format: CRSYYFBPP#####
+      const barcode = 'CRS23WT3600001';
       const result = service.processManualBarcode(barcode);
       
       expect(result.success).toBe(true);

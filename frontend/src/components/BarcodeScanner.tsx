@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { QrCodeIcon, CameraIcon, XMarkIcon, ArrowRightIcon, PhotoIcon } from '@heroicons/react/24/outline';
 import { createWorker } from 'tesseract.js';
 import audioFeedbackService from '../services/audioFeedbackService';

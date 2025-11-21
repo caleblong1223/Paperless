@@ -35,7 +35,66 @@ if (typeof (global as any).TextEncoder === 'undefined') {
 }
 
 if (typeof (global as any).structuredClone === 'undefined') {
-  (global as any).structuredClone = (value: any) => JSON.parse(JSON.stringify(value));
+  // Polyfill structuredClone with proper circular reference handling
+  (global as any).structuredClone = (value: any, visited = new WeakSet()): any => {
+    // Handle primitives and functions
+    if (value === null || typeof value !== 'object') {
+      return value;
+    }
+    
+    // Handle Date objects
+    if (value instanceof Date) {
+      return new Date(value.getTime());
+    }
+    
+    // Handle RegExp objects
+    if (value instanceof RegExp) {
+      return new RegExp(value);
+    }
+    
+    // Handle ArrayBuffer
+    if (value instanceof ArrayBuffer) {
+      return value.slice(0);
+    }
+    
+    // Check for circular references
+    if (visited.has(value)) {
+      return undefined; // Return undefined for circular refs
+    }
+    visited.add(value);
+    
+    // Handle arrays
+    if (Array.isArray(value)) {
+      return value.map(item => (global as any).structuredClone(item, visited));
+    }
+    
+    // Handle objects - exclude database instances and circular refs
+    const clone: any = {};
+    for (const key in value) {
+      // Skip internal Dexie properties that cause circular refs
+      if (key === 'db' || key === '_versions' || key.startsWith('_') || key === 'constructor') {
+        continue;
+      }
+      
+      // Skip database instances
+      if (value[key]?.constructor?.name === 'OfflineDatabase' || 
+          value[key]?.constructor?.name === 'Dexie') {
+        continue;
+      }
+      
+      try {
+        const cloned = (global as any).structuredClone(value[key], visited);
+        if (cloned !== undefined) {
+          clone[key] = cloned;
+        }
+      } catch {
+        // Skip properties that can't be cloned
+        continue;
+      }
+    }
+    
+    return clone;
+  };
 }
 
 // Mock performance monitoring service with stable defaults

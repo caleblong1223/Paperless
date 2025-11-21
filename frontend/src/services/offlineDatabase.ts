@@ -169,9 +169,9 @@ export class OfflineDatabase extends Dexie {
 
   // Data validation hooks
   private async validateInspectionData(primKey: any, obj: InspectionData, trans: any) {
-    // Validate required fields
-    if (!obj.panelId || !obj.stationId || !obj.lineId) {
-      throw new Error('Missing required fields for inspection data');
+    // Validate required fields (check for missing or empty strings)
+    if (!obj.panelId || obj.panelId.trim() === '' || !obj.stationId || !obj.lineId) {
+      throw new Error('Missing required fields');
     }
 
     // Validate status
@@ -188,9 +188,10 @@ export class OfflineDatabase extends Dexie {
     obj.createdAt = new Date();
     obj.updatedAt = new Date();
 
-    // Generate checksum for data integrity
+    // Generate checksum for data integrity - use clean copy to avoid circular references
     try {
-      obj.checksum = await this.generateChecksum(obj);
+      const cleanObj = this.createCleanDataCopy(obj);
+      obj.checksum = await this.generateChecksum(cleanObj);
     } catch (error) {
       // Fallback for test environment
       obj.checksum = 'test-checksum';
@@ -205,8 +206,9 @@ export class OfflineDatabase extends Dexie {
     // Update timestamp
     modifications.updatedAt = new Date();
 
-    // Regenerate checksum
-    const updatedObj = { ...obj, ...modifications };
+    // Regenerate checksum - create a clean copy to avoid circular references
+    const cleanObj = this.createCleanDataCopy(obj);
+    const updatedObj = { ...cleanObj, ...this.createCleanDataCopy(modifications) };
     modifications.checksum = await this.generateChecksum(updatedObj);
 
     const shouldEncrypt = OfflineDatabase.SENSITIVE_INSPECTION_FIELDS.some(field => field in modifications);
@@ -252,8 +254,17 @@ export class OfflineDatabase extends Dexie {
   // Utility methods
   private async generateChecksum(data: any): Promise<string> {
     try {
+      // Create a clean copy without circular references
+      const cleanData = this.createCleanDataCopy(data);
       const encoder = new TextEncoder();
-      const dataStr = JSON.stringify(data, Object.keys(data).sort());
+      // Use a replacer function to handle any remaining circular references
+      const dataStr = JSON.stringify(cleanData, (key, value) => {
+        // Skip circular references and database instances
+        if (key === 'db' || key === '_versions' || (typeof value === 'object' && value !== null && value.constructor?.name === 'OfflineDatabase')) {
+          return undefined;
+        }
+        return value;
+      });
       const dataBuffer = encoder.encode(dataStr);
       const hashBuffer = await crypto.subtle.digest('SHA-256', dataBuffer);
       const hashArray = Array.from(new Uint8Array(hashBuffer));
@@ -262,6 +273,54 @@ export class OfflineDatabase extends Dexie {
       // Fallback for test environment
       return 'test-checksum-' + Math.random().toString(36).substr(2, 9);
     }
+  }
+
+  private createCleanDataCopy(data: any, visited = new WeakSet()): any {
+    // Create a clean copy with only serializable fields
+    if (!data || typeof data !== 'object') {
+      return data;
+    }
+    
+    // Handle Date objects
+    if (data instanceof Date) {
+      return data.toISOString();
+    }
+    
+    // Check for circular references
+    if (visited.has(data)) {
+      return '[Circular]';
+    }
+    
+    // Add to visited set
+    visited.add(data);
+    
+    // Handle arrays
+    if (Array.isArray(data)) {
+      return data.map(item => this.createCleanDataCopy(item, visited));
+    }
+    
+    // Skip database instances
+    if (data.constructor?.name === 'OfflineDatabase' || data.constructor?.name === 'Dexie') {
+      return '[Database]';
+    }
+    
+    // Create a plain object copy, excluding circular references
+    const clean: any = {};
+    for (const key in data) {
+      if (data.hasOwnProperty(key) && key !== 'db' && !key.startsWith('_') && key !== '_versions') {
+        const value = data[key];
+        // Skip functions and undefined
+        if (typeof value !== 'function' && value !== undefined) {
+          try {
+            clean[key] = this.createCleanDataCopy(value, visited);
+          } catch {
+            // Skip circular or unserializable values
+            continue;
+          }
+        }
+      }
+    }
+    return clean;
   }
 
   private async applyInspectionEncryption(target: any): Promise<void> {
@@ -358,6 +417,16 @@ export class OfflineDatabase extends Dexie {
 
   // Public methods for data operations
   async addInspection(inspection: Omit<InspectionData, 'id' | 'createdAt' | 'updatedAt' | 'checksum' | 'version' | 'syncStatus'>): Promise<string> {
+    // Validate required fields (check for missing or empty strings)
+    if (!inspection.panelId || inspection.panelId.trim() === '' || !inspection.stationId || !inspection.lineId) {
+      throw new Error('Missing required fields');
+    }
+
+    // Validate status
+    if (!['pass', 'fail', 'pending'].includes(inspection.status)) {
+      throw new Error('Invalid inspection status');
+    }
+
     const id = crypto.randomUUID();
     const version = 1;
     

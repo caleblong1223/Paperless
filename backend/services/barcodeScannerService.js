@@ -378,14 +378,15 @@ export class BarcodeScannerService extends EventEmitter {
     }
 
     // Check for other common formats
+    // Order matters: check more specific patterns first
     const patterns = {
-      'QR_CODE': /^[A-Za-z0-9+/=]{20,}$/,
-      'CODE_128': /^[A-Za-z0-9\s]{5,}$/,
-      'CODE_39': /^[A-Z0-9\-\s\.\/\+\$]{5,}$/,
       'EAN_13': /^[0-9]{13}$/,
       'EAN_8': /^[0-9]{8}$/,
       'UPC_A': /^[0-9]{12}$/,
-      'UPC_E': /^[0-9]{8}$/
+      'UPC_E': /^[0-9]{8}$/,
+      'QR_CODE': /^[A-Za-z0-9+/=]{20,}$/,
+      'CODE_39': /^[A-Z0-9\-\s\.\/\+\$]{5,}$/,
+      'CODE_128': /^[A-Za-z0-9\s]{5,}$/  // Most general, check last
     };
 
     for (const [format, pattern] of Object.entries(patterns)) {

@@ -187,6 +187,10 @@ describe('NetworkService', () => {
         writable: true
       });
 
+      // Trigger offline event to update the service's cached status
+      // The service listens to window 'offline' events to update its internal state
+      window.dispatchEvent(new Event('offline'));
+
       const interval = networkService.getRecommendedSyncInterval();
       expect(interval).toBe(0);
     });

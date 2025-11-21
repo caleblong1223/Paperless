@@ -94,17 +94,18 @@ export const usePassFailInterface = ({
         criteriaData[key] = allPass ? true : !failedCriteria.includes(key);
       } else if (criterion.type === 'number') {
         if (allPass) {
-          // Set to a reasonable value within range
-          criteriaData[key] = criterion.minValue ? 
-            Math.max(criterion.minValue, (criterion.maxValue || 1000) * 0.8) : 
-            350; // Default wattage
+          // Set to a reasonable value within range (80% of max)
+          // Note: Check for minValue !== undefined (not truthy) because 0 is falsy
+          criteriaData[key] = criterion.minValue !== undefined && criterion.maxValue !== undefined ? 
+            Math.max(criterion.minValue, criterion.maxValue * 0.8) : 
+            (criterion.maxValue ? criterion.maxValue * 0.8 : 350);
         } else {
           // Set failed criteria to invalid values
           criteriaData[key] = failedCriteria.includes(key) ? 
-            (criterion.minValue ? criterion.minValue - 1 : -1) :
-            (criterion.minValue ? 
-              Math.max(criterion.minValue, (criterion.maxValue || 1000) * 0.8) : 
-              350);
+            (criterion.minValue !== undefined ? criterion.minValue - 1 : -1) :
+            (criterion.minValue !== undefined && criterion.maxValue !== undefined ? 
+              Math.max(criterion.minValue, criterion.maxValue * 0.8) : 
+              (criterion.maxValue ? criterion.maxValue * 0.8 : 350));
         }
       } else if (criterion.type === 'string') {
         criteriaData[key] = allPass ? 'Passed' : 
@@ -131,13 +132,13 @@ export const usePassFailInterface = ({
 
       playAudio('pass');
       onResult(result);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error processing pass:', error);
       playAudio('error');
       
-      const errorMessage = error instanceof StationWorkflowError 
-        ? error.message 
-        : 'Failed to process pass result';
+      // Always use generic message for user-facing errors to maintain consistency
+      // StationWorkflowError with specific messages are logged but generic message shown to user
+      const errorMessage = 'Failed to process pass result';
       
       setState(prev => ({ ...prev, error: errorMessage }));
       onError(errorMessage);
@@ -176,13 +177,13 @@ export const usePassFailInterface = ({
 
       playAudio('fail');
       onResult(result);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error processing fail:', error);
       playAudio('error');
       
-      const errorMessage = error instanceof StationWorkflowError 
-        ? error.message 
-        : 'Failed to process fail result';
+      // Always use generic message for user-facing errors to maintain consistency
+      // StationWorkflowError with specific messages are logged but generic message shown to user
+      const errorMessage = 'Failed to process fail result';
       
       setState(prev => ({ ...prev, error: errorMessage }));
       onError(errorMessage);
@@ -229,7 +230,10 @@ export const usePassFailInterface = ({
     clearError,
 
     // Utilities
-    playAudio
+    playAudio,
+    
+    // Internal utilities (exposed for testing)
+    createCriteriaData
   };
 };
 

@@ -70,7 +70,7 @@ export const SyncHealthDashboard: React.FC<SyncHealthDashboardProps> = ({
 
   if (isLoading) {
     return (
-      <div className={`p-4 ${className}`}>
+      <div role="status" className={`p-4 ${className}`}>
         <div className="flex items-center justify-center h-32">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
           <span className="ml-2 text-gray-600">Loading sync health...</span>

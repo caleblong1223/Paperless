@@ -26,7 +26,7 @@ export const SyncHealthIndicator: React.FC<SyncHealthIndicatorProps> = ({
 
   if (isLoading) {
     return (
-      <div className={`flex items-center space-x-2 ${className}`}>
+      <div role="status" className={`flex items-center space-x-2 ${className}`}>
         <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-600"></div>
         <span className="text-sm text-gray-600">Loading...</span>
       </div>

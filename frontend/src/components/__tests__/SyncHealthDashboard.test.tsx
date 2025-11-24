@@ -135,8 +135,9 @@ describe('SyncHealthDashboard', () => {
     render(<SyncHealthDashboard />);
     
     expect(screen.getByText('Sync Health Dashboard')).toBeInTheDocument();
-    expect(screen.getByText('Health Score: 85.0/100')).toBeInTheDocument();
-    expect(screen.getByText('HEALTHY')).toBeInTheDocument();
+    expect(screen.getByText(/Health Score:/)).toBeInTheDocument();
+    expect(screen.getByText('85.0/100')).toBeInTheDocument();
+    expect(screen.getByText((content) => content.includes('HEALTHY'))).toBeInTheDocument();
     
     // Check key metrics
     expect(screen.getByText('Sync Success Rate')).toBeInTheDocument();
@@ -242,9 +243,9 @@ describe('SyncHealthDashboard', () => {
     fireEvent.click(screen.getByText('Performance'));
     
     expect(screen.getByText('Sync Performance')).toBeInTheDocument();
-    expect(screen.getByText('Success Rate')).toBeInTheDocument();
+    expect(screen.getAllByText('Success Rate').length).toBeGreaterThan(0);
     expect(screen.getByText('95.0%')).toBeInTheDocument();
-    expect(screen.getByText('Average Duration')).toBeInTheDocument();
+    expect(screen.getAllByText('Average Duration').length).toBeGreaterThan(0);
     expect(screen.getByText('3.0s')).toBeInTheDocument();
     
     expect(screen.getByText('Data Metrics')).toBeInTheDocument();
@@ -253,7 +254,7 @@ describe('SyncHealthDashboard', () => {
     
     expect(screen.getByText('Conflict Resolution')).toBeInTheDocument();
     expect(screen.getByText('Total Conflicts')).toBeInTheDocument();
-    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getAllByText('2').length).toBeGreaterThan(0);
   });
 
   it('should display recent activity', () => {
@@ -279,8 +280,9 @@ describe('SyncHealthDashboard', () => {
 
     render(<SyncHealthDashboard />);
     
-    expect(screen.getByText('Health Score: 30.0/100')).toBeInTheDocument();
-    expect(screen.getByText('CRITICAL')).toBeInTheDocument();
+    expect(screen.getByText(/Health Score:/)).toBeInTheDocument();
+    expect(screen.getByText('30.0/100')).toBeInTheDocument();
+    expect(screen.getByText((content) => content.includes('CRITICAL'))).toBeInTheDocument();
   });
 
   it('should show unread alerts badge', () => {

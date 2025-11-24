@@ -41,9 +41,14 @@ describe('SyncHealthService', () => {
     // Setup default mock returns
     (backgroundSyncService.getSyncProgress as jest.Mock).mockReturnValue({
       total: 10,
-      successful: 8,
-      errors: 2,
+      completed: 8,
+      failed: 2,
+      pending: 2,
       averageDuration: 5000,
+      lastDuration: 4000,
+      thresholdBreaches: 0,
+      slaThreshold: 10000,
+      slaBreached: false,
       queueLength: 2,
       averageProcessingTime: 1000,
       lastSuccessfulSync: new Date().toISOString(),
@@ -166,8 +171,8 @@ describe('SyncHealthService', () => {
       // Mock high error rate
       (backgroundSyncService.getSyncProgress as jest.Mock).mockReturnValue({
         total: 10,
-        successful: 5,
-        errors: 5,
+        completed: 5,
+        failed: 5,
         averageDuration: 5000,
         queueLength: 0,
         averageProcessingTime: 1000
@@ -199,8 +204,8 @@ describe('SyncHealthService', () => {
       // Mock slow sync
       (backgroundSyncService.getSyncProgress as jest.Mock).mockReturnValue({
         total: 10,
-        successful: 8,
-        errors: 2,
+        completed: 8,
+        failed: 2,
         averageDuration: 15000, // 15 seconds
         queueLength: 0,
         averageProcessingTime: 1000
@@ -214,12 +219,12 @@ describe('SyncHealthService', () => {
     });
 
     it('should create alerts for high storage usage', async () => {
-      // Mock high storage usage by modifying the service's storage calculation
-      service['metrics'].storageUtilization = 0.9; // 90%
-      service['metrics'].storageUsage = 90;
+      const storageSpy = jest.spyOn(service as any, 'calculateStorageUsage').mockReturnValue(90);
       service['metrics'].storageLimit = 100;
 
       await service.forceHealthCheck();
+
+      storageSpy.mockRestore();
 
       const alerts = service.getActiveAlerts();
       const storageAlerts = alerts.filter(alert => alert.title.includes('High Storage Usage'));
@@ -227,10 +232,31 @@ describe('SyncHealthService', () => {
     });
 
     it('should create alerts for poor health score', async () => {
-      // Mock poor health by setting low score and triggering health check
-      service['metrics'].healthScore = 50; // Below threshold of 70
-      
-      // Force a health check to trigger alert creation
+      // Mock poor health via sync stats and network degradation
+      (backgroundSyncService.getSyncProgress as jest.Mock).mockReturnValue({
+        total: 10,
+        completed: 5,
+        failed: 5,
+        pending: 5,
+        averageDuration: 20000,
+        lastDuration: 20000,
+        queueLength: 5,
+        averageProcessingTime: 5000,
+        totalDataSize: 1024 * 1024
+      });
+      (networkService.getStatus as jest.Mock).mockReturnValue({
+        isOnline: false,
+        latency: 600,
+        effectiveType: '3g',
+        utilization: 0.9
+      });
+      (offlineStateManager.getState as jest.Mock).mockReturnValue({
+        isOnline: false,
+        isSyncing: false,
+        errors: [],
+        warnings: []
+      });
+
       await service.forceHealthCheck();
 
       const alerts = service.getActiveAlerts();
@@ -289,8 +315,26 @@ describe('SyncHealthService', () => {
       const listener = jest.fn();
       service.subscribeToAlerts(listener);
       
-      // Create an alert
-      service['metrics'].healthScore = 50;
+      // Create an alert by simulating poor health
+      (backgroundSyncService.getSyncProgress as jest.Mock).mockReturnValue({
+        total: 10,
+        completed: 5,
+        failed: 5,
+        pending: 5,
+        averageDuration: 20000
+      });
+      (networkService.getStatus as jest.Mock).mockReturnValue({
+        isOnline: false,
+        latency: 600,
+        effectiveType: '3g',
+        utilization: 0.9
+      });
+      (offlineStateManager.getState as jest.Mock).mockReturnValue({
+        isOnline: false,
+        isSyncing: false,
+        errors: [],
+        warnings: []
+      });
       await service.forceHealthCheck();
       
       // Give it a moment for the alert to be processed

@@ -372,6 +372,13 @@ export class NetworkService {
   }
 
   /**
+   * Force a status check (primarily for tests)
+   */
+  async forceStatusCheck(): Promise<void> {
+    await this.checkNetworkStatus();
+  }
+
+  /**
    * Destroy the service
    */
   destroy(): void {

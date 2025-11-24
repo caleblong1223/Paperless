@@ -8,34 +8,37 @@ import { networkService, NetworkStatus } from '../networkService';
 global.fetch = jest.fn();
 
 // Mock navigator.connection
-const mockConnection = {
+const createConnection = (overrides: Partial<Record<'type' | 'effectiveType' | 'downlink' | 'rtt' | 'saveData', any>> = {}) => ({
   type: 'wifi',
   effectiveType: '4g',
   downlink: 10,
   rtt: 50,
   saveData: false,
-  addEventListener: jest.fn()
-};
-
-Object.defineProperty(navigator, 'connection', {
-  value: mockConnection,
-  writable: true
+  addEventListener: jest.fn(),
+  ...overrides
 });
 
-// Mock navigator.onLine
-Object.defineProperty(navigator, 'onLine', {
-  value: true,
-  writable: true
-});
+const mockConnection = createConnection();
 
 describe('NetworkService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (fetch as jest.Mock).mockClear();
+    (fetch as jest.Mock).mockReset().mockResolvedValue({ ok: true });
+
+    Object.defineProperty(navigator, 'connection', {
+      value: createConnection(),
+      writable: true
+    });
+
+    Object.defineProperty(navigator, 'onLine', {
+      value: true,
+      writable: true
+    });
   });
 
   describe('Initial Status', () => {
-    it('should get initial network status', () => {
+    it('should get initial network status', async () => {
+      await networkService.forceStatusCheck();
       const status = networkService.getStatus();
       
       expect(status.isOnline).toBe(true);
@@ -47,13 +50,14 @@ describe('NetworkService', () => {
       expect(status.lastChecked).toBeInstanceOf(Date);
     });
 
-    it('should handle missing connection info', () => {
+    it('should handle missing connection info', async () => {
       // Mock no connection info
       Object.defineProperty(navigator, 'connection', {
         value: undefined,
         writable: true
       });
 
+      await networkService.forceStatusCheck();
       const status = networkService.getStatus();
       
       expect(status.connectionType).toBe('unknown');
@@ -64,7 +68,8 @@ describe('NetworkService', () => {
   });
 
   describe('Connection Quality', () => {
-    it('should assess excellent connection quality', () => {
+    it('should assess excellent connection quality', async () => {
+      await networkService.forceStatusCheck();
       const quality = networkService.getConnectionQuality();
       
       expect(quality.score).toBeGreaterThan(90);
@@ -72,18 +77,18 @@ describe('NetworkService', () => {
       expect(quality.recommendations).toHaveLength(0);
     });
 
-    it('should assess poor connection quality for slow connections', () => {
+    it('should assess poor connection quality for slow connections', async () => {
       // Mock slow connection
       Object.defineProperty(navigator, 'connection', {
-        value: {
-          ...mockConnection,
+        value: createConnection({
           effectiveType: 'slow-2g',
           downlink: 0.5,
           rtt: 2000
-        },
+        }),
         writable: true
       });
 
+      await networkService.forceStatusCheck();
       const quality = networkService.getConnectionQuality();
       
       expect(quality.score).toBeLessThan(50);
@@ -91,12 +96,14 @@ describe('NetworkService', () => {
       expect(quality.recommendations.length).toBeGreaterThan(0);
     });
 
-    it('should assess offline quality when offline', () => {
+    it('should assess offline quality when offline', async () => {
       Object.defineProperty(navigator, 'onLine', {
         value: false,
         writable: true
       });
+      window.dispatchEvent(new Event('offline'));
 
+      await networkService.forceStatusCheck();
       const quality = networkService.getConnectionQuality();
       
       expect(quality.score).toBe(0);
@@ -104,15 +111,13 @@ describe('NetworkService', () => {
       expect(quality.recommendations).toContain('Check your internet connection');
     });
 
-    it('should adjust for data saver mode', () => {
+    it('should adjust for data saver mode', async () => {
       Object.defineProperty(navigator, 'connection', {
-        value: {
-          ...mockConnection,
-          saveData: true
-        },
+        value: createConnection({ saveData: true }),
         writable: true
       });
 
+      await networkService.forceStatusCheck();
       const quality = networkService.getConnectionQuality();
       
       expect(quality.recommendations).toContain('Data saver mode enabled - sync frequency may be reduced');
@@ -120,55 +125,55 @@ describe('NetworkService', () => {
   });
 
   describe('Sync Suitability', () => {
-    it('should be suitable for sync with good connection', () => {
+    it('should be suitable for sync with good connection', async () => {
+      await networkService.forceStatusCheck();
       const suitable = networkService.isSuitableForSync();
       expect(suitable).toBe(true);
     });
 
-    it('should not be suitable for sync when offline', () => {
+    it('should not be suitable for sync when offline', async () => {
       Object.defineProperty(navigator, 'onLine', {
         value: false,
         writable: true
       });
+      window.dispatchEvent(new Event('offline'));
 
+      await networkService.forceStatusCheck();
       const suitable = networkService.isSuitableForSync();
       expect(suitable).toBe(false);
     });
 
-    it('should not be suitable for sync in data saver mode', () => {
+    it('should not be suitable for sync in data saver mode', async () => {
       Object.defineProperty(navigator, 'connection', {
-        value: {
-          ...mockConnection,
-          saveData: true
-        },
+        value: createConnection({ saveData: true }),
         writable: true
       });
 
+      await networkService.forceStatusCheck();
       const suitable = networkService.isSuitableForSync();
       expect(suitable).toBe(false);
     });
 
-    it('should not be suitable for sync with very slow connection', () => {
+    it('should not be suitable for sync with very slow connection', async () => {
       Object.defineProperty(navigator, 'connection', {
-        value: {
-          ...mockConnection,
-          effectiveType: 'slow-2g'
-        },
+        value: createConnection({ effectiveType: 'slow-2g' }),
         writable: true
       });
 
+      await networkService.forceStatusCheck();
       const suitable = networkService.isSuitableForSync();
       expect(suitable).toBe(false);
     });
   });
 
   describe('Sync Intervals', () => {
-    it('should recommend short interval for excellent connection', () => {
+    it('should recommend short interval for excellent connection', async () => {
+      await networkService.forceStatusCheck();
       const interval = networkService.getRecommendedSyncInterval();
       expect(interval).toBe(30000); // 30 seconds
     });
 
-    it('should recommend longer interval for poor connection', () => {
+    it('should recommend longer interval for poor connection', async () => {
       Object.defineProperty(navigator, 'connection', {
         value: {
           ...mockConnection,
@@ -177,11 +182,12 @@ describe('NetworkService', () => {
         writable: true
       });
 
+      await networkService.forceStatusCheck();
       const interval = networkService.getRecommendedSyncInterval();
       expect(interval).toBe(900000); // 15 minutes
     });
 
-    it('should recommend no sync when offline', () => {
+    it('should recommend no sync when offline', async () => {
       Object.defineProperty(navigator, 'onLine', {
         value: false,
         writable: true
@@ -191,6 +197,7 @@ describe('NetworkService', () => {
       // The service listens to window 'offline' events to update its internal state
       window.dispatchEvent(new Event('offline'));
 
+      await networkService.forceStatusCheck();
       const interval = networkService.getRecommendedSyncInterval();
       expect(interval).toBe(0);
     });
@@ -198,11 +205,9 @@ describe('NetworkService', () => {
 
   describe('Connectivity Testing', () => {
     it('should test connectivity successfully', async () => {
-      (fetch as jest.Mock).mockResolvedValueOnce({
-        ok: true
-      });
+      (fetch as jest.Mock).mockResolvedValueOnce({ ok: true });
 
-      // Test connectivity through the public interface
+      await networkService.forceStatusCheck();
       const status = networkService.getStatus();
       expect(status.isOnline).toBe(true);
     });
@@ -210,9 +215,9 @@ describe('NetworkService', () => {
     it('should handle connectivity test failure', async () => {
       (fetch as jest.Mock).mockRejectedValueOnce(new Error('Network error'));
 
-      // Test connectivity through the public interface
+      await networkService.forceStatusCheck();
       const status = networkService.getStatus();
-      expect(status.isOnline).toBe(true); // Initial state
+      expect(status.isOnline).toBe(false);
     });
   });
 

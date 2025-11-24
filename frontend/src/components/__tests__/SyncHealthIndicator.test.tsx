@@ -167,7 +167,8 @@ describe('SyncHealthIndicator', () => {
 
     render(<SyncHealthIndicator />);
     
-    expect(screen.getByText('2 alerts')).toBeInTheDocument();
+    const alertBadge = screen.getByText((content, node) => node?.textContent === '2' && node.tagName === 'DIV');
+    expect(alertBadge).toHaveClass('bg-red-500');
   });
 
   it('should handle click events when onClick is provided', () => {

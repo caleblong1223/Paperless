@@ -3,8 +3,19 @@
  * Tests for the manual entry hook logic
  */
 
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import useManualEntry from '../useManualEntry';
+import manualEntryService from '../../services/manualEntryService';
+
+jest.mock('../../services/manualEntryService', () => ({
+  __esModule: true,
+  default: {
+    saveManualEntryData: jest.fn(),
+    getManualEntryData: jest.fn()
+  }
+}));
+
+const mockManualEntryService = manualEntryService as jest.Mocked<typeof manualEntryService>;
 
 const defaultProps = {
   stationId: 'STATION_4',
@@ -17,6 +28,16 @@ const defaultProps = {
 describe('useManualEntry', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockManualEntryService.saveManualEntryData.mockResolvedValue({
+      stationId: defaultProps.stationId,
+      panelId: defaultProps.panelId,
+      line: defaultProps.line,
+      measurements: { wattage: 350, vmp: 40.5, imp: 8.6 },
+      timestamp: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+    mockManualEntryService.getManualEntryData.mockResolvedValue(null);
   });
 
   test('initializes with correct default state', () => {
@@ -213,9 +234,7 @@ describe('useManualEntry', () => {
   test('handles save data error', async () => {
     const { result } = renderHook(() => useManualEntry(defaultProps));
 
-    // Mock saveData to throw an error
-    const originalSaveData = result.current.saveData;
-    result.current.saveData = jest.fn().mockRejectedValue(new Error('Save failed'));
+    mockManualEntryService.saveManualEntryData.mockRejectedValueOnce(new Error('Save failed'));
 
     await act(async () => {
       try {
@@ -226,9 +245,10 @@ describe('useManualEntry', () => {
     });
 
     expect(result.current.error).toBe('Save failed');
+    expect(mockManualEntryService.saveManualEntryData).toHaveBeenCalled();
   });
 
-  test('handles reset data', () => {
+  test('handles reset data', async () => {
     const { result } = renderHook(() => useManualEntry(defaultProps));
 
     // Fill in some data
@@ -237,8 +257,10 @@ describe('useManualEntry', () => {
       result.current.updateField('vmp', 40.5);
     });
 
-    expect(result.current.data.wattage).toBe(350);
-    expect(result.current.data.vmp).toBe(40.5);
+    await waitFor(() => {
+      expect(result.current.data.wattage).toBe(350);
+      expect(result.current.data.vmp).toBe(40.5);
+    });
 
     // Reset
     act(() => {
@@ -279,7 +301,7 @@ describe('useManualEntry', () => {
     expect(result.current.hasChanges).toBe(true);
   });
 
-  test('checks if data is complete', () => {
+  test('checks if data is complete', async () => {
     const { result } = renderHook(() => useManualEntry(defaultProps));
 
     expect(result.current.isComplete).toBe(false);
@@ -290,7 +312,9 @@ describe('useManualEntry', () => {
       result.current.updateField('imp', 8.6);
     });
 
-    expect(result.current.isComplete).toBe(true);
+    await waitFor(() => {
+      expect(result.current.isComplete).toBe(true);
+    });
   });
 
   test('provides validation summary', () => {

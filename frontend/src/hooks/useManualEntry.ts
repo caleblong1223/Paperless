@@ -4,7 +4,7 @@
  */
 
 import { useState, useCallback, useEffect } from 'react';
-import stationWorkflowService from '../services/stationWorkflowService';
+import manualEntryService from '../services/manualEntryService';
 
 interface ElectricalMeasurements {
   wattage: number | null;
@@ -109,14 +109,15 @@ export const useManualEntry = ({
 
   // Update data and validation
   const updateField = useCallback((field: keyof ElectricalMeasurements, value: number | null) => {
-    const newData = { ...data, [field]: value, timestamp: new Date().toISOString() };
-    setData(newData);
+    setData(prev => {
+      const newData = { ...prev, [field]: value, timestamp: new Date().toISOString() };
+      onDataChange?.(newData);
+      return newData;
+    });
 
     const fieldValidation = validateField(field, value);
     setValidation(prev => ({ ...prev, [field]: fieldValidation }));
-
-    onDataChange?.(newData);
-  }, [data, validateField, onDataChange]);
+  }, [validateField, onDataChange]);
 
   // Check overall validation
   useEffect(() => {
@@ -150,13 +151,18 @@ export const useManualEntry = ({
     setError(null);
 
     try {
-      // Here you would call the actual API endpoint
-      // For now, we'll simulate the save
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      // In a real implementation, you would call:
-      // await stationWorkflowService.saveManualEntryData(stationId, line, panelId, data);
-      
+      await manualEntryService.saveManualEntryData(
+        stationId,
+        panelId,
+        line,
+        {
+          wattage: data.wattage,
+          vmp: data.vmp,
+          imp: data.imp
+        },
+        data.timestamp
+      );
+
       setLastSaved(new Date().toLocaleTimeString());
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to save data';
@@ -165,24 +171,36 @@ export const useManualEntry = ({
     } finally {
       setIsSaving(false);
     }
-  }, [stationId, line, panelId, data]);
+  }, [stationId, panelId, line, data]);
 
   // Load data from backend
   const loadData = useCallback(async () => {
     try {
-      // Here you would call the actual API endpoint
-      // For now, we'll simulate the load
-      await new Promise(resolve => setTimeout(resolve, 500));
-      
-      // In a real implementation, you would call:
-      // const loadedData = await stationWorkflowService.getManualEntryData(stationId, line, panelId);
-      // setData(loadedData);
-      
+      const loadedData = await manualEntryService.getManualEntryData(stationId, panelId, line);
+
+      if (loadedData) {
+        const updatedData: ElectricalMeasurements = {
+          wattage: loadedData.measurements.wattage,
+          vmp: loadedData.measurements.vmp,
+          imp: loadedData.measurements.imp,
+          timestamp: loadedData.timestamp
+        };
+
+        setData(updatedData);
+        setValidation({
+          wattage: validateField('wattage', updatedData.wattage),
+          vmp: validateField('vmp', updatedData.vmp),
+          imp: validateField('imp', updatedData.imp)
+        });
+        onDataChange?.(updatedData);
+      }
+
+      setError(null);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to load data';
       setError(errorMessage);
     }
-  }, [stationId, line, panelId]);
+  }, [stationId, panelId, line, validateField, onDataChange]);
 
   // Reset data
   const resetData = useCallback(() => {

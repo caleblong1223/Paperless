@@ -9,26 +9,11 @@ import Card from '../components/ui/Card'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
 
 export default function ManualSyncConsole() {
-  console.log('ManualSyncConsole component rendering...')
-  
   try {
-    // Temporarily disabled to test navigation
-    // const { isRunning, isOnline, progress, stats, start, stop, forceSync, error, isLoading } = useBackgroundSync()
-    const isRunning = false
-    const isOnline = true
-    const progress = { total: 0, completed: 0, failed: 0, pending: 0, conflicts: 0, percentage: 0 }
-    const stats = { totalOperations: 0, successfulOperations: 0, failedOperations: 0, conflictOperations: 0, averageSyncTime: 0, syncSuccessRate: 0 }
-    const error = null
-    const isLoading = false
-    const start = async () => { console.log('Start sync') }
-    const stop = () => { console.log('Stop sync') }
-    const forceSync = async () => { console.log('Force sync') }
-    
+    const { isRunning, isOnline, progress, stats, start, stop, forceSync, error, isLoading } = useBackgroundSync()
     const fileInputRef = useRef<HTMLInputElement | null>(null)
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState<string | null>(null)
-    
-    console.log('ManualSyncConsole hook data:', { isRunning, isOnline, progress, stats, error, isLoading })
 
   const handleExport = async () => {
     try {
@@ -144,11 +129,7 @@ export default function ManualSyncConsole() {
           </div>
         </Card>
 
-        {/* Temporarily disabled to test navigation */}
-        {/* <OfflineDataQueueManager showDetails showControls showFilters /> */}
-        <div className="p-4 bg-gray-50 rounded-lg">
-          <p className="text-gray-600">Offline Data Queue Manager temporarily disabled for testing</p>
-        </div>
+        <OfflineDataQueueManager showDetails showControls showFilters />
       </div>
     )
   } catch (error) {

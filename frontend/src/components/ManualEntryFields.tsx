@@ -236,7 +236,9 @@ const ManualEntryFields: React.FC<ManualEntryFieldsProps> = ({
     if (!activeField) return;
 
     const currentValue = data[activeField as keyof ElectricalMeasurements];
-    const currentInput = currentValue === null ? '' : formatNumber(currentValue, activeField as keyof ElectricalMeasurements);
+    const currentInput = currentValue === null || currentValue === undefined
+      ? ''
+      : String(currentValue);
     
     let newInput = currentInput;
     
@@ -256,7 +258,9 @@ const ManualEntryFields: React.FC<ManualEntryFieldsProps> = ({
     if (!activeField) return;
 
     const currentValue = data[activeField as keyof ElectricalMeasurements];
-    const currentInput = currentValue === null ? '' : formatNumber(currentValue, activeField as keyof ElectricalMeasurements);
+    const currentInput = currentValue === null || currentValue === undefined
+      ? ''
+      : String(currentValue);
     const newInput = currentInput.slice(0, -1);
     
     handleInputChange(activeField as keyof ElectricalMeasurements, newInput);

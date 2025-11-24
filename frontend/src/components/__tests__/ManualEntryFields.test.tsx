@@ -14,6 +14,21 @@ jest.mock('../../services/stationWorkflowService', () => ({
   getStationCriteriaConfig: jest.fn()
 }));
 
+jest.mock('lucide-react', () => {
+  const React = require('react');
+  const MockIcon = ({ 'data-testid': dataTestId, ...props }: any) =>
+    React.createElement('svg', { 'data-testid': dataTestId, ...props });
+
+  return {
+    Calculator: (props: any) => React.createElement(MockIcon, { ...props, 'data-testid': 'calculator-icon' }),
+    Save: (props: any) => React.createElement(MockIcon, { ...props, 'data-testid': 'save-icon' }),
+    RotateCcw: (props: any) => React.createElement(MockIcon, { ...props, 'data-testid': 'reset-icon' }),
+    CheckCircle: (props: any) => React.createElement(MockIcon, { ...props, 'data-testid': 'check-icon' }),
+    AlertTriangle: (props: any) => React.createElement(MockIcon, { ...props, 'data-testid': 'alert-icon' }),
+    Loader2: (props: any) => React.createElement(MockIcon, { ...props, 'data-testid': 'loader-icon' })
+  };
+});
+
 const defaultProps = {
   stationId: 'STATION_4',
   line: 'LINE_1' as const,
@@ -86,7 +101,7 @@ describe('ManualEntryFields', () => {
     const key1 = screen.getByText('1');
     fireEvent.click(key1);
     
-    expect(wattageInput).toHaveValue('1');
+    expect(wattageInput).toHaveValue('1.0');
   });
 
   test('handles virtual keyboard backspace', () => {
@@ -100,12 +115,12 @@ describe('ManualEntryFields', () => {
     fireEvent.click(screen.getByText('5'));
     fireEvent.click(screen.getByText('0'));
     
-    expect(wattageInput).toHaveValue('350');
+    expect(wattageInput).toHaveValue('350.0');
     
     // Backspace
     fireEvent.click(screen.getByText('←'));
     
-    expect(wattageInput).toHaveValue('35');
+    expect(wattageInput).toHaveValue('35.0');
   });
 
   test('handles virtual keyboard clear', () => {
@@ -119,7 +134,7 @@ describe('ManualEntryFields', () => {
     fireEvent.click(screen.getByText('5'));
     fireEvent.click(screen.getByText('0'));
     
-    expect(wattageInput).toHaveValue('350');
+    expect(wattageInput).toHaveValue('350.0');
     
     // Clear
     fireEvent.click(screen.getByText('Clear'));
@@ -152,7 +167,7 @@ describe('ManualEntryFields', () => {
     fireEvent.change(vmpInput, { target: { value: '40.5' } });
     fireEvent.change(impInput, { target: { value: '8.6' } });
     
-    const saveButton = screen.getByText('Save');
+    const saveButton = screen.getByRole('button', { name: /save/i });
     fireEvent.click(saveButton);
     
     expect(screen.getByText('Saving...')).toBeInTheDocument();
@@ -169,7 +184,7 @@ describe('ManualEntryFields', () => {
     const wattageInput = screen.getByPlaceholderText('Enter wattage (pmax)');
     fireEvent.change(wattageInput, { target: { value: '350' } });
     
-    expect(wattageInput).toHaveValue('350');
+    expect(wattageInput).toHaveValue('350.0');
     
     // Reset
     const resetButton = screen.getByTitle('Reset all fields');
@@ -184,7 +199,7 @@ describe('ManualEntryFields', () => {
     const wattageInput = screen.getByPlaceholderText('Enter wattage (pmax)');
     const vmpInput = screen.getByPlaceholderText('Enter vmp');
     const impInput = screen.getByPlaceholderText('Enter imp');
-    const saveButton = screen.getByText('Save');
+    const saveButton = screen.getByRole('button', { name: /save/i });
     
     expect(wattageInput).toBeDisabled();
     expect(vmpInput).toBeDisabled();
@@ -246,7 +261,7 @@ describe('ManualEntryFields', () => {
     const wattageInput = screen.getByPlaceholderText('Enter wattage (pmax)');
     fireEvent.change(wattageInput, { target: { value: '350' } });
     
-    const saveButton = screen.getByText('Save');
+    const saveButton = screen.getByRole('button', { name: /save/i });
     fireEvent.click(saveButton);
     
     await waitFor(() => {

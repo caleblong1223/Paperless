@@ -40,28 +40,29 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [inspectionNotes, setInspectionNotes] = useState<string>('');
   const [panelWattage, setPanelWattage] = useState<string>(''); // For Station 4 performance testing
   const [stationCriteria, setStationCriteria] = useState<StationCriteriaResponse | null>(null);
-  const [selectedFailCriteria, setSelectedFailCriteria] = useState<Set<string>>(new Set());
   const [selectedCommonFailChecklist, setSelectedCommonFailChecklist] = useState<Set<string>>(new Set());
+  const [failureType, setFailureType] = useState<string>(''); // 'investigate_framed', 'investigate_unframed', 'rework'
+  const [jboxOption, setJboxOption] = useState<string>(''); // 'jboxed', 'not_jboxed'
+  const [gridLocation, setGridLocation] = useState<string>('');
   
   // Common failure checklist - applies to all stations when FAIL is selected
   const COMMON_FAIL_CHECKLIST = [
-    'Cell/Metal on Cell',
-    'Other debris (ex, tabber belt or paper)',
+    'String crossing string',
+    'Strings misaligned (judgement call)',
     'Cells touching',
-    'Strings crossing',
-    'Major scratch',
-    'Major crack or chip spanning cells',
-    'Minor crack/chip',
-    'Backsheet puncture',
+    'Cell on Cell',
+    'Insulation not isolating busbars',
+    'String/ribbon not welded to busbars',
+    'Metal debris',
+    'Other debris (ex, tabber belt or glove)',
+    'Crack or chip',
+    'Chip bridging cells',
+    'Scratch',
+    'Testing failures (EL/HiPOT/Sim)',
     'Broken panel',
-    'Questionable strings',
     'Bubbles',
     'Busbars touching cells',
-    'Jbox installation incorrect',
-    'Power out of range',
-    'HiPOT failure',
-    'Questionable EL',
-    'Frame repair',
+    'Frame or Jbox rework',
     'Other'
   ];
   
@@ -437,63 +438,79 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         return;
       }
 
-      // Validate fail criteria selection when result is FAIL
+      // Validate required fields for FAIL results
       if (inspectionResult === 'FAIL') {
-        // Check if any fail criteria that require notes are selected
-        const selectedFailItems = stationCriteria?.criteria.fail.filter(item => 
-          selectedFailCriteria.has(item.id)
-        ) || [];
-        
-        const requiresNotes = selectedFailItems.some(item => item.notesRequired);
-        
-        // If fail criteria with required notes are selected, ensure notes are provided
-        if (requiresNotes && (!inspectionNotes || !inspectionNotes.trim())) {
-          setError('Notes are required for the selected fail criteria');
+        if (!failureType) {
+          setError('Failure Type is required when marking a panel as FAIL');
           setIsProcessing(false);
           return;
         }
-        
-        // Optional: Require at least one fail criterion to be selected
-        // Uncomment if you want to enforce this:
-        // if (selectedFailCriteria.size === 0) {
-        //   setError('Please select at least one fail criterion');
-        //   setIsProcessing(false);
-        //   return;
-        // }
+        if (!jboxOption) {
+          setError('JBOX Option is required when marking a panel as FAIL');
+          setIsProcessing(false);
+          return;
+        }
       }
 
+      // Note: Failed criteria list is now display-only, no validation needed
+
       // For Station 4, include wattage in the inspection criteria
-      let criteriaToSubmit = inspectionCriteria;
-      let notesToSubmit = inspectionNotes?.trim() || undefined;
+      let criteriaToSubmit: InspectionCriteria[] = Array.isArray(inspectionCriteria) ? [...inspectionCriteria] : [];
+      // For FAIL results, build comprehensive notes including failure flow data
+      let notesToSubmit: string | undefined;
+      if (inspectionResult === 'FAIL') {
+        const notesParts: string[] = [];
+        
+        // Add failure type
+        if (failureType) {
+          const failureTypeLabels: { [key: string]: string } = {
+            'investigate_framed': 'Investigate Framed',
+            'investigate_unframed': 'Investigate Unframed',
+            'rework': 'Rework'
+          };
+          notesParts.push(`Failure Type: ${failureTypeLabels[failureType] || failureType}`);
+        }
+        
+        // Add JBOX option
+        if (jboxOption) {
+          const jboxLabels: { [key: string]: string } = {
+            'jboxed': 'Jboxed',
+            'not_jboxed': 'Not Jboxed'
+          };
+          notesParts.push(`JBOX: ${jboxLabels[jboxOption] || jboxOption}`);
+        }
+        
+        // Add grid location
+        if (gridLocation) {
+          notesParts.push(`Grid Location: ${gridLocation}`);
+        }
+        
+        // Add selected checklist items
+        if (selectedCommonFailChecklist.size > 0) {
+          notesParts.push(`Failure Details: ${Array.from(selectedCommonFailChecklist).join(', ')}`);
+        }
+        
+        // Add user notes if provided
+        if (inspectionNotes?.trim()) {
+          notesParts.push(`Notes: ${inspectionNotes.trim()}`);
+        }
+        
+        // Combine all parts or use default
+        notesToSubmit = notesParts.length > 0 ? notesParts.join('\n') : 'Panel failed';
+      } else {
+        notesToSubmit = inspectionNotes?.trim() || undefined;
+      }
       
       console.log('[SUBMIT DEBUG] Preparing criteria', { 
         stationId: currentStationId, 
         criteriaCount: inspectionCriteria.length,
-        result: inspectionResult,
-        selectedFailCriteria: Array.from(selectedFailCriteria)
+        result: inspectionResult
       });
       
-      // If FAIL result, add selected fail criteria and common failure checklist to the criteria array
+      // If FAIL result, add common failure checklist to the criteria array
+      // Note: Station-specific fail criteria list is now display-only
       if (inspectionResult === 'FAIL') {
         const failCriteriaItems: InspectionCriteria[] = [];
-        
-        // Add station-specific fail criteria
-        if (selectedFailCriteria.size > 0 && stationCriteria) {
-          const stationFailItems = stationCriteria.criteria.fail.filter(item => 
-            selectedFailCriteria.has(item.id)
-          );
-          
-          failCriteriaItems.push(...stationFailItems.map(item => ({
-            id: item.id,
-            name: item.label,
-            type: 'VISUAL' as const,
-            description: item.label,
-            isRequired: item.notesRequired || false,
-            result: 'FAIL' as const,
-            value: 'true' as string,
-            passCondition: 'N/A'
-          })));
-        }
         
         // Add common failure checklist items
         if (selectedCommonFailChecklist.size > 0) {
@@ -602,8 +619,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setWorkflowStatus('completed');
       setCurrentStep(null);
       setInspectionCriteria([]);
-      setSelectedFailCriteria(new Set()); // Clear selected fail criteria
       setSelectedCommonFailChecklist(new Set()); // Clear common failure checklist
+      setFailureType(''); // Clear failure type
+      setJboxOption(''); // Clear JBOX option
+      setGridLocation(''); // Clear grid location
       track('workflow_completed', { stationId: currentStationId });
       setLastActionMessage('Inspection submitted. Panel workflow completed.');
       playTone('success');
@@ -625,7 +644,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     } finally {
       setIsProcessing(false);
     }
-  }, [currentStationId, currentStep, currentPanel, inspectionCriteria, inspectionResult, inspectionNotes, panelWattage, selectedFailCriteria, stationCriteria, loadInspectionCriteria]);
+  }, [currentStationId, currentStep, currentPanel, inspectionCriteria, inspectionResult, inspectionNotes, panelWattage, stationCriteria, loadInspectionCriteria]);
 
   // Clear current panel
   const clearCurrentPanel = useCallback(async () => {
@@ -642,8 +661,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setCurrentStep(null);
       setInspectionCriteria([]);
       setPanelWattage(''); // Clear wattage input
-      setSelectedFailCriteria(new Set()); // Clear selected fail criteria
       setSelectedCommonFailChecklist(new Set()); // Clear common failure checklist
+      setFailureType(''); // Clear failure type
+      setJboxOption(''); // Clear JBOX option
+      setGridLocation(''); // Clear grid location
       setWorkflowStatus('idle');
       
       // Reload station info
@@ -872,8 +893,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                     type="button"
                     onClick={() => {
                       setInspectionResult('PASS');
-                      setSelectedFailCriteria(new Set()); // Clear fail criteria when switching to PASS
                       setSelectedCommonFailChecklist(new Set()); // Clear common failure checklist
+                      setFailureType(''); // Clear failure type
+                      setJboxOption(''); // Clear JBOX option
+                      setGridLocation(''); // Clear grid location
                     }}
                     className={`px-3 py-1 rounded border text-sm ${inspectionResult === 'PASS' ? 'bg-green-600 text-white border-green-600' : 'bg-white text-gray-700 border-gray-300'}`}
                     disabled={isProcessing}
@@ -890,17 +913,20 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                   </button>
                 </div>
 
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-900 mb-1">Notes (optional)</label>
-                  <textarea
-                    className="w-full rounded border border-gray-300 p-2 text-sm"
-                    rows={2}
-                    value={inspectionNotes}
-                    onChange={(e) => setInspectionNotes(e.target.value)}
-                    placeholder={inspectionResult === 'FAIL' ? 'Add failure reason...' : 'Notes'}
-                    disabled={isProcessing}
-                  />
-                </div>
+                {/* Notes - Only show for PASS, FAIL has its own notes section */}
+                {inspectionResult === 'PASS' && (
+                  <div className="md:col-span-2">
+                    <label className="block text-sm font-medium text-gray-900 mb-1">Notes (optional)</label>
+                    <textarea
+                      className="w-full rounded border border-gray-300 p-2 text-sm"
+                      rows={2}
+                      value={inspectionNotes}
+                      onChange={(e) => setInspectionNotes(e.target.value)}
+                      placeholder="Notes"
+                      disabled={isProcessing}
+                    />
+                  </div>
+                )}
               </div>
 
               {stationCriteria && (
@@ -918,75 +944,151 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                   </div>
                   <div>
                     <h5 className="font-medium text-gray-900 mb-2">Fail Criteria</h5>
-                    {inspectionResult === 'FAIL' ? (
-                      <div className="space-y-2">
-                        {stationCriteria.criteria.fail.map(item => (
-                          <label key={item.id} className="flex items-start space-x-2 cursor-pointer p-2 rounded hover:bg-gray-50">
-                            <input
-                              type="checkbox"
-                              checked={selectedFailCriteria.has(item.id)}
-                              onChange={(e) => {
-                                const newSet = new Set(selectedFailCriteria);
-                                if (e.target.checked) {
-                                  newSet.add(item.id);
-                                } else {
-                                  newSet.delete(item.id);
-                                }
-                                setSelectedFailCriteria(newSet);
-                              }}
-                              className="mt-1 h-4 w-4 text-red-600 border-gray-300 rounded focus:ring-red-500"
-                              disabled={isProcessing}
-                            />
-                            <div className="flex-1">
-                              <span className="text-sm text-gray-700">
-                                {item.label}
-                                {item.notesRequired ? <span className="ml-2 text-xs text-error-600">(Notes required)</span> : null}
-                                {item.lineSpecific ? <span className="ml-2 text-xs text-gray-500">(Line-specific)</span> : null}
-                              </span>
-                            </div>
-                          </label>
-                        ))}
-                      </div>
-                    ) : (
-                      <ul className="list-disc ml-5 space-y-1">
-                        {stationCriteria.criteria.fail.map(item => (
-                          <li key={item.id} className="text-sm text-gray-700">
-                            {item.label}
-                            {item.notesRequired ? <span className="ml-2 text-xs text-error-600">(Notes required)</span> : null}
-                            {item.lineSpecific ? <span className="ml-2 text-xs text-gray-500">(Line-specific)</span> : null}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                    <ul className="list-disc ml-5 space-y-1">
+                      {stationCriteria.criteria.fail.map(item => (
+                        <li key={item.id} className="text-sm text-gray-700">
+                          {item.label}
+                          {item.notesRequired ? <span className="ml-2 text-xs text-error-600">(Notes required)</span> : null}
+                          {item.lineSpecific ? <span className="ml-2 text-xs text-gray-500">(Line-specific)</span> : null}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 </div>
               )}
 
-              {/* Common Failure Checklist - Appears when FAIL is selected */}
+              {/* Failure Flow - Appears when FAIL is selected */}
               {inspectionResult === 'FAIL' && (
-                <div className="mt-6">
-                  <h5 className="font-medium text-gray-900 mb-3">Common Failure Checklist (Select all that apply)</h5>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-96 overflow-y-auto border border-gray-200 rounded-lg p-4 bg-gray-50">
-                    {COMMON_FAIL_CHECKLIST.map(item => (
-                      <label key={item} className="flex items-start space-x-2 cursor-pointer p-2 rounded hover:bg-white transition-colors">
+                <div className="mt-6 space-y-4">
+                  {/* Failure Type (Radio Buttons) */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-900 mb-2">
+                      Failure Type <span className="text-red-600">*</span>
+                    </label>
+                    <div className="flex flex-wrap gap-4">
+                      <label className="flex items-center cursor-pointer">
                         <input
-                          type="checkbox"
-                          checked={selectedCommonFailChecklist.has(item)}
-                          onChange={(e) => {
-                            const newSet = new Set(selectedCommonFailChecklist);
-                            if (e.target.checked) {
-                              newSet.add(item);
-                            } else {
-                              newSet.delete(item);
-                            }
-                            setSelectedCommonFailChecklist(newSet);
-                          }}
-                          className="mt-1 h-4 w-4 text-red-600 border-gray-300 rounded focus:ring-red-500"
+                          type="radio"
+                          name="failureType"
+                          value="investigate_framed"
+                          checked={failureType === 'investigate_framed'}
+                          onChange={(e) => setFailureType(e.target.value)}
+                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
                           disabled={isProcessing}
                         />
-                        <span className="text-sm text-gray-700">{item}</span>
+                        <span className="ml-2 text-sm text-gray-700">Investigate framed</span>
                       </label>
-                    ))}
+                      <label className="flex items-center cursor-pointer">
+                        <input
+                          type="radio"
+                          name="failureType"
+                          value="investigate_unframed"
+                          checked={failureType === 'investigate_unframed'}
+                          onChange={(e) => setFailureType(e.target.value)}
+                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                          disabled={isProcessing}
+                        />
+                        <span className="ml-2 text-sm text-gray-700">Investigate unframed</span>
+                      </label>
+                      <label className="flex items-center cursor-pointer">
+                        <input
+                          type="radio"
+                          name="failureType"
+                          value="rework"
+                          checked={failureType === 'rework'}
+                          onChange={(e) => setFailureType(e.target.value)}
+                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                          disabled={isProcessing}
+                        />
+                        <span className="ml-2 text-sm text-gray-700">Rework</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* JBOX Options (Radio Buttons) */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-900 mb-2">
+                      JBOX Options <span className="text-red-600">*</span>
+                    </label>
+                    <div className="flex flex-wrap gap-4">
+                      <label className="flex items-center cursor-pointer">
+                        <input
+                          type="radio"
+                          name="jboxOption"
+                          value="jboxed"
+                          checked={jboxOption === 'jboxed'}
+                          onChange={(e) => setJboxOption(e.target.value)}
+                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                          disabled={isProcessing}
+                        />
+                        <span className="ml-2 text-sm text-gray-700">Jboxed</span>
+                      </label>
+                      <label className="flex items-center cursor-pointer">
+                        <input
+                          type="radio"
+                          name="jboxOption"
+                          value="not_jboxed"
+                          checked={jboxOption === 'not_jboxed'}
+                          onChange={(e) => setJboxOption(e.target.value)}
+                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                          disabled={isProcessing}
+                        />
+                        <span className="ml-2 text-sm text-gray-700">Not Jboxed</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Checkbox Options */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-900 mb-2">Failure Details (Select all that apply)</label>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto border border-gray-200 rounded-lg p-3 bg-gray-50">
+                      {COMMON_FAIL_CHECKLIST.map(item => (
+                        <label key={item} className="flex items-start space-x-2 cursor-pointer p-1.5 rounded hover:bg-white transition-colors">
+                          <input
+                            type="checkbox"
+                            checked={selectedCommonFailChecklist.has(item)}
+                            onChange={(e) => {
+                              const newSet = new Set(selectedCommonFailChecklist);
+                              if (e.target.checked) {
+                                newSet.add(item);
+                              } else {
+                                newSet.delete(item);
+                              }
+                              setSelectedCommonFailChecklist(newSet);
+                            }}
+                            className="mt-0.5 h-4 w-4 text-red-600 border-gray-300 rounded focus:ring-red-500"
+                            disabled={isProcessing}
+                          />
+                          <span className="text-sm text-gray-700">{item}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Grid Location (Optional) */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-900 mb-1">Grid Location (if applicable)</label>
+                    <input
+                      type="text"
+                      value={gridLocation}
+                      onChange={(e) => setGridLocation(e.target.value)}
+                      className="w-full rounded border border-gray-300 p-2 text-sm"
+                      placeholder="Enter grid location"
+                      disabled={isProcessing}
+                    />
+                  </div>
+
+                  {/* Notes (Optional) */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-900 mb-1">Notes (optional)</label>
+                    <textarea
+                      className="w-full rounded border border-gray-300 p-2 text-sm"
+                      rows={2}
+                      value={inspectionNotes}
+                      onChange={(e) => setInspectionNotes(e.target.value)}
+                      placeholder="Add additional notes..."
+                      disabled={isProcessing}
+                    />
                   </div>
                 </div>
               )}
@@ -1048,12 +1150,22 @@ export default function StationWorkflow({ stationId: propStationId, className = 
 
       {/* Workflow Completed */}
       {workflowStatus === 'completed' && (
-        <div className="card bg-success-50 border-success-200">
+        <div className={`card ${inspectionResult === 'FAIL' ? 'bg-error-50 border-error-200' : 'bg-success-50 border-success-200'}`}>
           <div className="flex items-center">
-            <CheckCircleIcon className="h-8 w-8 text-success-600 mr-3" />
+            {inspectionResult === 'FAIL' ? (
+              <XCircleIcon className="h-8 w-8 text-error-600 mr-3" />
+            ) : (
+              <CheckCircleIcon className="h-8 w-8 text-success-600 mr-3" />
+            )}
             <div>
-              <h3 className="text-lg font-medium text-success-900">Workflow Completed</h3>
-              <p className="text-success-700">Panel has been successfully processed through all workflow steps.</p>
+              <h3 className={`text-lg font-medium ${inspectionResult === 'FAIL' ? 'text-error-900' : 'text-success-900'}`}>
+                {inspectionResult === 'FAIL' ? 'Panel Marked as Failed' : 'Workflow Completed'}
+              </h3>
+              <p className={inspectionResult === 'FAIL' ? 'text-error-700' : 'text-success-700'}>
+                {inspectionResult === 'FAIL' 
+                  ? 'Panel has been marked as failed and will be routed for rework.'
+                  : 'Panel has been successfully processed through all workflow steps.'}
+              </p>
             </div>
           </div>
           <button

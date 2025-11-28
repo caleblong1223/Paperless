@@ -83,11 +83,35 @@ export class ReEntryEngine {
         reworkActions = []
       } = params;
 
+      // Convert database station ID to station number if needed
+      let stationNumber = failureStationId;
+      if (typeof failureStationId === 'string' || failureStationId > 8) {
+        // It's a UUID or invalid ID, query database to get station number
+        try {
+          const stationQuery = await this._safeQuery(
+            'SELECT station_number FROM stations WHERE id = $1 LIMIT 1',
+            [failureStationId]
+          );
+          if (stationQuery.rows.length > 0) {
+            stationNumber = stationQuery.rows[0].station_number;
+          } else {
+            // Fallback: assume station 1
+            logger.warn('Could not find station for ID, defaulting to station 1', { failureStationId });
+            stationNumber = 1;
+          }
+        } catch (err) {
+          logger.warn('Error querying station, defaulting to station 1', { failureStationId, error: err.message });
+          stationNumber = 1;
+        }
+      }
+
       logger.info('Determining re-entry point', {
         failureStationId,
+        stationNumber,
         failureReasonCode,
         panelType,
-        reworkCount
+        reworkCount,
+        line
       });
 
       // Check if panel has exceeded max rework attempts
@@ -121,7 +145,7 @@ export class ReEntryEngine {
 
       // Apply re-entry rules based on failure category
       const reEntryDecision = this.applyReEntryRules({
-        failureStationId,
+        failureStationId: stationNumber, // Use station number instead of database ID
         failureReason,
         panelType,
         line,
@@ -184,7 +208,32 @@ export class ReEntryEngine {
 
     // Rule 2: COSMETIC defects can skip to next station
     if (category === 'COSMETIC' && failureReason.can_skip_to_next_station) {
-      const nextStation = this.getNextStation(failureStationId, line);
+      // Convert database station ID to station number (1-4)
+      // failureStationId is a database UUID, we need to get the station_number
+      // For now, assume failureStationId is already a station number (1-4) or database ID
+      // If it's a database ID (> 4), convert it to station number
+      let stationNumber = failureStationId;
+      if (failureStationId > 4) {
+        // It's a database ID, convert to station number
+        stationNumber = failureStationId - (line === 'LINE_2' ? 4 : 0);
+        // If still > 4, it might be a UUID, default to 1
+        if (stationNumber > 4) {
+          stationNumber = 1;
+        }
+      }
+      
+      const nextStation = this.getNextStation(stationNumber, line);
+      // If no next station (at last station), return to failure station
+      if (nextStation === null) {
+        return {
+          targetStationId: failureStationId,
+          line,
+          reasoning: 'Cosmetic defect repaired, return to failure station for re-inspection',
+          validationRequired: true,
+          restartFromBeginning: false,
+          skipStations: []
+        };
+      }
       return {
         targetStationId: nextStation,
         line,
@@ -279,12 +328,18 @@ export class ReEntryEngine {
    * @private
    */
   getStationForLine(stationNumber, line) {
-    if (stationNumber < 1 || stationNumber > 4) {
+    if (!stationNumber || stationNumber < 1 || stationNumber > 4) {
       throw new ReEntryEngineError(
         'Invalid station number',
         'INVALID_STATION',
-        { stationNumber }
+        { stationNumber, line }
       );
+    }
+
+    // Default to LINE_1 if line is not provided
+    if (!line) {
+      logger.warn('Line not provided, defaulting to LINE_1', { stationNumber });
+      line = 'LINE_1';
     }
 
     // LINE_1: stations 1-4, LINE_2: stations 5-8

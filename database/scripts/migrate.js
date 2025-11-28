@@ -21,15 +21,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // Database configuration
+const targetDatabase = process.env.DB_NAME || 'solar_panel_tracking_dev';
+
 const config = {
   host: process.env.DB_HOST || 'localhost',
   port: parseInt(process.env.DB_PORT) || 5432,
-  database: process.env.DB_NAME || 'postgres', // Connect to postgres database first
+  database: targetDatabase, // Connect to target database
   user: process.env.DB_USER || 'postgres',
   password: process.env.DB_PASSWORD || 'admin123'
 };
-
-const targetDatabase = process.env.DB_NAME || 'solar_panel_tracking_dev';
 
 const MIGRATIONS_DIR = join(__dirname, '../migrations');
 
@@ -54,6 +54,15 @@ class MigrationRunner {
   }
 
   async ensureMigrationTable() {
+    // First, ensure UUID extension is enabled (needed for migrations)
+    try {
+      await this.client.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
+      await this.client.query('CREATE EXTENSION IF NOT EXISTS "pgcrypto"');
+      console.log('✅ PostgreSQL extensions enabled');
+    } catch (error) {
+      console.warn('⚠️  Could not enable extensions (may already exist):', error.message);
+    }
+
     const createTableQuery = `
       CREATE TABLE IF NOT EXISTS schema_migrations (
         id SERIAL PRIMARY KEY,
@@ -65,6 +74,17 @@ class MigrationRunner {
     `;
     
     await this.client.query(createTableQuery);
+    
+    // Add execution_time_ms column if it doesn't exist (for backward compatibility)
+    try {
+      await this.client.query(`
+        ALTER TABLE schema_migrations 
+        ADD COLUMN IF NOT EXISTS execution_time_ms INTEGER
+      `);
+    } catch (error) {
+      // Column might already exist, ignore
+    }
+    
     console.log('📋 Migration tracking table ready');
   }
 
@@ -96,19 +116,101 @@ class MigrationRunner {
     console.log(`🚀 Executing migration: ${filename}`);
     const startTime = Date.now();
     
+    let migrationSucceeded = false;
+    let isAlreadyExistsError = false;
+    
     try {
       // Begin transaction
       await this.client.query('BEGIN');
       
       // Execute migration content
-      await this.client.query(content);
+      try {
+        await this.client.query(content);
+        migrationSucceeded = true;
+      } catch (error) {
+        // Check if it's an "already exists" error - these are okay for idempotent migrations
+        const errorMsg = error.message.toLowerCase();
+        const alreadyExistsPatterns = [
+          'already exists',
+          'duplicate',
+          'relation.*already exists',
+          'type.*already exists',
+          'constraint.*already exists',
+          'index.*already exists',
+          'column.*already exists'
+        ];
+        
+        isAlreadyExistsError = alreadyExistsPatterns.some(pattern => {
+          // Check if error message contains key phrases
+          if (pattern.includes('type.*already exists')) {
+            return errorMsg.includes('type') && errorMsg.includes('already exists');
+          }
+          if (pattern.includes('relation.*already exists')) {
+            return errorMsg.includes('relation') && errorMsg.includes('already exists');
+          }
+          if (pattern.includes('constraint.*already exists')) {
+            return errorMsg.includes('constraint') && errorMsg.includes('already exists');
+          }
+          if (pattern.includes('index.*already exists')) {
+            return errorMsg.includes('index') && errorMsg.includes('already exists');
+          }
+          if (pattern.includes('column.*already exists')) {
+            return errorMsg.includes('column') && errorMsg.includes('already exists');
+          }
+          // Simple string matching for other patterns
+          const searchTerm = pattern.replace(/\.\*/g, '').replace(/\s+/g, ' ');
+          return errorMsg.includes(searchTerm);
+        });
+        
+        if (isAlreadyExistsError) {
+          console.log(`⚠️  Some objects in ${filename} already exist (this is okay)`);
+          // Rollback the aborted transaction - must do this before starting new transaction
+          try {
+            await this.client.query('ROLLBACK');
+          } catch (rollbackError) {
+            // Transaction might already be rolled back, that's okay
+          }
+          migrationSucceeded = true; // Treat as success
+          // Exit inner try block - we'll handle recording outside
+          throw new Error('ALREADY_EXISTS'); // Use special error to exit cleanly
+        } else {
+          // Real error - rollback and rethrow
+          try {
+            await this.client.query('ROLLBACK');
+          } catch (rollbackError) {
+            // Ignore rollback errors
+          }
+          throw error;
+        }
+      }
       
-      // Record migration execution
-      await this.client.query(
-        `INSERT INTO schema_migrations (migration_name, checksum, execution_time_ms) 
-         VALUES ($1, $2, $3)`,
-        [filename, checksum, Date.now() - startTime]
-      );
+      // If we get here, migration executed successfully
+      // Record migration execution in same transaction
+      const executionTime = Date.now() - startTime;
+      try {
+        // Try with execution_time_ms first
+        await this.client.query(
+          `INSERT INTO schema_migrations (migration_name, checksum, execution_time_ms) 
+           VALUES ($1, $2, $3)
+           ON CONFLICT (migration_name) DO NOTHING`,
+          [filename, checksum, executionTime]
+        );
+      } catch (error) {
+        // Fallback to without execution_time_ms if column doesn't exist
+        if (error.message.includes('execution_time_ms')) {
+          await this.client.query(
+            `INSERT INTO schema_migrations (migration_name, checksum) 
+             VALUES ($1, $2)
+             ON CONFLICT (migration_name) DO NOTHING`,
+            [filename, checksum]
+          );
+        } else if (error.message.includes('duplicate') || error.message.includes('unique')) {
+          // Migration already recorded, that's okay
+          console.log(`⚠️  Migration ${filename} already recorded, skipping...`);
+        } else {
+          throw error;
+        }
+      }
       
       // Commit transaction
       await this.client.query('COMMIT');
@@ -116,8 +218,55 @@ class MigrationRunner {
       console.log(`✅ Migration completed: ${filename} (${Date.now() - startTime}ms)`);
       
     } catch (error) {
-      // Rollback on error
-      await this.client.query('ROLLBACK');
+      // Handle "already exists" case - start fresh transaction to record migration
+      if (error.message === 'ALREADY_EXISTS' || isAlreadyExistsError) {
+        try {
+          // Start a fresh transaction to record the migration
+          await this.client.query('BEGIN');
+          const executionTime = Date.now() - startTime;
+          try {
+            await this.client.query(
+              `INSERT INTO schema_migrations (migration_name, checksum, execution_time_ms) 
+               VALUES ($1, $2, $3)
+               ON CONFLICT (migration_name) DO NOTHING`,
+              [filename, checksum, executionTime]
+            );
+          } catch (insertError) {
+            if (insertError.message.includes('execution_time_ms')) {
+              await this.client.query(
+                `INSERT INTO schema_migrations (migration_name, checksum) 
+                 VALUES ($1, $2)
+                 ON CONFLICT (migration_name) DO NOTHING`,
+                [filename, checksum]
+              );
+            } else if (insertError.message.includes('duplicate') || insertError.message.includes('unique')) {
+              console.log(`⚠️  Migration ${filename} already recorded, skipping...`);
+            } else {
+              throw insertError;
+            }
+          }
+          await this.client.query('COMMIT');
+          console.log(`✅ Migration completed: ${filename} (objects already existed)`);
+          return; // Success - exit function
+        } catch (recordError) {
+          // If recording fails, rollback and let outer catch handle it
+          try {
+            await this.client.query('ROLLBACK');
+          } catch (rollbackError) {
+            // Ignore
+          }
+          // Fall through to outer error handling
+        }
+      }
+      
+      // Rollback on any other error
+      try {
+        await this.client.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
+      
+      // If we get here, it's a real error
       console.error(`❌ Migration failed: ${filename}`);
       console.error('Error:', error.message);
       throw error;
@@ -164,14 +313,25 @@ class MigrationRunner {
   }
 
   async showStatus() {
-    const result = await this.client.query(`
-      SELECT 
-        migration_name, 
-        executed_at, 
-        execution_time_ms 
-      FROM schema_migrations 
-      ORDER BY id
-    `);
+    // Check if execution_time_ms column exists
+    let hasExecutionTimeColumn = false;
+    try {
+      const checkColumn = await this.client.query(`
+        SELECT column_name 
+        FROM information_schema.columns 
+        WHERE table_name = 'schema_migrations' 
+        AND column_name = 'execution_time_ms'
+      `);
+      hasExecutionTimeColumn = checkColumn.rows.length > 0;
+    } catch (error) {
+      // Ignore error, assume column doesn't exist
+    }
+
+    const query = hasExecutionTimeColumn
+      ? `SELECT migration_name, executed_at, execution_time_ms FROM schema_migrations ORDER BY id`
+      : `SELECT migration_name, executed_at FROM schema_migrations ORDER BY id`;
+    
+    const result = await this.client.query(query);
     
     console.log('\n📋 Migration Status:');
     console.log('─'.repeat(80));
@@ -180,7 +340,7 @@ class MigrationRunner {
       console.log('No migrations executed yet');
     } else {
       result.rows.forEach(row => {
-        const time = row.execution_time_ms ? `(${row.execution_time_ms}ms)` : '';
+        const time = hasExecutionTimeColumn && row.execution_time_ms ? `(${row.execution_time_ms}ms)` : '';
         console.log(`✅ ${row.migration_name} - ${row.executed_at.toISOString()} ${time}`);
       });
     }

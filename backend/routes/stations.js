@@ -905,10 +905,15 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
     return res.status(400).json({ success: false, error: 'Missing panelId or result', code: 'MISSING_FIELDS' });
   }
 
-  // Progress in in-memory workflow state
+  // Parse numericId early so it's available in catch blocks
+  const numericId = parseInt(stationId);
+  
+  // Progress in in-memory workflow state (optional - allow inspection even if workflow state is missing)
   const state = inMemoryWorkflows.get(stationId);
   if (!state) {
-    return res.status(409).json({ success: false, error: 'Workflow not initialized', code: 'WORKFLOW_NOT_INITIALIZED' });
+    logger.warn('In-memory workflow state not found for station', { stationId, panelId });
+    // Don't fail - allow inspection to proceed without in-memory state
+    // The database operations will still work correctly
   }
 
   if (isInMemoryWorkflowMock()) {
@@ -941,27 +946,30 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
     });
   }
 
-  // For Station 4: Complete ALL workflow steps in one submission (like other stations)
-  if (stationId === '4') {
-    // Mark ALL steps as COMPLETED
-    state.steps.forEach(step => {
-      step.status = 'COMPLETED';
-    });
-    state.currentStep = state.steps.length - 1;
-    state.isCompleted = true;
-    console.log('[STATION 4] All workflow steps completed in one submission');
-  } else {
-    // For other stations: Mark current IN_PROGRESS as COMPLETED, move next to IN_PROGRESS
-    const currentIdx = state.steps.findIndex(s => s.status === 'IN_PROGRESS');
-    if (currentIdx >= 0) {
-      state.steps[currentIdx].status = 'COMPLETED';
-      if (currentIdx + 1 < state.steps.length) {
-        state.steps[currentIdx + 1].status = 'IN_PROGRESS';
-        state.currentStep = currentIdx + 1;
-        state.isCompleted = false;
-      } else {
-        state.currentStep = state.steps.length - 1;
-        state.isCompleted = true;
+  // Update in-memory workflow state if it exists
+  if (state) {
+    // For Station 4: Complete ALL workflow steps in one submission (like other stations)
+    if (stationId === '4') {
+      // Mark ALL steps as COMPLETED
+      state.steps.forEach(step => {
+        step.status = 'COMPLETED';
+      });
+      state.currentStep = state.steps.length - 1;
+      state.isCompleted = true;
+      console.log('[STATION 4] All workflow steps completed in one submission');
+    } else {
+      // For other stations: Mark current IN_PROGRESS as COMPLETED, move next to IN_PROGRESS
+      const currentIdx = state.steps.findIndex(s => s.status === 'IN_PROGRESS');
+      if (currentIdx >= 0) {
+        state.steps[currentIdx].status = 'COMPLETED';
+        if (currentIdx + 1 < state.steps.length) {
+          state.steps[currentIdx + 1].status = 'IN_PROGRESS';
+          state.currentStep = currentIdx + 1;
+          state.isCompleted = false;
+        } else {
+          state.currentStep = state.steps.length - 1;
+          state.isCompleted = true;
+        }
       }
     }
   }
@@ -969,14 +977,36 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
   // Create inspection record in database and route to next station
   let inspectionCreated = false;
   let createdInspectionId = null;
+  let inspectionData = null; // Declare outside try block for use in catch
   try {
     // Get station configuration
     let station = null;
-    const numericId = parseInt(stationId);
     if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
       station = stationConfigService.getStationById(`STATION_${numericId}_LINE_1`);
     } else {
       station = stationConfigService.getStationById(stationId);
+    }
+    
+    // Get station from database if not found in config
+    if (!station) {
+      logger.warn('Station not found in config, querying database', { stationId, numericId });
+      // Try to get station from database directly
+      const dbStationQuery = `
+        SELECT id, station_number, station_type, line 
+        FROM stations 
+        WHERE station_number = $1 
+        ORDER BY line 
+        LIMIT 1
+      `;
+      const dbStationResult = await db.query(dbStationQuery, [numericId]);
+      if (dbStationResult.rows.length > 0) {
+        const dbStation = dbStationResult.rows[0];
+        station = {
+          id: `STATION_${dbStation.station_number}_${dbStation.line}`,
+          stationType: dbStation.station_type,
+          line: dbStation.line
+        };
+      }
     }
     
     if (station) {
@@ -990,7 +1020,7 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       const stationIdResult = await db.query(stationIdQuery, [numericId, lineName]);
       
       if (stationIdResult.rows.length === 0) {
-        throw new Error(`Station ${numericId} not found in database`);
+        throw new Error(`Station ${numericId} not found in database for line ${lineName}`);
       }
       
       const numericStationId = stationIdResult.rows[0].id;
@@ -1587,7 +1617,7 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           }
 
           // Call routeToRework to create rework_queue entry
-          const inspectionData = {
+          inspectionData = {
             inspectionId: createdInspectionId,
             notes: notes || 'Panel failed inspection',
             failureReasons: failureReasons,
@@ -1600,11 +1630,23 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
             inspectionData
           );
 
-          console.log(`[REWORK] Panel routed to rework queue:`, {
+          console.log(`[REWORK] ✅ Panel routed to rework queue successfully:`, {
             panelId,
             stationId: numericStationId,
-            failureReasons: failureReasons.length
+            failureReasons: failureReasons.length,
+            timestamp: new Date().toISOString()
           });
+          
+          // Verify the entry was created
+          const verifyQuery = await db.query(
+            'SELECT id, status, queued_at FROM rework_queue WHERE panel_id = $1 ORDER BY queued_at DESC LIMIT 1',
+            [panelId]
+          );
+          if (verifyQuery.rows.length > 0) {
+            console.log(`[REWORK] ✅ Verified rework_queue entry exists:`, verifyQuery.rows[0]);
+          } else {
+            console.error(`[REWORK] ❌ WARNING: rework_queue entry NOT found after insert!`);
+          }
 
           logger.info('Panel routed to rework queue', {
             panelId,
@@ -1612,11 +1654,19 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
             failureReasons: failureReasons.length
           });
         } catch (reworkError) {
-          console.warn('[REWORK] Failed to route panel to rework:', reworkError.message);
-          logger.warn('Failed to route panel to rework queue', {
+          console.error('[REWORK] Failed to route panel to rework:', reworkError);
+          console.error('[REWORK] Error stack:', reworkError.stack);
+          logger.error('Failed to route panel to rework queue', {
             error: reworkError.message,
+            stack: reworkError.stack,
             panelId,
-            stationId: numericStationId
+            stationId: numericStationId,
+            inspectionData: inspectionData ? {
+              inspectionId: inspectionData.inspectionId,
+              notesLength: inspectionData.notes?.length || 0,
+              failureReasonsCount: inspectionData.failureReasons?.length || 0,
+              criteriaCount: inspectionData.criteria?.length || 0
+            } : 'inspectionData not available'
           });
           // Don't fail the inspection if rework routing fails - panel status is already updated by trigger
         }
@@ -1719,18 +1769,25 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       }
     }
   } catch (inspectionError) {
-    console.error('[INSPECTION] Failed to create inspection record:', inspectionError.message);
+    console.error('[INSPECTION] Failed to create inspection record:', inspectionError);
+    console.error('[INSPECTION] Error stack:', inspectionError.stack);
     logger.error('Failed to create inspection record', { 
-      error: inspectionError.message, 
+      error: inspectionError.message,
+      stack: inspectionError.stack,
       panelId, 
-      stationId 
+      stationId,
+      stationIdNumeric: numericId,
+      hasStation: !!station
     });
     // Fail the request if inspection cannot be recorded
     return res.status(500).json({
       success: false,
       error: 'Failed to create inspection record',
       code: 'INSPECTION_CREATE_FAILED',
-      details: process.env.NODE_ENV === 'development' ? inspectionError.message : undefined
+      details: process.env.NODE_ENV === 'development' ? {
+        message: inspectionError.message,
+        stack: inspectionError.stack
+      } : undefined
     });
   }
 
@@ -1743,9 +1800,22 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
     });
   }
 
-  const nextStep = state.steps.find(s => s.status === 'IN_PROGRESS') || null;
-  inMemoryWorkflows.set(stationId, state);
-  return res.status(200).json({ success: true, data: { success: true, nextStep, workflowState: state } });
+  // Update in-memory workflow state if it exists
+  if (state) {
+    const nextStep = state.steps?.find(s => s.status === 'IN_PROGRESS') || null;
+    inMemoryWorkflows.set(stationId, state);
+    return res.status(200).json({ success: true, data: { success: true, nextStep, workflowState: state } });
+  } else {
+    // Return success even if in-memory state doesn't exist (database operations succeeded)
+    return res.status(200).json({ 
+      success: true, 
+      data: { 
+        success: true, 
+        message: 'Inspection recorded successfully',
+        inspectionId: createdInspectionId
+      } 
+    });
+  }
 }));
 
 /**

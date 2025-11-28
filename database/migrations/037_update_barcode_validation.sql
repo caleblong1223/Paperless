@@ -9,30 +9,80 @@ BEGIN;
 -- ============================================================================
 
 -- Panels table constraints
+-- Drop existing constraints (including ones that might have been added with wrong pattern)
 ALTER TABLE panels DROP CONSTRAINT IF EXISTS check_barcode_format;
 ALTER TABLE panels DROP CONSTRAINT IF EXISTS check_barcode_format_compliance;
 ALTER TABLE panels DROP CONSTRAINT IF EXISTS check_barcode_length;
 
+-- First, identify and report any invalid barcodes (for reference)
+DO $$
+DECLARE
+    invalid_count INTEGER;
+    invalid_barcodes TEXT;
+BEGIN
+    SELECT COUNT(*), string_agg(barcode, ', ' ORDER BY barcode)
+    INTO invalid_count, invalid_barcodes
+    FROM panels
+    WHERE barcode IS NOT NULL
+      AND NOT (barcode ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$')
+      AND NOT (char_length(barcode) BETWEEN 13 AND 17);
+    
+    IF invalid_count > 0 THEN
+        RAISE NOTICE 'Found % panels with invalid barcode format. Sample barcodes: %', invalid_count, LEFT(invalid_barcodes, 200);
+        RAISE NOTICE 'These panels will need to be updated before the constraint can be enforced.';
+    END IF;
+END $$;
+
+-- Add constraint as NOT VALID first (allows existing invalid data)
+-- This means the constraint will only be checked for new/updated rows
 ALTER TABLE panels
     ADD CONSTRAINT check_barcode_format_compliance
     CHECK (
-        barcode ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4,5}$'
-    );
+        barcode ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$'
+    ) NOT VALID;
 
 ALTER TABLE panels
     ADD CONSTRAINT check_barcode_length
     CHECK (
-        char_length(barcode) BETWEEN 13 AND 15
-    );
+        char_length(barcode) BETWEEN 13 AND 17
+    ) NOT VALID;
+
+-- Note: To fully enforce the constraint on existing data, run:
+-- ALTER TABLE panels VALIDATE CONSTRAINT check_barcode_format_compliance;
+-- ALTER TABLE panels VALIDATE CONSTRAINT check_barcode_length;
+-- But only after fixing any invalid barcodes
 
 -- Manufacturing order barcodes table constraints
 ALTER TABLE mo_barcodes DROP CONSTRAINT IF EXISTS check_barcode_format;
 
+-- First, identify and report any invalid barcodes in mo_barcodes (for reference)
+DO $$
+DECLARE
+    invalid_count INTEGER;
+    invalid_barcodes TEXT;
+BEGIN
+    SELECT COUNT(*), string_agg(barcode, ', ' ORDER BY barcode)
+    INTO invalid_count, invalid_barcodes
+    FROM mo_barcodes
+    WHERE barcode IS NOT NULL
+      AND NOT (barcode ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$');
+    
+    IF invalid_count > 0 THEN
+        RAISE NOTICE 'Found % MO barcodes with invalid format. Sample barcodes: %', invalid_count, LEFT(invalid_barcodes, 200);
+        RAISE NOTICE 'These MO barcodes will need to be updated before the constraint can be enforced.';
+    END IF;
+END $$;
+
+-- Add constraint as NOT VALID first (allows existing invalid data)
 ALTER TABLE mo_barcodes
     ADD CONSTRAINT check_barcode_format
     CHECK (
-        barcode ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4,5}$'
-    );
+        barcode ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$'
+    ) NOT VALID;
+
+-- Note: To fully enforce the constraint on existing data, run:
+-- ALTER TABLE mo_barcodes VALIDATE CONSTRAINT check_barcode_format;
+-- But only after fixing any invalid barcodes
 
 -- ============================================================================
 -- Trigger/function updates
@@ -55,8 +105,8 @@ BEGIN
         RAISE EXCEPTION 'Panel Imp must be positive';
     END IF;
 
-    -- Validate barcode format (CRSYYFBPP#####)
-    IF NEW.barcode !~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4,5}$' THEN
+    -- Validate barcode format (CRSYYFBPP#####) - supports alphanumeric sequences
+    IF NEW.barcode !~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$' THEN
         RAISE EXCEPTION 'Invalid barcode format';
     END IF;
 
@@ -82,18 +132,23 @@ RETURNS TABLE(
     backsheet_type backsheet_type
 ) AS $$
 BEGIN
-    -- Validate barcode format
-    IF NOT (barcode_input ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[0-9]{4,5}$') THEN
-        RAISE EXCEPTION 'Invalid barcode format: %. Expected format: CRSYYFBPP#### or #####', barcode_input;
+    -- Validate barcode format - supports alphanumeric sequences
+    IF NOT (barcode_input ~ '^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$') THEN
+        RAISE EXCEPTION 'Invalid barcode format: %. Expected format: CRSYYFBPP##### (##### can be 4-6 alphanumeric characters)', barcode_input;
     END IF;
 
     -- Extract components
     year_code := substring(barcode_input, 4, 2);
     frame_code := substring(barcode_input, 6, 1);
     backsheet_code := substring(barcode_input, 7, 1);
-    panel_code := substring(barcode_input FROM '^CRS[0-9]{2}[WB][TWB]([0-9]{2,3})[0-9]{4,5}$');
+    panel_code := substring(barcode_input FROM '^CRS[0-9]{2}[WB][TWB]([0-9]{2,3})[A-Z0-9]{4,6}$');
     panel_code := ltrim(panel_code, '0');
-    sequence_number := substring(barcode_input FROM '([0-9]{4,5})$')::INTEGER;
+    -- Extract sequence (alphanumeric, convert to integer if possible, otherwise use hash)
+    sequence_number := CASE 
+        WHEN substring(barcode_input FROM '([0-9]{4,6})$') IS NOT NULL 
+        THEN substring(barcode_input FROM '([0-9]{4,6})$')::INTEGER
+        ELSE abs(hashtext(substring(barcode_input FROM '([A-Z0-9]{4,6})$')))::INTEGER
+    END;
 
     -- Convert to enum types
     CASE frame_code

@@ -88,25 +88,74 @@ router.get('/queue/:panelId', authenticateToken, asyncHandler(async (req, res) =
   
   logger.info('GET /rework/queue/:panelId', { panelId, userId: req.user?.id });
 
-  const queue = await workflowRoutingService.getReworkQueue({
-    status: ['QUEUED', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_QC', 'QC_PASSED', 'QC_FAILED'],
-    limit: 1
-  });
+  const { databaseManager } = await import('../config/database.js');
+  const db = databaseManager;
+  const client = await db.getClient();
 
-  const entry = queue.find(item => item.panel_id === panelId);
+  try {
+    const query = `
+      SELECT 
+        rq.*,
+        p.barcode,
+        p.panel_type,
+        p.line_assignment,
+        fr.description as failure_description,
+        s.name as failure_station_name,
+        s.station_number as failure_station_number,
+        rs.name as rework_station_name,
+        u.username as assigned_operator_name,
+        supervisor.username as supervisor_name,
+        EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - rq.queued_at)) / 3600 as hours_in_queue
+      FROM rework_queue rq
+      JOIN panels p ON rq.panel_id = p.id
+      JOIN failure_reasons fr ON rq.failure_reason_code = fr.code
+      JOIN stations s ON rq.failure_station_id = s.id
+      LEFT JOIN stations rs ON rq.rework_station_id = rs.id
+      LEFT JOIN users u ON rq.assigned_to_operator_id = u.id
+      LEFT JOIN users supervisor ON rq.supervisor_decided_by = supervisor.id
+      WHERE rq.panel_id = $1
+      ORDER BY rq.created_at DESC
+      LIMIT 1
+    `;
 
-  if (!entry) {
-    return res.status(404).json({
-      success: false,
-      error: 'Rework queue entry not found',
-      code: 'NOT_FOUND'
+    const result = await client.query(query, [panelId]);
+    client.release();
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Rework queue entry not found',
+        code: 'NOT_FOUND'
+      });
+    }
+
+    const entry = result.rows[0];
+
+    // Parse JSONB fields
+    if (entry.operator_failure_checklist && typeof entry.operator_failure_checklist === 'string') {
+      try {
+        entry.operator_failure_checklist = JSON.parse(entry.operator_failure_checklist);
+      } catch (e) {
+        entry.operator_failure_checklist = [];
+      }
+    }
+    if (entry.supervisor_failure_checklist && typeof entry.supervisor_failure_checklist === 'string') {
+      try {
+        entry.supervisor_failure_checklist = JSON.parse(entry.supervisor_failure_checklist);
+      } catch (e) {
+        entry.supervisor_failure_checklist = null;
+      }
+    }
+
+    res.json({
+      success: true,
+      data: entry
     });
+  } catch (error) {
+    client.release();
+    logger.error('Error fetching rework queue entry', { panelId, error: error.message });
+    throw error;
   }
-
-  res.json({
-    success: true,
-    data: entry
-  });
 }));
 
 /**
@@ -292,7 +341,7 @@ router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, re
 router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']), 
   asyncHandler(async (req, res) => {
     const { panelId } = req.params;
-    const { decision, decidedBy, notes } = req.body;
+    const { decision, decidedBy, notes, supervisorNotes, supervisorChecklist } = req.body;
 
     logger.info('POST /rework/:panelId/decision', { 
       panelId, 
@@ -301,11 +350,11 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
       userId: req.user?.id 
     });
 
-    // Validate decision
-    if (!decision || !['F', 'B'].includes(decision)) {
+    // Validate decision - F (Fail), B (Buyback), R (Rework), L (Back in line)
+    if (!decision || !['F', 'B', 'R', 'L'].includes(decision)) {
       return res.status(400).json({
         success: false,
-        error: 'Invalid decision. Must be F (Failed) or B (Back to Line)',
+        error: 'Invalid decision. Must be F (Fail), B (Buyback), R (Rework), or L (Back in line)',
         code: 'INVALID_DECISION'
       });
     }
@@ -337,13 +386,18 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
 
       const panel = panelResult.rows[0];
 
-      // Get rework queue entry
+      // Get rework queue entry with operator selections
       const reworkQuery = `
         SELECT 
           rq.id,
           rq.failure_station_id,
           rq.re_entry_station_id,
           rq.status,
+          rq.operator_failure_type,
+          rq.operator_jbox_option,
+          rq.operator_grid_location,
+          rq.operator_failure_checklist,
+          rq.operator_notes,
           s.station_number,
           s.line
         FROM rework_queue rq
@@ -375,17 +429,23 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
           WHERE id = $1
         `, [panelId]);
 
-        // Update rework queue entry status
+        // Update rework queue entry status with supervisor decision
         await client.query(`
           UPDATE rework_queue
           SET status = 'FINAL_FAILED',
-              admin_decision = 'F',
-              admin_decided_by = $1,
-              admin_decision_notes = $2,
-              admin_decided_at = CURRENT_TIMESTAMP,
+              supervisor_decision = 'F',
+              supervisor_decided_by = $1,
+              supervisor_notes = $2,
+              supervisor_failure_checklist = $3,
+              supervisor_decided_at = CURRENT_TIMESTAMP,
               updated_at = CURRENT_TIMESTAMP
-          WHERE id = $3
-        `, [decidedBy || req.user?.username || 'admin', notes || 'Marked as final failure by admin', reworkEntry.id]);
+          WHERE id = $4
+        `, [
+          req.user?.id || null,
+          supervisorNotes || notes || 'Marked as final failure by supervisor',
+          supervisorChecklist ? JSON.stringify(supervisorChecklist) : reworkEntry.operator_failure_checklist,
+          reworkEntry.id
+        ]);
 
         await client.query('COMMIT');
         client.release();
@@ -403,7 +463,124 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
         });
 
       } else if (decision === 'B') {
-        // Route panel back to the original failure station (or re-entry station if available)
+        // B = Buyback - Mark as buyback and route to completed/quarantine
+        await client.query(`
+          UPDATE panels 
+          SET status = 'FAILED', 
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $1
+        `, [panelId]);
+
+        await client.query(`
+          UPDATE rework_queue
+          SET status = 'BUYBACK',
+              supervisor_decision = 'B',
+              supervisor_decided_by = $1,
+              supervisor_notes = $2,
+              supervisor_failure_checklist = $3,
+              supervisor_decided_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $4
+        `, [
+          req.user?.id || null,
+          supervisorNotes || notes || 'Marked as buyback by supervisor',
+          supervisorChecklist ? JSON.stringify(supervisorChecklist) : reworkEntry.operator_failure_checklist,
+          reworkEntry.id
+        ]);
+
+        await client.query('COMMIT');
+        client.release();
+
+        logger.info('Panel marked as buyback', { panelId, decidedBy });
+
+        return res.json({
+          success: true,
+          data: {
+            panelId,
+            decision: 'B',
+            status: 'BUYBACK',
+            message: 'Panel marked as buyback'
+          }
+        });
+
+      } else if (decision === 'R') {
+        // R = Rework - Route to rework station
+        // Find rework station (distinct from assembly stations)
+        const reworkStationQuery = `
+          SELECT id, station_number, name, line
+          FROM stations
+          WHERE station_type = 'REWORK'
+          AND line = $1
+          LIMIT 1
+        `;
+        const reworkStationResult = await client.query(reworkStationQuery, [
+          panel.line_assignment === 'LINE_2' ? 2 : 1
+        ]);
+
+        if (reworkStationResult.rows.length === 0) {
+          await client.query('ROLLBACK');
+          client.release();
+          return res.status(404).json({
+            success: false,
+            error: 'Rework station not found for this line',
+            code: 'REWORK_STATION_NOT_FOUND'
+          });
+        }
+
+        const reworkStation = reworkStationResult.rows[0];
+
+        // Update panel status
+        await client.query(`
+          UPDATE panels 
+          SET status = 'REWORK',
+              current_station_id = $1,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2
+        `, [reworkStation.id, panelId]);
+
+        // Update rework queue entry
+        await client.query(`
+          UPDATE rework_queue
+          SET status = 'REWORK',
+              supervisor_decision = 'R',
+              supervisor_decided_by = $1,
+              supervisor_notes = $2,
+              supervisor_failure_checklist = $3,
+              rework_station_id = $4,
+              supervisor_decided_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $5
+        `, [
+          req.user?.id || null,
+          supervisorNotes || notes || 'Sent to rework station by supervisor',
+          supervisorChecklist ? JSON.stringify(supervisorChecklist) : reworkEntry.operator_failure_checklist,
+          reworkStation.id,
+          reworkEntry.id
+        ]);
+
+        await client.query('COMMIT');
+        client.release();
+
+        logger.info('Panel routed to rework station', { 
+          panelId, 
+          reworkStationId: reworkStation.id,
+          decidedBy 
+        });
+
+        return res.json({
+          success: true,
+          data: {
+            panelId,
+            decision: 'R',
+            status: 'REWORK',
+            reworkStationId: reworkStation.id,
+            reworkStationName: reworkStation.name,
+            message: `Panel routed to rework station: ${reworkStation.name}`
+          }
+        });
+
+      } else if (decision === 'L') {
+        // L = Back in line - Route panel back to the original failure station (or re-entry station if available)
         const targetStationId = reworkEntry.re_entry_station_id || reworkEntry.failure_station_id;
         
         if (!targetStationId) {
@@ -450,14 +627,20 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
         // Update rework queue entry
         await client.query(`
           UPDATE rework_queue
-          SET status = 'BACK_TO_LINE',
-              admin_decision = 'B',
-              admin_decided_by = $1,
-              admin_decision_notes = $2,
-              admin_decided_at = CURRENT_TIMESTAMP,
+          SET status = 'INVESTIGATION',
+              supervisor_decision = 'L',
+              supervisor_decided_by = $1,
+              supervisor_notes = $2,
+              supervisor_failure_checklist = $3,
+              supervisor_decided_at = CURRENT_TIMESTAMP,
               updated_at = CURRENT_TIMESTAMP
-          WHERE id = $3
-        `, [decidedBy || req.user?.username || 'admin', notes || 'Sent back to line for rework', reworkEntry.id]);
+          WHERE id = $4
+        `, [
+          req.user?.id || null,
+          supervisorNotes || notes || 'Sent back to line for investigation',
+          supervisorChecklist ? JSON.stringify(supervisorChecklist) : reworkEntry.operator_failure_checklist,
+          reworkEntry.id
+        ]);
 
         await client.query('COMMIT');
         client.release();

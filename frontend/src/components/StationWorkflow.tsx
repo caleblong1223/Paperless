@@ -634,11 +634,18 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setTimeout(() => {
         loadQueue();
       }, 500); // 500ms delay to allow backend to update
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to complete workflow step:', err);
-      setError(err instanceof StationWorkflowError ? err.message : 'Failed to complete workflow step');
+      const errorMessage = err instanceof StationWorkflowError 
+        ? err.message 
+        : (err?.message || err?.toString() || 'Failed to complete workflow step');
+      setError(errorMessage);
       setLastActionMessage('There was an error completing the step.');
-      track('step_complete_error', { stepId: currentStep?.id, error: err instanceof StationWorkflowError ? err.message : String(err) });
+      track('step_complete_error', { 
+        stepId: currentStep?.id, 
+        error: errorMessage,
+        errorDetails: err instanceof StationWorkflowError ? err.details : err
+      });
       playTone('error');
       vibrate([40, 60]);
     } finally {

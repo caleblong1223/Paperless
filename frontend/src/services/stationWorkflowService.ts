@@ -155,10 +155,23 @@ export class StationWorkflowService {
         if (!response.ok) {
           let errorData: any = {};
           try { errorData = await response.json(); } catch (_) {}
+          
+          // Extract error message properly (handle both string and object)
+          let errorMessage = `Request failed with status ${response.status}`;
+          if (errorData.error) {
+            errorMessage = typeof errorData.error === 'string' 
+              ? errorData.error 
+              : (errorData.error.message || JSON.stringify(errorData.error));
+          } else if (errorData.message) {
+            errorMessage = typeof errorData.message === 'string'
+              ? errorData.message
+              : (errorData.message.message || JSON.stringify(errorData.message));
+          }
+          
           throw new StationWorkflowError(
-            errorData.error || errorData.message || `Request failed with status ${response.status}`,
+            errorMessage,
             errorData.code || 'REQUEST_FAILED',
-            errorData.details
+            errorData.details || errorData
           );
         }
         return (await response.json()).data as T;

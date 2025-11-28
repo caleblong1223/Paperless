@@ -353,6 +353,72 @@ export class WorkflowRoutingService extends EventEmitter {
    * @param {Object} inspectionData - Failure details with criteria results
    * @returns {Object} Rework routing result with priority and re-entry info
    */
+  /**
+   * Parse operator selections from notes and criteria
+   * Notes format: "Failure Type: X\nJBOX: Y\nGrid Location: Z\nFailure Details: A, B, C\nNotes: ..."
+   */
+  _parseOperatorSelections(notes, criteria) {
+    const selections = {
+      failureType: null,
+      jboxOption: null,
+      gridLocation: null,
+      failureChecklist: [],
+      operatorNotes: null
+    };
+
+    if (!notes) return selections;
+
+    // Parse structured notes
+    const lines = notes.split('\n');
+    let operatorNotesParts = [];
+
+    for (const line of lines) {
+      if (line.startsWith('Failure Type:')) {
+        const type = line.replace('Failure Type:', '').trim();
+        if (type.includes('Investigate Framed')) selections.failureType = 'investigate_framed';
+        else if (type.includes('Investigate Unframed')) selections.failureType = 'investigate_unframed';
+        else if (type.includes('Rework')) selections.failureType = 'rework';
+      } else if (line.startsWith('JBOX:')) {
+        const jbox = line.replace('JBOX:', '').trim();
+        if (jbox.includes('Jboxed')) selections.jboxOption = 'jboxed';
+        else if (jbox.includes('Not Jboxed')) selections.jboxOption = 'not_jboxed';
+      } else if (line.startsWith('Grid Location:')) {
+        selections.gridLocation = line.replace('Grid Location:', '').trim();
+      } else if (line.startsWith('Failure Details:')) {
+        const details = line.replace('Failure Details:', '').trim();
+        if (details) {
+          selections.failureChecklist = details.split(',').map(item => item.trim()).filter(Boolean);
+        }
+      } else if (line.startsWith('Notes:')) {
+        operatorNotesParts.push(line.replace('Notes:', '').trim());
+      } else if (line.startsWith('Wattage:')) {
+        // Skip wattage line
+      } else if (line.trim()) {
+        operatorNotesParts.push(line.trim());
+      }
+    }
+
+    // Extract checklist from criteria array if available
+    if (Array.isArray(criteria)) {
+      for (const item of criteria) {
+        if (item && item.id && item.id.startsWith('common_fail_')) {
+          // This is a common failure checklist item
+          const checklistItem = item.name || item.id.replace('common_fail_', '').replace(/_/g, ' ');
+          if (!selections.failureChecklist.includes(checklistItem)) {
+            selections.failureChecklist.push(checklistItem);
+          }
+        }
+      }
+    }
+
+    // Combine operator notes
+    if (operatorNotesParts.length > 0) {
+      selections.operatorNotes = operatorNotesParts.join('\n').trim() || null;
+    }
+
+    return selections;
+  }
+
   async routeToRework(panelId, failureStationId, inspectionData) {
     try {
       logger.info('Routing panel to rework', { panelId, failureStationId });
@@ -370,6 +436,12 @@ export class WorkflowRoutingService extends EventEmitter {
       }
 
       const panel = panelResult.rows[0];
+
+      // Parse operator selections from notes and criteria
+      const operatorSelections = this._parseOperatorSelections(
+        inspectionData.notes,
+        inspectionData.criteria
+      );
 
       // Step 1: Classify the failure
       const failureClassification = await failureClassificationService.classifyFailure({
@@ -394,12 +466,24 @@ export class WorkflowRoutingService extends EventEmitter {
       const reworkCount = parseInt(countResult.rows[0].rework_count);
 
       // Step 3: Determine re-entry point
+      // Ensure line_assignment is set (default to LINE_1 if not set)
+      const lineAssignment = panel.line_assignment || 'LINE_1';
+      
+      logger.debug('Determining re-entry point', {
+        panelId,
+        failureStationId,
+        failureReasonCode: failureClassification.code,
+        panelType: panel.panel_type,
+        lineAssignment,
+        reworkCount
+      });
+
       const reEntryDecision = await reEntryEngine.determineReEntryPoint({
         failureStationId,
         failureReasonCode: failureClassification.code,
         panelType: panel.panel_type,
         reworkCount,
-        line: panel.line_assignment,
+        line: lineAssignment,
         reworkActions: []
       });
 
@@ -443,47 +527,180 @@ export class WorkflowRoutingService extends EventEmitter {
       // Step 6: Get inspection ID if provided
       const inspectionId = inspectionData.inspectionId || null;
 
-      // Step 7: Insert into rework_queue
-      const insertQuery = `
-        INSERT INTO rework_queue (
-          panel_id,
-          failure_station_id,
-          failure_reason_code,
-          failure_category,
-          severity,
-          failure_notes,
-          inspection_id,
-          re_entry_station_id,
-          priority,
-          priority_reason,
-          estimated_rework_time_minutes,
-          line_assignment,
-          manufacturing_order_id,
-          status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-        RETURNING id, priority, re_entry_station_id
+      // Step 6.5: Convert re-entry station number to database ID
+      // reEntryDecision.targetStationId is a station number (1-4), but we need the database UUID
+      let reEntryStationDbId = null;
+      if (reEntryDecision.targetStationId) {
+        try {
+          const reEntryStationQuery = `
+            SELECT id FROM stations 
+            WHERE station_number = $1 AND line = $2
+            LIMIT 1
+          `;
+          const reEntryStationResult = await this._safeQuery(reEntryStationQuery, [
+            reEntryDecision.targetStationId,
+            lineAssignment
+          ]);
+          if (reEntryStationResult.rows.length > 0) {
+            reEntryStationDbId = reEntryStationResult.rows[0].id;
+            logger.debug('Converted re-entry station number to database ID', {
+              stationNumber: reEntryDecision.targetStationId,
+              databaseId: reEntryStationDbId,
+              line: lineAssignment
+            });
+          } else {
+            logger.warn('Could not find database station ID for re-entry station', {
+              stationNumber: reEntryDecision.targetStationId,
+              line: lineAssignment
+            });
+          }
+        } catch (err) {
+          logger.warn('Error converting re-entry station number to database ID', {
+            stationNumber: reEntryDecision.targetStationId,
+            error: err.message
+          });
+        }
+      }
+
+      // Step 7: Insert into rework_queue with operator selections
+      // Check if new columns exist (for backward compatibility)
+      const checkColumnsQuery = `
+        SELECT column_name 
+        FROM information_schema.columns 
+        WHERE table_name = 'rework_queue' 
+        AND column_name IN ('operator_failure_type', 'operator_jbox_option', 'operator_grid_location', 'operator_failure_checklist', 'operator_notes')
       `;
+      const columnsResult = await this._safeQuery(checkColumnsQuery, []);
+      const hasNewColumns = columnsResult.rows.length > 0;
 
-      const priorityReason = `Severity: ${failureClassification.severity}, Priority: ${priority}`;
+      let insertQuery, insertParams;
+      
+      if (hasNewColumns) {
+        // Use new columns if they exist
+        insertQuery = `
+          INSERT INTO rework_queue (
+            panel_id,
+            failure_station_id,
+            failure_reason_code,
+            failure_category,
+            severity,
+            failure_notes,
+            inspection_id,
+            re_entry_station_id,
+            priority,
+            priority_reason,
+            estimated_rework_time_minutes,
+            line_assignment,
+            manufacturing_order_id,
+            status,
+            operator_failure_type,
+            operator_jbox_option,
+            operator_grid_location,
+            operator_failure_checklist,
+            operator_notes
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+          RETURNING id, priority, re_entry_station_id
+        `;
+        insertParams = [
+          panelId,
+          failureStationId,
+          failureClassification.code,
+          failureClassification.category,
+          failureClassification.severity,
+          inspectionData.notes || null,
+          inspectionId,
+          reEntryStationDbId, // Use database ID instead of station number
+          priority,
+          `Severity: ${failureClassification.severity}, Priority: ${priority}`,
+          failureClassification.estimatedTime,
+          panel.line_assignment,
+          panel.mo_id,
+          'QUEUED',
+          operatorSelections.failureType,
+          operatorSelections.jboxOption,
+          operatorSelections.gridLocation || null,
+          operatorSelections.failureChecklist.length > 0 ? JSON.stringify(operatorSelections.failureChecklist) : null,
+          operatorSelections.operatorNotes
+        ];
+      } else {
+        // Fallback to old schema (without operator selection columns)
+        logger.warn('New operator selection columns not found, using legacy schema', { panelId });
+        insertQuery = `
+          INSERT INTO rework_queue (
+            panel_id,
+            failure_station_id,
+            failure_reason_code,
+            failure_category,
+            severity,
+            failure_notes,
+            inspection_id,
+            re_entry_station_id,
+            priority,
+            priority_reason,
+            estimated_rework_time_minutes,
+            line_assignment,
+            manufacturing_order_id,
+            status
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+          RETURNING id, priority, re_entry_station_id
+        `;
+        insertParams = [
+          panelId,
+          failureStationId,
+          failureClassification.code,
+          failureClassification.category,
+          failureClassification.severity,
+          inspectionData.notes || null,
+          inspectionId,
+          reEntryStationDbId, // Use database ID instead of station number
+          priority,
+          `Severity: ${failureClassification.severity}, Priority: ${priority}`,
+          failureClassification.estimatedTime,
+          panel.line_assignment,
+          panel.mo_id,
+          'QUEUED'
+        ];
+      }
 
-      const insertResult = await this._safeQuery(insertQuery, [
+      logger.debug('Inserting into rework_queue', {
         panelId,
         failureStationId,
-        failureClassification.code,
-        failureClassification.category,
-        failureClassification.severity,
-        inspectionData.notes || null,
-        inspectionId,
-        reEntryDecision.targetStationId,
-        priority,
-        priorityReason,
-        failureClassification.estimatedTime,
-        panel.line_assignment,
-        panel.mo_id,
-        'QUEUED'
-      ]);
+        hasNewColumns,
+        insertParamsCount: insertParams.length
+      });
+
+      const insertResult = await this._safeQuery(insertQuery, insertParams);
+
+      if (!insertResult || !insertResult.rows || insertResult.rows.length === 0) {
+        logger.error('Failed to insert into rework_queue - no rows returned', {
+          panelId,
+          insertQuery: insertQuery.substring(0, 200),
+          insertParams: insertParams.map((p, i) => i < 5 ? p : '...') // Log first 5 params
+        });
+        throw new WorkflowError(
+          'Failed to create rework queue entry',
+          panelId,
+          'REWORK',
+          'INSERT_FAILED'
+        );
+      }
 
       const reworkQueueEntry = insertResult.rows[0];
+      
+      console.log(`[REWORK] ✅ Successfully inserted into rework_queue:`, {
+        reworkQueueId: reworkQueueEntry.id,
+        panelId,
+        status: 'QUEUED',
+        priority: reworkQueueEntry.priority
+      });
+      
+      logger.info('Rework queue entry created successfully', {
+        panelId,
+        reworkQueueId: reworkQueueEntry.id,
+        status: 'QUEUED',
+        priority: reworkQueueEntry.priority,
+        reEntryStationId: reworkQueueEntry.re_entry_station_id
+      });
 
       // Step 8: Update panel status
       const updatePanelQuery = `
@@ -648,15 +865,15 @@ export class WorkflowRoutingService extends EventEmitter {
           rq.*,
           p.barcode,
           p.panel_type,
-          fr.description as failure_description,
-          fr.typical_rework_time_minutes as estimated_time,
+          COALESCE(fr.description, rq.failure_reason_code) as failure_description,
+          COALESCE(fr.typical_rework_time_minutes, rq.estimated_rework_time_minutes) as estimated_time,
           s.name as failure_station_name,
           rs.name as rework_station_name,
           u.username as assigned_operator_name,
           EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - rq.queued_at)) / 3600 as hours_in_queue
         FROM rework_queue rq
         JOIN panels p ON rq.panel_id = p.id
-        JOIN failure_reasons fr ON rq.failure_reason_code = fr.code
+        LEFT JOIN failure_reasons fr ON rq.failure_reason_code = fr.code
         JOIN stations s ON rq.failure_station_id = s.id
         LEFT JOIN stations rs ON rq.rework_station_id = rs.id
         LEFT JOIN users u ON rq.assigned_to_operator_id = u.id
@@ -667,7 +884,25 @@ export class WorkflowRoutingService extends EventEmitter {
 
       params.push(limit, offset);
 
+      console.log(`[REWORK QUEUE] Executing query:`, {
+        whereClause: whereClause || 'NO WHERE CLAUSE',
+        statusFilter: status,
+        paramCount: params.length
+      });
+
       const result = await this._safeQuery(query, params);
+
+      console.log(`[REWORK QUEUE] Query result:`, {
+        rowCount: result.rows.length,
+        filters,
+        firstEntry: result.rows.length > 0 ? {
+          id: result.rows[0].id,
+          panelId: result.rows[0].panel_id,
+          status: result.rows[0].status,
+          barcode: result.rows[0].barcode,
+          queuedAt: result.rows[0].queued_at
+        } : null
+      });
 
       logger.info('Rework queue fetched', { 
         count: result.rows.length,

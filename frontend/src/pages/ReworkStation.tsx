@@ -151,26 +151,58 @@ export default function ReworkStation() {
     }
   }, [categoryFilter, priorityFilter]);
 
-  // Load panel history
+  // Load panel history and rework queue details
   const loadPanelHistory = useCallback(async (panelId: string) => {
     try {
       const token = localStorage.getItem('auth_tokens');
       const parsedTokens = token ? JSON.parse(token) : null;
       const accessToken = parsedTokens?.accessToken;
 
-      const response = await fetch(`/api/v1/rework/${panelId}/history`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      // Load both history and rework queue details
+      const [historyResponse, queueResponse] = await Promise.all([
+        fetch(`/api/v1/rework/${panelId}/history`, {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          }
+        }),
+        fetch(`/api/v1/rework/queue/${panelId}`, {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          }
+        })
+      ]);
 
-      if (!response.ok) {
+      if (!historyResponse.ok) {
         throw new Error('Failed to load panel history');
       }
 
-      const data = await response.json();
-      setPanelHistory(data.data);
+      const historyData = await historyResponse.json();
+      let history = historyData.data;
+
+      // If queue details available, enrich history with operator/supervisor notes
+      if (queueResponse.ok) {
+        const queueData = await queueResponse.json();
+        const queueDetails = queueData.data;
+
+        // Add operator and supervisor notes to history summary
+        if (!history.summary) {
+          history.summary = {};
+        }
+        history.summary.operatorNotes = queueDetails.operator_notes;
+        history.summary.supervisorNotes = queueDetails.supervisor_notes;
+        history.summary.operatorFailureType = queueDetails.operator_failure_type;
+        history.summary.operatorJboxOption = queueDetails.operator_jbox_option;
+        history.summary.operatorGridLocation = queueDetails.operator_grid_location;
+        
+        // Use supervisor checklist if available, otherwise operator checklist
+        history.summary.failureChecklist = queueDetails.supervisor_failure_checklist || 
+                                          queueDetails.operator_failure_checklist || 
+                                          [];
+      }
+
+      setPanelHistory(history);
 
     } catch (err: any) {
       console.error('Error loading panel history:', err);
@@ -616,6 +648,87 @@ export default function ReworkStation() {
                         </p>
                       </div>
                     </div>
+
+                    {/* Previous Notes and Failure Data */}
+                    {panelHistory && (
+                      <div className="mb-4 space-y-3">
+                        {/* Operator Failure Details */}
+                        {(panelHistory.summary?.operatorFailureType || 
+                          panelHistory.summary?.operatorJboxOption || 
+                          panelHistory.summary?.operatorGridLocation) && (
+                          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                            <p className="text-xs font-medium text-blue-900 mb-2">Operator Failure Details</p>
+                            <div className="grid grid-cols-2 gap-2 text-sm">
+                              {panelHistory.summary.operatorFailureType && (
+                                <div>
+                                  <span className="text-gray-600">Failure Type: </span>
+                                  <span className="font-medium text-gray-900">
+                                    {panelHistory.summary.operatorFailureType === 'investigate_framed' ? 'Investigate Framed' :
+                                     panelHistory.summary.operatorFailureType === 'investigate_unframed' ? 'Investigate Unframed' :
+                                     panelHistory.summary.operatorFailureType === 'rework' ? 'Rework' :
+                                     panelHistory.summary.operatorFailureType}
+                                  </span>
+                                </div>
+                              )}
+                              {panelHistory.summary.operatorJboxOption && (
+                                <div>
+                                  <span className="text-gray-600">JBOX: </span>
+                                  <span className="font-medium text-gray-900">
+                                    {panelHistory.summary.operatorJboxOption === 'jboxed' ? 'Jboxed' :
+                                     panelHistory.summary.operatorJboxOption === 'not_jboxed' ? 'Not Jboxed' :
+                                     panelHistory.summary.operatorJboxOption}
+                                  </span>
+                                </div>
+                              )}
+                              {panelHistory.summary.operatorGridLocation && (
+                                <div className="col-span-2">
+                                  <span className="text-gray-600">Grid Location: </span>
+                                  <span className="font-medium text-gray-900">
+                                    {panelHistory.summary.operatorGridLocation}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Failure Checklist */}
+                        {panelHistory.summary?.failureChecklist && 
+                         Array.isArray(panelHistory.summary.failureChecklist) && 
+                         panelHistory.summary.failureChecklist.length > 0 && (
+                          <div className="bg-gray-50 border border-gray-200 rounded-lg p-3">
+                            <p className="text-xs font-medium text-gray-900 mb-2">Failure Checklist</p>
+                            <div className="flex flex-wrap gap-2">
+                              {panelHistory.summary.failureChecklist.map((item: string, idx: number) => (
+                                <span key={idx} className="px-2 py-1 bg-red-100 text-red-800 rounded text-xs">
+                                  {item}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Operator Notes */}
+                        {panelHistory.summary?.operatorNotes && (
+                          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                            <p className="text-xs font-medium text-blue-900 mb-1">Operator Notes</p>
+                            <p className="text-sm text-gray-900 whitespace-pre-wrap">
+                              {panelHistory.summary.operatorNotes}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Supervisor Notes */}
+                        {panelHistory.summary?.supervisorNotes && (
+                          <div className="bg-purple-50 border border-purple-200 rounded-lg p-3">
+                            <p className="text-xs font-medium text-purple-900 mb-1">Supervisor Notes</p>
+                            <p className="text-sm text-gray-900 whitespace-pre-wrap">
+                              {panelHistory.summary.supervisorNotes}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Timer */}
                     {isTimerRunning && (

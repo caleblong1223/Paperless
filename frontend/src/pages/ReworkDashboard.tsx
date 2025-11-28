@@ -20,6 +20,8 @@ import { Card } from '../components/ui/Card';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 import { useAuth } from '../contexts/AuthContext';
 import { useReworkEvents } from '../hooks/useReworkEvents';
+import ReworkPanelDetail from '../components/ReworkPanelDetail';
+import { Modal } from '../components/ui/Modal';
 
 interface ReworkStats {
   failure: {
@@ -115,16 +117,15 @@ export default function ReworkDashboard() {
     enabled: true
   });
 
-  // Handle rework decision: F (Failed) or B (Back to line)
-  const handleReworkDecision = async (panelId: string, decision: 'F' | 'B') => {
-    if (!window.confirm(
-      decision === 'F' 
-        ? 'Mark this panel as Failed (Final)? This cannot be undone.'
-        : 'Send this panel Back to Line for rework?'
-    )) {
-      return;
-    }
+  const [selectedPanelId, setSelectedPanelId] = useState<string | null>(null);
 
+  // Handle rework decision with supervisor notes and checklist
+  const handleReworkDecision = async (
+    panelId: string, 
+    decision: 'F' | 'B' | 'R' | 'L',
+    supervisorNotes: string,
+    supervisorChecklist: string[]
+  ) => {
     try {
       setIsLoading(true);
       setError(null);
@@ -142,7 +143,9 @@ export default function ReworkDashboard() {
         body: JSON.stringify({
           decision,
           decidedBy: user?.username || 'admin',
-          notes: decision === 'F' ? 'Marked as final failure by admin' : 'Sent back to line for rework'
+          notes: supervisorNotes || '',
+          supervisorNotes,
+          supervisorChecklist
         })
       });
 
@@ -153,18 +156,23 @@ export default function ReworkDashboard() {
 
       const result = await response.json();
       
-      alert(
-        decision === 'F' 
-          ? 'Panel marked as Failed (Final)'
-          : `Panel sent back to line. It will be available at Station ${result.data.reEntryStationId || 'original station'}`
-      );
+      const decisionMessages = {
+        'F': 'Panel marked as Failed (Final)',
+        'B': 'Panel marked as Buyback',
+        'R': `Panel routed to rework station: ${result.data.reworkStationName || 'rework station'}`,
+        'L': `Panel sent back to line at Station ${result.data.reEntryStationNumber || 'original station'}`
+      };
+
+      alert(decisionMessages[decision] || 'Decision processed successfully');
 
       // Reload dashboard data
       await loadDashboardData();
+      setSelectedPanelId(null); // Close detail view
 
     } catch (err: any) {
       console.error('Error processing rework decision:', err);
       setError(err.message || 'Failed to process rework decision');
+      throw err; // Re-throw so component can handle it
     } finally {
       setIsLoading(false);
     }
@@ -534,22 +542,13 @@ export default function ReworkDashboard() {
                           Station {item.re_entry_station_id}
                         </td>
                         <td className="px-4 py-3 text-sm">
-                          <div className="flex space-x-2">
-                            <button
-                              onClick={() => handleReworkDecision(item.panel_id, 'F')}
-                              className="px-3 py-1 bg-red-600 text-white rounded hover:bg-red-700 text-sm font-medium"
-                              title="Mark as Failed (Final)"
-                            >
-                              F
-                            </button>
-                            <button
-                              onClick={() => handleReworkDecision(item.panel_id, 'B')}
-                              className="px-3 py-1 bg-green-600 text-white rounded hover:bg-green-700 text-sm font-medium"
-                              title="Back to Line (Rework)"
-                            >
-                              B
-                            </button>
-                          </div>
+                          <button
+                            onClick={() => setSelectedPanelId(item.panel_id)}
+                            className="px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm font-medium"
+                            title="View details and make decision"
+                          >
+                            Review
+                          </button>
                         </td>
                       </tr>
                     );
@@ -637,6 +636,22 @@ export default function ReworkDashboard() {
       <div className="text-center text-sm text-gray-500">
         Dashboard updates in real-time via SSE {isConnected && '✓'}
       </div>
+
+      {/* Panel Detail Modal */}
+      {selectedPanelId && (
+        <Modal
+          isOpen={!!selectedPanelId}
+          onClose={() => setSelectedPanelId(null)}
+          title="Panel Review & Decision"
+          size="xl"
+        >
+          <ReworkPanelDetail
+            panelId={selectedPanelId}
+            onDecision={handleReworkDecision}
+            onClose={() => setSelectedPanelId(null)}
+          />
+        </Modal>
+      )}
     </div>
   );
 }

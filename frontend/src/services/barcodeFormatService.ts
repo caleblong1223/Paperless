@@ -44,6 +44,14 @@ class BarcodeFormatService {
       supportedTypes: ['solar_panel', 'manufacturing']
     },
     {
+      name: 'QR Code',
+      pattern: /^[A-Za-z0-9+/=]{10,}$/,
+      description: 'QR Code format',
+      minLength: 10,
+      maxLength: 2000,
+      supportedTypes: ['qr', 'general']
+    },
+    {
       name: 'EAN-13',
       pattern: /^\d{13}$/,
       description: 'EAN-13 product barcode format',
@@ -106,14 +114,6 @@ class BarcodeFormatService {
       minLength: 1,
       maxLength: 1850,
       supportedTypes: ['pdf417', '2d']
-    },
-    {
-      name: 'QR Code',
-      pattern: /^[A-Za-z0-9+/=]{10,}$/,
-      description: 'QR Code format',
-      minLength: 10,
-      maxLength: 2000,
-      supportedTypes: ['qr', 'general']
     }
   ];
 
@@ -138,6 +138,22 @@ class BarcodeFormatService {
     }
 
     const normalizedBarcode = this.preferences.caseSensitive ? barcode : barcode.toUpperCase();
+
+    // Prefer strongly-typed numeric formats first (EAN-style barcodes)
+    if (/^\d{13}$/.test(normalizedBarcode)) {
+      const ean13 = this.formats.find(f => f.name === 'EAN-13');
+      if (ean13) {
+        const result = this.validateFormat(normalizedBarcode, ean13);
+        if (result.isValid) {
+          return {
+            isValid: true,
+            format: ean13,
+            confidence: 0.8,
+            suggestions: this.generateSuggestions(normalizedBarcode, ean13)
+          };
+        }
+      }
+    }
     
     // Try each format in order of preference
     for (const format of this.formats) {

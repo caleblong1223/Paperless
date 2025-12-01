@@ -77,7 +77,8 @@ beforeAll(async () => {
   app.use('/api/v1/stations/3', station3Routes);
 });
 
-// NOTE: Requires full auth & database; covered by dedicated route/service tests. Keep skipped to avoid flaky integration.
+// NOTE: Requires full auth & database and an older API contract; covered by
+// dedicated route/service tests. Keep skipped to avoid flaky, brittle integration.
 describe.skip('Station 3 API Integration Tests', () => {
   let mockStation3Service;
   let mockOfflineOperationsService;

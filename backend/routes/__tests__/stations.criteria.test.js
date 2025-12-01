@@ -317,7 +317,7 @@ describe('Station Criteria API', () => {
       expect(response.body.data).toHaveProperty('STATION_2');
       expect(response.body.data).toHaveProperty('STATION_3');
       expect(response.body.data).toHaveProperty('STATION_4');
-
+      
       expect(response.body.data.STATION_1.stationName).toBe('Assembly & EL');
       expect(response.body.data.STATION_2.stationName).toBe('Framing');
       expect(response.body.data.STATION_3.stationName).toBe('Junction Box');

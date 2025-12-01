@@ -308,7 +308,7 @@ export class EncryptionService {
             if (this.testMode) {
               result[field] = JSON.parse(decodeBase64String(encryptedFields[field].data));
             } else {
-              result[field] = await this.decrypt(encryptedFields[field]);
+            result[field] = await this.decrypt(encryptedFields[field]);
             }
           }
         }

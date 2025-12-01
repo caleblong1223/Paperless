@@ -146,7 +146,7 @@ describe('useBackgroundSync', () => {
 
     act(() => {
       mockedService.__listeners.progress.forEach(listener => listener(update));
-    });
+  });
 
     expect(result.current.progress).toEqual(update);
   });

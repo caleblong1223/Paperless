@@ -81,22 +81,22 @@ describe('USB Export Service', () => {
     offlineModule.default.isInitialized = true;
     offlineModule.default.initialize.mockResolvedValue();
     offlineModule.default.getOfflineStatistics.mockResolvedValue({
-      panels: 10,
-      pendingSync: 5,
-      syncQueueHealth: 'good',
-      lastSyncAttempt: new Date().toISOString()
+        panels: 10,
+        pendingSync: 5,
+        syncQueueHealth: 'good',
+        lastSyncAttempt: new Date().toISOString()
     });
 
     const syncModule = require('../../services/syncEngineService.js');
     syncModule.default.isInitialized = true;
     syncModule.default.initialize.mockResolvedValue();
     syncModule.default.getSyncStatus.mockReturnValue({
-      pendingOperations: [
-        { id: 1, type: 'panel', status: 'pending' },
-        { id: 2, type: 'operation', status: 'pending' }
-      ],
-      syncStats: { totalSyncs: 10, successfulSyncs: 9, failedSyncs: 1 },
-      networkMonitor: { isOnline: true, connectionQuality: 'good' }
+        pendingOperations: [
+          { id: 1, type: 'panel', status: 'pending' },
+          { id: 2, type: 'operation', status: 'pending' }
+        ],
+        syncStats: { totalSyncs: 10, successfulSyncs: 9, failedSyncs: 1 },
+        networkMonitor: { isOnline: true, connectionQuality: 'good' }
     });
   });
 

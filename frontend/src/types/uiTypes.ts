@@ -32,11 +32,12 @@ export interface ModalProps {
 }
 
 export interface StatusIndicatorProps {
-  status: 'idle' | 'busy' | 'maintenance' | 'offline' | 'error' | 'OPEN' | 'COMPLETE' | 'PROCESSING' | 'success' | 'warning' | 'info' | 'danger';
+  status: 'idle' | 'busy' | 'maintenance' | 'offline' | 'error' | 'OPEN' | 'COMPLETE' | 'PROCESSING' | 'success' | 'warning' | 'info' | 'danger' | 'pending' | 'inProgress';
   size?: 'sm' | 'md' | 'lg';
   showLabel?: boolean;
   className?: string;
   text?: string; // Optional text to display instead of status label
+  showIcon?: boolean;
 }
 
 export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -47,7 +48,11 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 export interface LoadingSpinnerProps {
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  variant?: 'primary' | 'success' | 'error' | 'neutral';
+  speed?: 'slow' | 'normal' | 'fast';
+  showLabel?: boolean;
+  label?: string;
   className?: string;
 }
 

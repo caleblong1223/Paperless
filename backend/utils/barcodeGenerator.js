@@ -2,7 +2,7 @@
 // Tools for creating valid test barcodes, MO-specific ranges, and bulk generation
 
 import { 
-  BARCODE_CONFIG,
+  BARCODE_CONFIG, 
   parseBarcode,
   validateBarcodeComponents,
   determineLineAssignment
@@ -52,7 +52,7 @@ export class BarcodeGenerator {
       const normalizedBacksheetPreference = this._normalizeBacksheetInput(backsheetType || constructionType);
       const selectedBacksheet = normalizedBacksheetPreference || this._selectBacksheetType(selectedPanelType);
       const sequenceNumber = sequence || this._generateSequenceNumber();
-
+      
       const barcodeFormat = `${factoryCode}${productionYear}${selectedFrame}${selectedBacksheet}${selectedPanelType}${sequenceNumber.toString().padStart(5, '0')}`;
 
       if (ensureUnique && this.generatedBarcodes.has(barcodeFormat)) {
@@ -358,12 +358,12 @@ export class BarcodeGenerator {
       // Generate edge cases
       if (includeEdgeCases) {
         try {
-          dataset.edgeCases = [
+        dataset.edgeCases = [
             this.generateBarcode({ sequence: 1, frameType: 'W', backsheetType: 'W' }), // First possible sequence
             this.generateBarcode({ sequence: 99999, frameType: 'W', backsheetType: 'W' }), // Last possible sequence
             this.generateBarcode({ productionYear: '24', frameType: 'W', backsheetType: 'W' }), // Current year format
             this.generateBarcode({ productionYear: '25', frameType: 'W', backsheetType: 'W' }), // Next year format
-          ];
+        ];
         } catch (edgeError) {
           // If edge cases fail, continue without them
           console.warn('Failed to generate some edge cases:', edgeError.message);

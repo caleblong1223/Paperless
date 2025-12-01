@@ -133,6 +133,9 @@ export class BarcodeScanningService {
   }
 
   async processBarcode(barcode: string): Promise<PanelData> {
+    // Keep internal online flag in sync with navigator for tests and runtime
+    this.isOnline = navigator.onLine;
+
     // If offline, process locally and store for sync
     if (!this.isOnline) {
       return this.processBarcodeOffline(barcode);
@@ -239,8 +242,14 @@ export class BarcodeScanningService {
    * Parse barcode components offline
    */
   private parseBarcodeOffline(barcode: string): any {
-    // CRSYYFBPP##### format parsing - Updated to support 4-6 alphanumeric sequences
-    const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/);
+    // CRSYYFBPP##### format parsing (strict PRD spec)
+    // - CRS: literal prefix
+    // - YY: 2 digit year
+    // - F: frame type (W/B)
+    // - B: backsheet (T/W/B)
+    // - PP: panel type (36,40,60,72,144)
+    // - ##### : 5 digit numeric sequence
+    const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/);
     if (!match) {
       throw new BarcodeScanningError(
         'Invalid barcode format',
@@ -251,8 +260,7 @@ export class BarcodeScanningService {
 
     const [, yearStr, frame, backsheet, panelType, sequenceStr] = match;
     const year = 2000 + parseInt(yearStr);
-    // Extract numeric part from sequence (remove leading letters if any)
-    const sequence = parseInt(sequenceStr.replace(/^[A-Z]+/, '')) || 0;
+    const sequence = parseInt(sequenceStr, 10);
 
     // Simple power rating heuristic by panel type (placeholder values)
     const powerByType: Record<string, string> = {
@@ -331,6 +339,9 @@ export class BarcodeScanningService {
    * Sync offline scans when back online
    */
   async syncOfflineScans(): Promise<{ synced: number; failed: number }> {
+    // Sync internal online flag with navigator
+    this.isOnline = navigator.onLine;
+
     if (!this.isOnline) {
       throw new BarcodeScanningError(
         'Cannot sync while offline',
@@ -424,21 +435,19 @@ export class BarcodeScanningService {
    * Validate barcode format (client-side validation)
    */
   validateBarcodeFormat(barcode: string): { isValid: boolean; error?: string } {
-    // CRSYYFBPP##### format validation - Updated to support:
-    // - 2-3 digit year codes (YY or YYY)
-    // - 4-6 character alphanumeric sequences
-    const barcodePattern = /^CRS\d{2,3}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/;
-    
+    // Strict PRD barcode format validation: CRSYYFBPP#####
+    // - CRS: literal prefix
+    // - YY: 2 digit year
+    // - F: frame type (W/B)
+    // - B: backsheet (T/W/B)
+    // - PP: panel type (36,40,60,72,144)
+    // - ##### : 5 digit numeric sequence
+    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/;
+
     if (!barcodePattern.test(barcode)) {
-      // Try more flexible pattern for validation
-      const flexiblePattern = /^CRS\d{2,3}[WB][TWB]\d{2,3}[A-Z0-9]{4,6}$/;
-      if (flexiblePattern.test(barcode)) {
-        return { isValid: true };
-      }
-      
       return {
         isValid: false,
-        error: 'Invalid barcode format. Expected: CRSYYFBPP##### (where YY is 2-3 digits, PP is panel type, and ##### is 4-6 alphanumeric characters)'
+        error: 'Invalid barcode format. Expected: CRSYYFBPP##### (YY=year, PP=panel type 36/40/60/72/144, #####=5 digit sequence)'
       };
     }
 
@@ -550,7 +559,8 @@ export class BarcodeScanningService {
    * Check if currently online
    */
   isCurrentlyOnline(): boolean {
-    return this.isOnline;
+    // Reflect actual browser/network status
+    return navigator.onLine;
   }
 }
 

@@ -14,8 +14,8 @@ import palletSheetService from '../../services/palletSheetService.js';
 // Mock authentication middleware
 jest.mock('../../middleware/auth.js', () => ({
   authenticateToken: (req, res, next) => {
-    req.user = { id: 'test-user', role: 'INSPECTOR' };
-    next();
+  req.user = { id: 'test-user', role: 'INSPECTOR' };
+  next();
   }
 }));
 
@@ -69,8 +69,8 @@ describe('Pallets Routes Integration', () => {
       expect(palletGenerationService.createManualPallet).toHaveBeenCalledWith(
         expect.any(Number),
         expect.objectContaining({
-          capacity: 25,
-          createdBy: 'test-user'
+        capacity: 25,
+        createdBy: 'test-user'
         })
       );
     });
@@ -98,7 +98,7 @@ describe('Pallets Routes Integration', () => {
       expect(response.body.message).toBe('Pallet created successfully');
       expect(response.body.data).toMatchObject(palletData);
       expect(palletGenerationService.createAutomaticPallet).toHaveBeenCalledWith({
-        moId: 1,
+          moId: 1,
         createdBy: 'test-user'
       });
     });

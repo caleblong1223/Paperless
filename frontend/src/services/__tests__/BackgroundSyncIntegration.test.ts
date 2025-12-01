@@ -55,7 +55,7 @@ describe('BackgroundSyncService Integration', () => {
     mockNetworkService.isSuitableForSync.mockReturnValue(false);
     fetchMock.mockReset();
     fetchMock.mockResolvedValue({ ok: true });
-
+      
     service = new BackgroundSyncService();
     service.updateConfig({ enableAutoSync: false, batchSize: 25 });
     await service.start();
@@ -99,7 +99,7 @@ describe('BackgroundSyncService Integration', () => {
 
     const progress = service.getSyncProgress();
     expect(progress.failed).toBeGreaterThanOrEqual(1);
-  });
+    });
 
   it('returns progress immediately when no operations remain', async () => {
     mockOfflineDB.getNextPendingBatch.mockResolvedValueOnce([]);
@@ -108,13 +108,13 @@ describe('BackgroundSyncService Integration', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(progress.pending).toBe(0);
-  });
+    });
 
   it('throws when sync is invoked while service is stopped', async () => {
     service.stop();
 
     await expect(service.syncPendingOperations()).rejects.toThrow('Background sync service is not running');
-  });
+    });
 
   it('invokes sync when network listener reports online status', async () => {
     const operations = [buildOperation('network-1')];

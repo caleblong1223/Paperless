@@ -202,8 +202,16 @@ export class ProgressiveEnhancementService {
     this.capabilities.isOnline = navigator.onLine;
     
     // Check network quality
+    try {
     const networkStatus = networkService.getStatus();
     this.capabilities.networkQuality = this.mapNetworkQuality(networkStatus);
+    } catch (error) {
+      // In test / degraded environments the network service may not be available.
+      // Treat this as an offline/poor-network condition instead of failing init.
+      console.warn('ProgressiveEnhancementService: network status check failed', error);
+      this.capabilities.isOnline = false;
+      this.capabilities.networkQuality = 'offline';
+    }
     
     // Check storage availability
     this.capabilities.storageAvailable = await this.getStorageAvailability();

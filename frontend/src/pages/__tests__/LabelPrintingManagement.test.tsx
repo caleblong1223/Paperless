@@ -90,6 +90,11 @@ const resetApiMocks = () => {
     ),
     getPrinters: jest.fn().mockResolvedValue(basePrinters),
     getTemplates: jest.fn().mockResolvedValue(baseTemplates),
+    getTemplateById: jest.fn().mockResolvedValue({
+      ...baseTemplates[0],
+      content: '^XA^FDPreview^FS^XZ',
+      variables: [{ name: 'description', type: 'string', required: false }]
+    }),
     getTemplateCategories: jest.fn().mockResolvedValue(baseCategories),
     addPrintJob: jest.fn().mockResolvedValue({
       id: 'job_new',
@@ -138,23 +143,23 @@ describe('LabelPrintingManagement', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     resetApiMocks();
-    jest.useFakeTimers();
   });
 
   afterEach(() => {
     jest.clearAllMocks();
-    jest.clearAllTimers();
-    jest.useRealTimers();
   });
 
   test('renders statistics and job list from API', async () => {
     render(<LabelPrintingManagement />);
 
-    await waitFor(() => expect(apiMocks.getPrinterStatistics).toHaveBeenCalled());
-    expect(screen.getByText('Pending Jobs')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(apiMocks.getPrinterStatistics).toHaveBeenCalled();
+      expect(screen.getByText('Pending Jobs')).toBeInTheDocument();
+    });
     expect(screen.getByText(stats.queueStatus.pendingJobs.toString())).toBeInTheDocument();
-    expect(screen.getByText('Panel labels job')).toBeInTheDocument();
-    expect(screen.getByText('Zebra ZT410 - Station 4')).toBeInTheDocument();
+    // Recent jobs table shows job description and printer ID from mocked API
+    expect(screen.getByText(currentJobs[0].data.description)).toBeInTheDocument();
+    expect(screen.getByText(currentJobs[0].printerId)).toBeInTheDocument();
   });
 
   test('submits a print job and refreshes job list', async () => {
@@ -220,12 +225,22 @@ describe('LabelPrintingManagement', () => {
   test('opens template detail modal and generates preview', async () => {
     const user = userEvent.setup();
     render(<LabelPrintingManagement />);
-    await waitFor(() => expect(apiMocks.getTemplates).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(apiMocks.getTemplates).toHaveBeenCalled();
+      // Ensure we've left the loading state
+      expect(screen.queryByText('Loading label printing management...')).not.toBeInTheDocument();
+    });
 
-    await user.click(screen.getByText('View details'));
+    // Switch to the Templates tab so template cards and actions are rendered
+    await user.click(screen.getByRole('button', { name: /Templates/i }));
+
+    // Click the first "View details" button for any template
+    const detailsButton = await screen.findByText(/View details/i);
+    await user.click(detailsButton);
     await waitFor(() => expect(screen.getByText('Template information')).toBeInTheDocument());
 
-    await user.click(screen.getByText('Generate preview'));
+    const generateButton = screen.getByRole('button', { name: /Generate preview/i });
+    await user.click(generateButton);
     await waitFor(() => expect(apiMocks.generateTemplatePreview).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByText('^XA^FDPreview^FS^XZ')).toBeInTheDocument());
     expect(screen.getByText('Warnings')).toBeInTheDocument();

@@ -303,6 +303,9 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     return res.status(400).json({ success: false, error: 'Missing barcode', code: 'MISSING_BARCODE' });
   }
 
+  // Normalize barcode (trim whitespace, uppercase for consistency)
+  const normalizedBarcode = String(barcode).trim().toUpperCase();
+
   // Get station configuration
   let station = null;
   const numericId = parseInt(stationId);
@@ -323,7 +326,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
 
   if (isInMemoryWorkflowMock()) {
     const steps = getDefaultStepsForType(station.stationType) || [];
-    const panelId = barcode;
+    const panelId = normalizedBarcode;
     const workflowState = {
       currentStep: 0,
       totalSteps: steps.length,
@@ -331,7 +334,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
       isCompleted: false,
       canProceed: true,
       nextAction: 'Begin inspection workflow',
-      panelBarcode: barcode,
+      panelBarcode: normalizedBarcode,
       panelId
     };
     inMemoryWorkflows.set(stationId, workflowState);
@@ -341,7 +344,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
       data: {
         panel: {
           id: panelId,
-          barcode,
+          barcode: normalizedBarcode,
           stationId,
           status: 'IN_PROGRESS'
         },
@@ -350,31 +353,33 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     });
   }
 
-  // Check if panel already exists first (for stations after Station 1)
+  // CRITICAL: Check if panel already exists FIRST (before any barcode format validation)
+  // This allows us to check rework status even if barcode format doesn't match expected pattern
   let panelData;
   let existingPanel = null;
   
   try {
-    // First, try to find existing panel
+    // First, try to find existing panel (case-insensitive search)
     const existingPanelQuery = `
       SELECT id, barcode, panel_type, wattage_pmax, status, mo_id, line_assignment, 
              current_station_id, created_at
       FROM panels 
-      WHERE barcode = $1
+      WHERE UPPER(TRIM(barcode)) = $1
       LIMIT 1
     `;
-    const existingPanelResult = await db.query(existingPanelQuery, [barcode]);
+    const existingPanelResult = await db.query(existingPanelQuery, [normalizedBarcode]);
     
     if (existingPanelResult.rows.length > 0) {
       existingPanel = existingPanelResult.rows[0];
-      logger.info('Found existing panel, updating station', { 
-        barcode, 
+      logger.info('Found existing panel, checking rework status', { 
+        barcode: normalizedBarcode, 
         panelId: existingPanel.id,
         currentStation: existingPanel.current_station_id,
         newStation: numericId 
       });
 
       // VALIDATION: Check rework queue status for F/B/R decisions
+      // This check happens BEFORE any barcode format validation
       const reworkStatusQuery = `
         SELECT supervisor_decision, status
         FROM rework_queue
@@ -399,28 +404,43 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
         // Block F (Failed) and B (Buyback) panels from all stations
         if (decision === 'F' || decision === 'B') {
           const decisionType = decision === 'F' ? 'Failed (Final)' : 'Buyback';
+          logger.warn('Blocked scan of finalized panel', {
+            barcode: normalizedBarcode,
+            panelId: existingPanel.id,
+            decision,
+            stationId: numericId
+          });
           return res.status(403).json({
             success: false,
             error: `Panel has been marked as ${decisionType} and cannot be scanned at any station`,
             code: 'PANEL_FINALIZED',
             decision: decision,
-            decisionType: decisionType
+            decisionType: decisionType,
+            panelId: existingPanel.id
           });
         }
         
         // Restrict R (Rework) panels to rework station only
         if (decision === 'R' && !isReworkStation) {
+          logger.warn('Blocked scan of rework panel at non-rework station', {
+            barcode: normalizedBarcode,
+            panelId: existingPanel.id,
+            stationId: numericId,
+            isReworkStation
+          });
           return res.status(403).json({
             success: false,
             error: 'Panel marked for rework can only be scanned at rework station',
             code: 'REWORK_STATION_REQUIRED',
-            decision: 'R'
+            decision: 'R',
+            panelId: existingPanel.id
           });
         }
       }
     }
   } catch (lookupError) {
-    logger.warn('Failed to lookup existing panel', { barcode, error: lookupError.message });
+    logger.warn('Failed to lookup existing panel', { barcode: normalizedBarcode, error: lookupError.message });
+    // Continue - don't fail here, let the panel creation logic handle it
   }
   
   // Declare result outside try block so it's accessible later
@@ -480,10 +500,10 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
               try {
                 const histPass = await db.query(
                   `SELECT 1 FROM barcode_events 
-                   WHERE barcode = $1 AND station_id = $2 
+                   WHERE UPPER(TRIM(barcode)) = $1 AND station_id = $2 
                    AND success = true AND event_type IN ('INSPECTION_PASS','INSPECTION') 
                    LIMIT 1`,
-                  [barcode, previousStationId]
+                  [normalizedBarcode, previousStationId]
                 );
                 hasHistoryPass = histPass.rows.length > 0;
               } catch (e1) {
@@ -491,10 +511,10 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
                 try {
                   const histPass2 = await db.query(
                     `SELECT 1 FROM barcode_audit_log 
-                     WHERE barcode = $1 AND station_id = $2 
+                     WHERE UPPER(TRIM(barcode)) = $1 AND station_id = $2 
                      AND success = true AND event_type IN ('INSPECTION','INSPECTION_PASS') 
                      LIMIT 1`,
-                    [barcode, previousStationId]
+                    [normalizedBarcode, previousStationId]
                   );
                   hasHistoryPass = histPass2.rows.length > 0;
                 } catch (e2) {
@@ -506,7 +526,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
               // Panel was NOT inspected at previous station
               logger.warn('Panel scanned at station without previous station inspection', {
                 panelId: existingPanel.id,
-                barcode,
+                barcode: normalizedBarcode,
                 currentStation: numericId,
                 previousStation: previousStationNumber,
                 missingInspection: true
@@ -528,7 +548,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
             // If we get here, panel was inspected at previous station - proceed normally
             logger.info('Panel has valid inspection from previous station', {
               panelId: existingPanel.id,
-              barcode,
+              barcode: normalizedBarcode,
               currentStation: numericId,
               previousStation: previousStationNumber
             });
@@ -577,7 +597,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
         
         logger.info('Updated panel station', {
           panelId: existingPanel.id,
-          barcode,
+          barcode: normalizedBarcode,
           oldStation: existingPanel.current_station_id,
           newStation: numericStationId,
           stationNumber: numericId,
@@ -603,7 +623,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
       // Panel doesn't exist - validate this is Station 1 before creating
       if (numericId !== 1) {
         logger.warn('Attempt to create new panel at station other than Station 1', {
-          barcode,
+          barcode: normalizedBarcode,
           attemptedStation: numericId
         });
         
@@ -619,13 +639,33 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
       }
       
       // Panel doesn't exist - create it (Station 1 only)
-      result = await simplePanelService.createPanelFromBarcode(barcode, {
-        overrides: {},  // Let simplePanelService determine correct values
-        metadata: {
-          userId: req.user?.id || 'system',
-          stationId: stationId
+      // Note: createPanelFromBarcode will validate barcode format for new panels
+      try {
+        result = await simplePanelService.createPanelFromBarcode(normalizedBarcode, {
+          overrides: {},  // Let simplePanelService determine correct values
+          metadata: {
+            userId: req.user?.id || 'system',
+            stationId: stationId
+          }
+        });
+      } catch (barcodeError) {
+        // If barcode format validation fails, return a clear error
+        if (barcodeError.message && barcodeError.message.includes('Invalid barcode format')) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid barcode format. Expected: CRSYYFBPP#### (YY=year, PP=panel type 36/40/60/72/144, ####=4-6 alphanumeric sequence)',
+            code: 'INVALID_BARCODE_FORMAT',
+            details: {
+              barcode: normalizedBarcode,
+              expectedFormat: 'CRSYYFBPP####',
+              explanation: 'CRS=Crossroads Solar, YY=Year (2 digits), F=Frame type (W/B), B=Backsheet type (T/W/B), PP=Panel type (36/40/60/72/144), ####=Sequence (4-6 alphanumeric characters, e.g., A00224, 00001, 123456)',
+              examples: ['CRS25BT144A00224', 'CRS25WT3600001', 'CRS25BW1440016']
+            }
+          });
         }
-      });
+        // Re-throw other errors
+        throw barcodeError;
+      }
     }
 
     // Extract panel data from the result
@@ -639,10 +679,10 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
           SELECT mo.order_number, mo.id as mo_id
           FROM mo_barcodes mb
           JOIN manufacturing_orders mo ON mb.mo_id = mo.id
-          WHERE mb.barcode = $1 AND mb.deleted_at IS NULL
+          WHERE UPPER(TRIM(mb.barcode)) = $1 AND mb.deleted_at IS NULL
           LIMIT 1
         `;
-        const barcodeMoResult = await db.query(barcodeMoQuery, [barcode]);
+        const barcodeMoResult = await db.query(barcodeMoQuery, [normalizedBarcode]);
         
         if (barcodeMoResult.rows.length > 0) {
           // Barcode is already associated with a specific MO
@@ -652,12 +692,12 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
           // Update the panel with the correct MO
           await db.query('UPDATE panels SET mo_id = $1 WHERE id = $2', [barcodeMo.mo_id, result.panel.id]);
           
-          // Update the barcode status to SCANNED
-          await db.query('UPDATE mo_barcodes SET status = $1, panel_id = $2, first_scanned_at = CURRENT_TIMESTAMP WHERE barcode = $3', 
-            ['SCANNED', result.panel.id, barcode]);
+          // Update the barcode status to SCANNED (use original barcode from database for update)
+          await db.query('UPDATE mo_barcodes SET status = $1, panel_id = $2, first_scanned_at = CURRENT_TIMESTAMP WHERE UPPER(TRIM(barcode)) = $3', 
+            ['SCANNED', result.panel.id, normalizedBarcode]);
           
           logger.info('Found correct MO for barcode', { 
-            barcode, 
+            barcode: normalizedBarcode, 
             panelId: result.panel.id, 
             moId: barcodeMo.mo_id, 
             moOrderNumber 
@@ -695,55 +735,56 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
             logger.info('Assigned panel to fallback MO', { panelId: result.panel.id, moId: activeMo.id, moOrderNumber });
           }
         }
-      } catch (moError) {
-        logger.warn('Failed to process MO assignment', { barcode, panelType: result.panel.panel_type, error: moError.message });
-      }
-      
-      panelData = {
-        id: result.panel.id,
-        barcode: result.panel.barcode,
-        panelType: result.panel.panel_type,
-        powerRating: result.panel.wattage_pmax + 'W',
-        status: 'IN_PROGRESS', // Updated to reflect it's now in the workflow
-        manufacturingOrder: moOrderNumber,
-        lineNumber: result.panel.line_assignment === 'LINE_1' ? 1 : 2,
-        stationNumber: Number(stationId) || 1,
-        scannedAt: result.panel.created_at,
-        assignedTo: 'operator.test',
-        currentStep: 1,
-        totalSteps: 5
-      };
-
-      // Record scan event in history tables (barcode_events if available, else barcode_audit_log)
-      try {
-        const stationIdRow = await db.query(
-          'SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1',
-          [Number(stationId) || 1, 'LINE_1']
-        );
-        const dbStationId = stationIdRow.rows[0]?.id || null;
-        const moId = result.panel.mo_id || null;
-        try {
-          await db.query(
-            `INSERT INTO barcode_events (barcode, event_type, station_id, success, error_message, timestamp, mo_id, event_data)
-             VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6, $7)`,
-            [barcode, result.rescan ? 'RESCAN' : 'SCAN', dbStationId, true, null, moId, null]
-          );
-        } catch (e1) {
-          // Fallback to barcode_audit_log with correct column names
-          await db.query(
-            `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, performed_at)
-             VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)`,
-            [barcode, result.rescan ? 'RESCAN' : 'SCANNED', 'STATION_SCAN', dbStationId, moId]
-          );
+        } catch (moError) {
+          logger.warn('Failed to process MO assignment', { barcode: normalizedBarcode, panelType: result.panel.panel_type, error: moError.message });
         }
-      } catch (auditErr) {
-        console.warn('[SCAN] Failed to record barcode history:', auditErr.message);
+        
+        panelData = {
+          id: result.panel.id,
+          barcode: result.panel.barcode || normalizedBarcode,
+          panelType: result.panel.panel_type,
+          powerRating: result.panel.wattage_pmax + 'W',
+          status: 'IN_PROGRESS', // Updated to reflect it's now in the workflow
+          manufacturingOrder: moOrderNumber,
+          lineNumber: result.panel.line_assignment === 'LINE_1' ? 1 : 2,
+          stationNumber: Number(stationId) || 1,
+          scannedAt: result.panel.created_at,
+          assignedTo: 'operator.test',
+          currentStep: 1,
+          totalSteps: 5
+        };
+
+        // Record scan event in history tables (barcode_events if available, else barcode_audit_log)
+        try {
+          const stationIdRow = await db.query(
+            'SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1',
+            [Number(stationId) || 1, 'LINE_1']
+          );
+          const dbStationId = stationIdRow.rows[0]?.id || null;
+          const moId = result.panel.mo_id || null;
+          const barcodeForHistory = result.panel.barcode || normalizedBarcode;
+          try {
+            await db.query(
+              `INSERT INTO barcode_events (barcode, event_type, station_id, success, error_message, timestamp, mo_id, event_data)
+               VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6, $7)`,
+              [barcodeForHistory, result.rescan ? 'RESCAN' : 'SCAN', dbStationId, true, null, moId, null]
+            );
+          } catch (e1) {
+            // Fallback to barcode_audit_log with correct column names
+            await db.query(
+              `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, performed_at)
+               VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)`,
+              [barcodeForHistory, result.rescan ? 'RESCAN' : 'SCANNED', 'STATION_SCAN', dbStationId, moId]
+            );
+          }
+        } catch (auditErr) {
+          console.warn('[SCAN] Failed to record barcode history:', auditErr.message);
+        }
+      } else {
+        throw new Error('Panel creation failed - invalid result structure');
       }
-    } else {
-      throw new Error('Panel creation failed - invalid result structure');
-    }
-  } catch (error) {
-    logger.error('Failed to process panel from barcode', { error: error.message, barcode, stationId });
+    } catch (error) {
+      logger.error('Failed to process panel from barcode', { error: error.message, barcode: normalizedBarcode, stationId });
     
     return res.status(500).json({
       success: false,
@@ -763,7 +804,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     isCompleted: false,
     canProceed: true,
     nextAction: 'Begin inspection workflow',
-    panelBarcode: barcode,
+    panelBarcode: normalizedBarcode,
     panelId: panelData.id
   };
   inMemoryWorkflows.set(stationId, workflowState);
@@ -779,7 +820,7 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     // Initialize workflow routing
     workflowRoutingService.initializeWorkflow(
       panelData.id,
-      barcode,
+      normalizedBarcode,
       panelTypeForRouting,
       req.user?.id || 'system'
     );

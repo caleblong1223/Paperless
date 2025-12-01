@@ -381,7 +381,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           // Return to idle/scanning state - ready for next scan
         }
       } else if (errorMessage.includes('Invalid barcode') || errorMessage.includes('invalid format')) {
-        alert(`❌ Invalid Barcode Format\n\nBarcode ${barcode} does not match the expected format.\n\nExpected format: CRSYYFBPP##### (e.g., CRS25WT3600001)`);
+        alert(`❌ Invalid Barcode Format\n\nBarcode ${barcode} does not match the expected format.\n\nExpected format: CRSYYFBPP#### (4-6 alphanumeric sequence)\nExamples: CRS25BT144A00224, CRS25WT3600001, CRS25BW1440016`);
         setError(errorMessage);
       } else {
         alert(`❌ Scan Error\n\n${errorMessage}\n\nPlease try again or contact support.`);

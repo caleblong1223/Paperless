@@ -435,19 +435,19 @@ export class BarcodeScanningService {
    * Validate barcode format (client-side validation)
    */
   validateBarcodeFormat(barcode: string): { isValid: boolean; error?: string } {
-    // Strict PRD barcode format validation: CRSYYFBPP#####
+    // Barcode format validation: CRSYYFBPP####
     // - CRS: literal prefix
     // - YY: 2 digit year
     // - F: frame type (W/B)
     // - B: backsheet (T/W/B)
     // - PP: panel type (36,40,60,72,144)
-    // - ##### : 5 digit numeric sequence
-    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/;
+    // - #### : 4-6 alphanumeric sequence (e.g., A00224, 00001, 123456)
+    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/;
 
     if (!barcodePattern.test(barcode)) {
       return {
         isValid: false,
-        error: 'Invalid barcode format. Expected: CRSYYFBPP##### (YY=year, PP=panel type 36/40/60/72/144, #####=5 digit sequence)'
+        error: 'Invalid barcode format. Expected: CRSYYFBPP#### (YY=year, PP=panel type 36/40/60/72/144, ####=4-6 alphanumeric sequence, e.g., CRS25BT144A00224)'
       };
     }
 

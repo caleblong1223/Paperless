@@ -6,12 +6,21 @@
 import request from 'supertest';
 import express from 'express';
 import reworkFlowRouter from '../reworkFlow.js';
+import reworkFlowService from '../../services/reworkFlowService.js';
 
 const app = express();
 app.use(express.json());
 app.use('/api/v1/rework-flow', reworkFlowRouter);
 
 describe('Rework Flow API', () => {
+  beforeAll(async () => {
+    await reworkFlowService.initialize();
+  });
+
+  beforeEach(() => {
+    reworkFlowService.resetForTests();
+  });
+
   describe('POST /api/v1/rework-flow/create', () => {
     test('should create rework entry with valid data', async () => {
       const reworkData = {

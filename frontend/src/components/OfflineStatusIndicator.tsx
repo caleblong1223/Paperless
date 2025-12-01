@@ -67,6 +67,34 @@ export const OfflineStatusIndicator: React.FC<OfflineStatusIndicatorProps> = ({
     }
   };
 
+  const getStatusMessage = () => {
+    if (!state.isOnline) {
+      return 'You are currently offline. Some features may be limited.';
+    }
+
+    if (state.isSyncing) {
+      return `Syncing data... ${state.syncProgress}% complete`;
+    }
+
+    if (state.queueStatus.pending > 0) {
+      return `${state.queueStatus.pending} operations pending sync`;
+    }
+
+    if (state.errors.some(error => !error.resolved && error.severity === 'critical')) {
+      return 'Critical errors detected. Please check the error log.';
+    }
+
+    if (state.warnings.some(warning => !warning.dismissed)) {
+      return 'Warnings detected. Check the status panel for details.';
+    }
+
+    return 'All systems operational';
+  };
+
+  const formatFeatureList = (features: string[]) => {
+    return features.map(feature => feature.replace(/[-_]/g, ' ')).join(', ');
+  };
+
   const formatLastSyncTime = (date: Date | null) => {
     if (!date) return 'Never';
     const now = new Date();
@@ -108,7 +136,7 @@ export const OfflineStatusIndicator: React.FC<OfflineStatusIndicatorProps> = ({
 
   if (compact) {
     return (
-      <div className={`fixed ${getPositionClasses()} z-50`}>
+      <div className={`fixed ${getPositionClasses()} z-50`} data-testid="offline-status-indicator">
         <div
           className={`w-3 h-3 rounded-full ${getStatusColor()} shadow-lg cursor-pointer`}
           title={state.isOnline ? 'Online' : 'Offline'}
@@ -119,7 +147,7 @@ export const OfflineStatusIndicator: React.FC<OfflineStatusIndicatorProps> = ({
   }
 
   return (
-    <div className={`fixed ${getPositionClasses()} z-50`}>
+    <div className={`fixed ${getPositionClasses()} z-50`} data-testid="offline-status-indicator">
       <div className="bg-white rounded-lg shadow-lg border border-gray-200 max-w-sm">
         {/* Main Status Bar */}
         <div
@@ -134,7 +162,7 @@ export const OfflineStatusIndicator: React.FC<OfflineStatusIndicatorProps> = ({
                   {state.isOnline ? 'Online' : 'Offline'}
                 </div>
                 <div className="text-sm opacity-90">
-                  {state.isSyncing ? `Syncing... ${state.syncProgress}%` : state.getStatusMessage()}
+                  {state.isSyncing ? `Syncing... ${state.syncProgress}%` : getStatusMessage()}
                 </div>
               </div>
             </div>
@@ -167,6 +195,10 @@ export const OfflineStatusIndicator: React.FC<OfflineStatusIndicatorProps> = ({
               {state.isSyncing && (
                 <div className="w-full bg-gray-200 rounded-full h-2">
                   <div
+                    role="progressbar"
+                    aria-valuenow={state.syncProgress}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
                     className="bg-blue-500 h-2 rounded-full transition-all duration-300"
                     style={{ width: `${state.syncProgress}%` }}
                   />
@@ -233,7 +265,7 @@ export const OfflineStatusIndicator: React.FC<OfflineStatusIndicatorProps> = ({
               <div className="space-y-1">
                 <span className="text-sm font-medium text-gray-700">Limited Features</span>
                 <div className="text-xs text-gray-600">
-                  {state.degradedFeatures.join(', ')}
+                  {formatFeatureList(state.degradedFeatures)}
                 </div>
               </div>
             )}

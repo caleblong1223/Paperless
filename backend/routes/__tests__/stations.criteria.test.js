@@ -5,16 +5,47 @@
 
 import request from 'supertest';
 import express from 'express';
+
+jest.mock('../../services/stationCriteriaValidation.js', () => {
+  const validateStationCriteria = jest.fn();
+  const getStationCriteriaConfig = jest.fn();
+  const getAllStationCriteriaConfigs = jest.fn();
+  const validateBatchCriteria = jest.fn();
+  const getValidationStatistics = jest.fn();
+
+  return {
+    __esModule: true,
+    default: {
+      validateStationCriteria,
+      getStationCriteriaConfig,
+      getAllStationCriteriaConfigs,
+      validateBatchCriteria,
+      getValidationStatistics
+    }
+  };
+});
+
 import stationsRouter from '../stations.js';
+import stationCriteriaValidationEngine from '../../services/stationCriteriaValidation.js';
 
 const app = express();
 app.use(express.json());
 app.use('/api/v1/stations', stationsRouter);
 
-describe.skip('Station Criteria API', () => {
-  // TODO(legacy-tests): routes refactored around new workflow engine; replace with PRD-compliant integration coverage.
+describe('Station Criteria API', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
   describe('POST /api/v1/stations/:id/validate-criteria', () => {
     test('should validate Station 1 criteria for LINE_1', async () => {
+      stationCriteriaValidationEngine.validateStationCriteria.mockReturnValue({
+        stationId: 'STATION_1',
+        line: 'LINE_1',
+        overallResult: 'PASS',
+        percentageScore: 100
+      });
+
       const response = await request(app)
         .post('/api/v1/stations/STATION_1/validate-criteria')
         .send({
@@ -32,14 +63,27 @@ describe.skip('Station Criteria API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data).toBeDefined();
-      expect(response.body.data.stationId).toBe('STATION_1');
-      expect(response.body.data.line).toBe('LINE_1');
-      expect(response.body.data.overallResult).toBe('PASS');
-      expect(response.body.data.percentageScore).toBe(100);
+      expect(response.body.data).toEqual({
+        stationId: 'STATION_1',
+        line: 'LINE_1',
+        overallResult: 'PASS',
+        percentageScore: 100
+      });
+      expect(stationCriteriaValidationEngine.validateStationCriteria).toHaveBeenCalledWith(
+        'STATION_1',
+        'LINE_1',
+        expect.any(Object)
+      );
     });
 
     test('should validate Station 1 criteria for LINE_2 without mirror examination', async () => {
+      stationCriteriaValidationEngine.validateStationCriteria.mockReturnValue({
+        stationId: 'STATION_1',
+        line: 'LINE_2',
+        overallResult: 'PASS',
+        percentageScore: 100
+      });
+
       const response = await request(app)
         .post('/api/v1/stations/STATION_1/validate-criteria')
         .send({
@@ -56,11 +100,22 @@ describe.skip('Station Criteria API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.overallResult).toBe('PASS');
-      expect(response.body.data.percentageScore).toBe(100);
+      expect(response.body.data).toEqual({
+        stationId: 'STATION_1',
+        line: 'LINE_2',
+        overallResult: 'PASS',
+        percentageScore: 100
+      });
     });
 
     test('should validate Station 3 criteria for LINE_2 with second EL test', async () => {
+      stationCriteriaValidationEngine.validateStationCriteria.mockReturnValue({
+        stationId: 'STATION_3',
+        line: 'LINE_2',
+        overallResult: 'PASS',
+        percentageScore: 100
+      });
+
       const response = await request(app)
         .post('/api/v1/stations/STATION_3/validate-criteria')
         .send({
@@ -82,6 +137,13 @@ describe.skip('Station Criteria API', () => {
     });
 
     test('should validate Station 4 criteria with numeric wattage', async () => {
+      stationCriteriaValidationEngine.validateStationCriteria.mockReturnValue({
+        stationId: 'STATION_4',
+        line: 'LINE_1',
+        overallResult: 'PASS',
+        percentageScore: 100
+      });
+
       const response = await request(app)
         .post('/api/v1/stations/STATION_4/validate-criteria')
         .send({
@@ -108,6 +170,14 @@ describe.skip('Station Criteria API', () => {
     });
 
     test('should fail validation with missing criteria', async () => {
+      stationCriteriaValidationEngine.validateStationCriteria.mockReturnValue({
+        stationId: 'STATION_1',
+        line: 'LINE_1',
+        overallResult: 'FAIL',
+        percentageScore: 75,
+        errors: ['stringSpacing failed', 'missing criteria']
+      });
+
       const response = await request(app)
         .post('/api/v1/stations/STATION_1/validate-criteria')
         .send({
@@ -122,7 +192,7 @@ describe.skip('Station Criteria API', () => {
 
       expect(response.body.success).toBe(true);
       expect(response.body.data.overallResult).toBe('FAIL');
-      expect(response.body.data.errors.length).toBeGreaterThan(0);
+      expect(response.body.data.errors).toContain('stringSpacing failed');
       expect(response.body.data.percentageScore).toBeLessThan(100);
     });
 
@@ -158,20 +228,37 @@ describe.skip('Station Criteria API', () => {
 
   describe('GET /api/v1/stations/:id/criteria-config', () => {
     test('should get Station 1 criteria configuration for LINE_1', async () => {
+      stationCriteriaValidationEngine.getStationCriteriaConfig.mockReturnValue({
+        stationId: 'STATION_1',
+        line: 'LINE_1',
+        stationName: 'Assembly & EL',
+        criteria: [],
+        lineSpecificCriteria: []
+      });
+
       const response = await request(app)
         .get('/api/v1/stations/STATION_1/criteria-config?line=LINE_1')
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data).toBeDefined();
-      expect(response.body.data.stationId).toBe('STATION_1');
-      expect(response.body.data.line).toBe('LINE_1');
-      expect(response.body.data.stationName).toBe('Assembly & EL');
-      expect(response.body.data.commonCriteria).toBeDefined();
-      expect(response.body.data.lineSpecificCriteria).toBeDefined();
+      expect(response.body.data).toEqual({
+        stationId: 'STATION_1',
+        line: 'LINE_1',
+        stationName: 'Assembly & EL',
+        criteria: [],
+        lineSpecificCriteria: []
+      });
     });
 
     test('should get Station 3 criteria configuration for LINE_2', async () => {
+      stationCriteriaValidationEngine.getStationCriteriaConfig.mockReturnValue({
+        stationId: 'STATION_3',
+        line: 'LINE_2',
+        stationName: 'Junction Box',
+        criteria: [],
+        lineSpecificCriteria: []
+      });
+
       const response = await request(app)
         .get('/api/v1/stations/STATION_3/criteria-config?line=LINE_2')
         .expect(200);
@@ -183,6 +270,14 @@ describe.skip('Station Criteria API', () => {
     });
 
     test('should default to LINE_1 when no line specified', async () => {
+      stationCriteriaValidationEngine.getStationCriteriaConfig.mockReturnValue({
+        stationId: 'STATION_1',
+        line: 'LINE_1',
+        stationName: 'Assembly & EL',
+        criteria: [],
+        lineSpecificCriteria: []
+      });
+
       const response = await request(app)
         .get('/api/v1/stations/STATION_1/criteria-config')
         .expect(200);
@@ -205,6 +300,13 @@ describe.skip('Station Criteria API', () => {
 
   describe('GET /api/v1/stations/criteria-configs', () => {
     test('should get all station criteria configurations', async () => {
+      stationCriteriaValidationEngine.getAllStationCriteriaConfigs.mockReturnValue({
+        STATION_1: { stationName: 'Assembly & EL' },
+        STATION_2: { stationName: 'Framing' },
+        STATION_3: { stationName: 'Junction Box' },
+        STATION_4: { stationName: 'Performance & Final' }
+      });
+
       const response = await request(app)
         .get('/api/v1/stations/criteria-configs')
         .expect(200);
@@ -215,7 +317,7 @@ describe.skip('Station Criteria API', () => {
       expect(response.body.data).toHaveProperty('STATION_2');
       expect(response.body.data).toHaveProperty('STATION_3');
       expect(response.body.data).toHaveProperty('STATION_4');
-      
+
       expect(response.body.data.STATION_1.stationName).toBe('Assembly & EL');
       expect(response.body.data.STATION_2.stationName).toBe('Framing');
       expect(response.body.data.STATION_3.stationName).toBe('Junction Box');
@@ -225,6 +327,15 @@ describe.skip('Station Criteria API', () => {
 
   describe('POST /api/v1/stations/validate-batch', () => {
     test('should validate multiple criteria at once', async () => {
+      const batchResults = [
+        { stationId: 'STATION_1', overallResult: 'PASS' },
+        { stationId: 'STATION_2', overallResult: 'FAIL' }
+      ];
+      const statistics = { passRate: 50 };
+
+      stationCriteriaValidationEngine.validateBatchCriteria.mockReturnValue(batchResults);
+      stationCriteriaValidationEngine.getValidationStatistics.mockReturnValue(statistics);
+
       const validationRequests = [
         {
           stationId: 'STATION_1',

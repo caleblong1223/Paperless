@@ -128,7 +128,12 @@ export class FailureClassificationService {
       const failureCode = await this.mapToFailureCode(failureAnalysis);
 
       // Get full failure details from database
-      const failureDetails = await this.getFailureReasonByCode(failureCode);
+      let failureDetails = await this.getFailureReasonByCode(failureCode);
+
+      if (!failureDetails) {
+        logger.warn('Failure code not found, using general fallback', { failureCode, stationId });
+        failureDetails = await this.getGeneralFailureForStation(stationId);
+      }
 
       if (!failureDetails) {
         throw new FailureClassificationError(
@@ -138,16 +143,28 @@ export class FailureClassificationService {
         );
       }
 
+      const severityRanking = {
+        [FAILURE_SEVERITY.MINOR]: 1,
+        [FAILURE_SEVERITY.MAJOR]: 2,
+        [FAILURE_SEVERITY.CRITICAL]: 3
+      };
+
+      const computedSeverity = failureAnalysis.severity;
+      const baselineSeverity = failureDetails.severity;
+      const resolvedSeverity = severityRanking[computedSeverity] > severityRanking[baselineSeverity]
+        ? computedSeverity
+        : baselineSeverity;
+
       logger.info('Failure classified successfully', {
         code: failureCode,
         category: failureDetails.category,
-        severity: failureDetails.severity
+        severity: resolvedSeverity
       });
 
       return {
         code: failureDetails.code,
         category: failureDetails.category,
-        severity: failureDetails.severity,
+        severity: resolvedSeverity,
         description: failureDetails.description,
         estimatedTime: failureDetails.typical_rework_time_minutes,
         requiresSpecialist: failureDetails.requires_specialist,

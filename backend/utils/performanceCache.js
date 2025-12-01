@@ -66,6 +66,9 @@ class LRUCache {
       this.delete(key);
       this.stats.timeouts++;
     }, this.ttl);
+    if (typeof timeout.unref === 'function') {
+      timeout.unref();
+    }
     
     this.timeouts.set(key, timeout);
   }
@@ -461,7 +464,7 @@ export class PerformanceCache {
         const mockValidation = {
           isValid: true,
           panelType: barcode.substring(7, 9) === '14' ? '144' : barcode.substring(7, 9),
-          constructionType: barcode.substring(5, 6) === 'T' ? 'bifacial' : 'monofacial'
+          constructionType: barcode.substring(6, 7) === 'T' ? 'bifacial' : 'monofacial'
         };
         this.setBarcodeValidation(barcode, mockValidation);
       }

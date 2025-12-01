@@ -555,15 +555,38 @@ export const validationHelpers = {
       throw new ValidationError('Invalid barcode format');
     }
 
+    const company = barcode.substring(0, 2); // CR
+    const type = barcode.substring(2, 3); // S (Solar)
+    const year = barcode.substring(3, 5);
+    const framed = barcode.substring(5, 6);
+    const backsheet = barcode.substring(6, 7);
+    const remaining = barcode.substring(7);
+
+    const validPanelTypesList = ['144', '72', '60', '40', '36'];
+    let panelSize = null;
+    let sequence = '';
+
+    for (const panelType of validPanelTypesList) {
+      if (remaining.startsWith(panelType)) {
+        panelSize = panelType;
+        sequence = remaining.substring(panelType.length);
+        break;
+      }
+    }
+
+    if (!panelSize || sequence.length !== 5) {
+      throw new ValidationError('Invalid barcode format');
+    }
+
     return {
-      company: barcode.substring(0, 2),
-      type: barcode.substring(2, 3),
-      year: barcode.substring(3, 5),
-      framed: barcode.substring(5, 6),
-      backsheet: barcode.substring(6, 7),
-      panelSize: barcode.substring(7, 9),
-      sequence: barcode.substring(9, 12),
-      lineNumber: ['36', '40', '60', '72'].includes(barcode.substring(7, 9)) ? 1 : 2
+      company,
+      type,
+      year,
+      framed,
+      backsheet,
+      panelSize,
+      sequence,
+      lineNumber: ['36', '40', '60', '72'].includes(panelSize) ? 1 : 2
     };
   },
 

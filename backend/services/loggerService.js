@@ -216,11 +216,15 @@ class LoggerService {
    * Start background batch processing
    */
   startBatchProcessing() {
-    setInterval(() => {
+    const interval = setInterval(() => {
       if (this.logQueue.length > 0) {
         this.processBatch();
       }
     }, this.batchTimeout);
+    // Don't keep Node.js event loop alive in test environments
+    if (interval.unref) {
+      interval.unref();
+    }
   }
 
   /**

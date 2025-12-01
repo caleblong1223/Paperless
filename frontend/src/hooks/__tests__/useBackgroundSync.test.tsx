@@ -1,370 +1,233 @@
-import React from 'react';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { useBackgroundSync } from '../useBackgroundSync';
-import { useNetworkStatus } from '../useNetworkStatus';
-import BackgroundSyncService from '../../services/BackgroundSyncService';
-import { ToastProvider } from '../../components/ui/ToastProvider';
+import { backgroundSyncService } from '../../services/BackgroundSyncService';
+import type { SyncProgress, SyncStats } from '../../services/BackgroundSyncService';
 
-// Mock the dependencies
-jest.mock('../useNetworkStatus');
-jest.mock('../../services/BackgroundSyncService');
+jest.mock('../../services/BackgroundSyncService', () => {
+  const progressListeners = new Set<any>();
+  const statsListeners = new Set<any>();
 
-const mockUseNetworkStatus = useNetworkStatus as jest.MockedFunction<typeof useNetworkStatus>;
-const mockBackgroundSyncService = BackgroundSyncService as jest.MockedClass<typeof BackgroundSyncService>;
+  const defaultProgress = {
+    total: 0,
+    completed: 0,
+    failed: 0,
+    pending: 0,
+    conflicts: 0,
+    percentage: 0,
+    averageDuration: 0,
+    thresholdBreaches: 0,
+    slaThreshold: 30000,
+    slaBreached: false
+  };
 
-// Create a wrapper component for tests that need ToastProvider
-const TestWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <ToastProvider>
-    {children}
-  </ToastProvider>
-);
+  const defaultStats = {
+    totalOperations: 0,
+    successfulOperations: 0,
+    failedOperations: 0,
+    conflictOperations: 0,
+    averageSyncTime: 0,
+    syncSuccessRate: 0,
+    thresholdBreaches: 0,
+    slaThreshold: 30000
+  };
+
+  const addProgressListener = jest.fn((listener: any) => {
+    progressListeners.add(listener);
+    return () => progressListeners.delete(listener);
+  });
+
+  const addStatsListener = jest.fn((listener: any) => {
+    statsListeners.add(listener);
+    return () => statsListeners.delete(listener);
+  });
+
+  const mockService = {
+    start: jest.fn(async () => {}),
+    stop: jest.fn(),
+    forceSync: jest.fn(async () => ({ ...defaultProgress, total: 1, completed: 1 })),
+    updateConfig: jest.fn(),
+    addProgressListener,
+    addStatsListener,
+    getSyncProgress: jest.fn(() => ({ ...defaultProgress })),
+    getSyncStats: jest.fn(() => ({ ...defaultStats })),
+    isServiceRunning: jest.fn(() => false),
+    __listeners: {
+      progress: progressListeners,
+      stats: statsListeners,
+      reset: () => {
+        progressListeners.clear();
+        statsListeners.clear();
+      }
+    }
+  };
+
+  return { backgroundSyncService: mockService };
+});
+
+const mockedService = backgroundSyncService as jest.Mocked<typeof backgroundSyncService> & {
+  __listeners: {
+    progress: Set<(progress: SyncProgress) => void>;
+    stats: Set<(stats: SyncStats) => void>;
+    reset: () => void;
+  };
+};
 
 describe('useBackgroundSync', () => {
-  let mockSyncService: any;
-
   beforeEach(() => {
     jest.clearAllMocks();
-
-    // Mock network status
-    mockUseNetworkStatus.mockReturnValue({
-      isOnline: true,
-      isOffline: false,
-      networkStatus: {
-        isOnline: true,
-        isOffline: false,
-        lastUpdated: new Date()
-      },
-      syncStatus: {
-        isSyncing: false,
-        lastSyncAttempt: null,
-        lastSuccessfulSync: null,
-        pendingItems: 0,
-        failedItems: 0,
-        syncError: null
-      },
-      isSyncing: false,
-      checkNetworkStatus: jest.fn(),
-      triggerSync: jest.fn(),
-      forceOffline: jest.fn(),
-      forceOnline: jest.fn(),
-      isConnectionSlow: jest.fn(),
-      isConnectionFast: jest.fn(),
-      getConnectionQuality: jest.fn(),
-      startPeriodicCheck: jest.fn(),
-      stopPeriodicCheck: jest.fn()
+    mockedService.__listeners.reset();
+    mockedService.getSyncProgress.mockReturnValue({
+      total: 0,
+      completed: 0,
+      failed: 0,
+      pending: 0,
+      conflicts: 0,
+      percentage: 0,
+      averageDuration: 0,
+      thresholdBreaches: 0,
+      slaThreshold: 30000,
+      slaBreached: false
     });
+    mockedService.getSyncStats.mockReturnValue({
+      totalOperations: 0,
+      successfulOperations: 0,
+      failedOperations: 0,
+      conflictOperations: 0,
+      averageSyncTime: 0,
+      syncSuccessRate: 0,
+      thresholdBreaches: 0,
+      slaThreshold: 30000
+    });
+    mockedService.isServiceRunning.mockReturnValue(false);
+  });
 
-    // Mock sync service
-    mockSyncService = {
-      onProgress: jest.fn().mockReturnValue(() => {}),
-      onStatus: jest.fn().mockReturnValue(() => {}),
-      syncWhenOnline: jest.fn(),
-      retryFailedItems: jest.fn(),
-      getSyncStats: jest.fn(),
-      cleanupOldItems: jest.fn(),
-      isCurrentlySyncing: jest.fn().mockReturnValue(false)
+  it('returns initial state from the service', () => {
+    const { result } = renderHook(() => useBackgroundSync());
+
+    expect(mockedService.getSyncProgress).toHaveBeenCalled();
+    expect(mockedService.getSyncStats).toHaveBeenCalled();
+    expect(result.current.isRunning).toBe(false);
+    expect(result.current.progress.total).toBe(0);
+    expect(result.current.stats.totalOperations).toBe(0);
+    expect(result.current.error).toBeNull();
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('starts and stops the service', async () => {
+    const { result } = renderHook(() => useBackgroundSync());
+
+    await act(async () => {
+      await result.current.start();
+    });
+    expect(mockedService.start).toHaveBeenCalled();
+    expect(result.current.isRunning).toBe(true);
+
+    act(() => {
+      result.current.stop();
+    });
+    expect(mockedService.stop).toHaveBeenCalled();
+    expect(result.current.isRunning).toBe(false);
+  });
+
+  it('updates progress when listeners emit new data', () => {
+    const { result } = renderHook(() => useBackgroundSync());
+    const update: SyncProgress = {
+      total: 5,
+      completed: 3,
+      failed: 1,
+      pending: 1,
+      conflicts: 0,
+      percentage: 60,
+      averageDuration: 1200,
+      thresholdBreaches: 0,
+      slaThreshold: 30000,
+      slaBreached: false
     };
 
-    (mockBackgroundSyncService.getInstance as jest.Mock).mockReturnValue(mockSyncService);
+    act(() => {
+      mockedService.__listeners.progress.forEach(listener => listener(update));
+    });
+
+    expect(result.current.progress).toEqual(update);
   });
 
-  it('should initialize with default state', () => {
-    const { result } = renderHook(() => useBackgroundSync(), { wrapper: TestWrapper });
-
-    expect(result.current.isSyncing).toBe(false);
-    expect(result.current.progress.status).toBe('idle');
-    expect(result.current.lastSyncResult).toBe(null);
-    expect(result.current.syncStats).toBe(null);
-    expect(result.current.error).toBe(null);
-    expect(result.current.hasPendingItems).toBe(false);
-    expect(result.current.hasFailedItems).toBe(false);
-    expect(result.current.syncHealth).toBe('good');
-  });
-
-  it('should subscribe to sync service updates on mount', () => {
-    renderHook(() => useBackgroundSync(), { wrapper: TestWrapper });
-
-    expect(mockSyncService.onProgress).toHaveBeenCalled();
-    expect(mockSyncService.onStatus).toHaveBeenCalled();
-    expect(mockSyncService.getSyncStats).toHaveBeenCalled();
-  });
-
-  it('should trigger sync when network comes back online', async () => {
-    // Start with offline
-    mockUseNetworkStatus.mockReturnValue({
-      isOnline: false,
-      isOffline: true,
-      networkStatus: {
-        isOnline: false,
-        isOffline: true,
-        lastUpdated: new Date()
-      },
-      syncStatus: {
-        isSyncing: false,
-        lastSyncAttempt: null,
-        lastSuccessfulSync: null,
-        pendingItems: 0,
-        failedItems: 0,
-        syncError: null
-      },
-      isSyncing: false,
-      checkNetworkStatus: jest.fn(),
-      triggerSync: jest.fn(),
-      forceOffline: jest.fn(),
-      forceOnline: jest.fn(),
-      isConnectionSlow: jest.fn(),
-      isConnectionFast: jest.fn(),
-      getConnectionQuality: jest.fn(),
-      startPeriodicCheck: jest.fn(),
-      stopPeriodicCheck: jest.fn()
-    });
-
-    const { result } = renderHook(() => useBackgroundSync({ autoSyncOnOnline: true }), { wrapper: TestWrapper });
-
-    // Mock successful sync
-    mockSyncService.syncWhenOnline.mockResolvedValue({
-      processed: 5,
-      successful: 5,
-      failed: 0,
-      conflicts: 0,
-      results: []
-    });
-
-    mockSyncService.getSyncStats.mockResolvedValue({
-      pending: 0,
-      failed: 0,
-      lastSync: new Date(),
-      syncHealth: 'good'
-    });
-
-    // Switch to online
-    mockUseNetworkStatus.mockReturnValue({
-      isOnline: true,
-      isOffline: false,
-      networkStatus: {
-        isOnline: true,
-        isOffline: false,
-        lastUpdated: new Date()
-      },
-      syncStatus: {
-        isSyncing: false,
-        lastSyncAttempt: null,
-        lastSuccessfulSync: null,
-        pendingItems: 0,
-        failedItems: 0,
-        syncError: null
-      },
-      isSyncing: false,
-      checkNetworkStatus: jest.fn(),
-      triggerSync: jest.fn(),
-      forceOffline: jest.fn(),
-      forceOnline: jest.fn(),
-      isConnectionSlow: jest.fn(),
-      isConnectionFast: jest.fn(),
-      getConnectionQuality: jest.fn(),
-      startPeriodicCheck: jest.fn(),
-      stopPeriodicCheck: jest.fn()
-    });
-
-    // Re-render to trigger the effect
-    renderHook(() => useBackgroundSync({ autoSyncOnOnline: true }), { wrapper: TestWrapper });
-
-    await waitFor(() => {
-      expect(mockSyncService.syncWhenOnline).toHaveBeenCalled();
-    });
-  });
-
-  it('should handle manual sync trigger', async () => {
-    const { result } = renderHook(() => useBackgroundSync(), { wrapper: TestWrapper });
-
-    mockSyncService.syncWhenOnline.mockResolvedValue({
-      processed: 3,
-      successful: 3,
-      failed: 0,
-      conflicts: 0,
-      results: []
-    });
-
-    mockSyncService.getSyncStats.mockResolvedValue({
-      pending: 0,
-      failed: 0,
-      lastSync: new Date(),
-      syncHealth: 'good'
-    });
-
-    await act(async () => {
-      await result.current.triggerSync();
-    });
-
-    expect(mockSyncService.syncWhenOnline).toHaveBeenCalled();
-    expect(result.current.lastSyncResult).toEqual({
-      processed: 3,
-      successful: 3,
-      failed: 0,
-      conflicts: 0,
-      results: []
-    });
-  });
-
-  it('should handle sync errors', async () => {
-    const { result } = renderHook(() => useBackgroundSync(), { wrapper: TestWrapper });
-
-    const syncError = new Error('Network error');
-    mockSyncService.syncWhenOnline.mockRejectedValue(syncError);
-
-    await act(async () => {
-      try {
-        await result.current.triggerSync();
-      } catch (error) {
-        // Expected to throw
-      }
-    });
-
-    expect(result.current.error).toBe('Network error');
-  });
-
-  it('should handle retry failed items', async () => {
-    const { result } = renderHook(() => useBackgroundSync(), { wrapper: TestWrapper });
-
-    mockSyncService.retryFailedItems.mockResolvedValue({
-      processed: 2,
-      successful: 2,
-      failed: 0,
-      conflicts: 0,
-      results: []
-    });
-
-    mockSyncService.getSyncStats.mockResolvedValue({
-      pending: 0,
-      failed: 0,
-      lastSync: new Date(),
-      syncHealth: 'good'
-    });
-
-    await act(async () => {
-      await result.current.retryFailedItems();
-    });
-
-    expect(mockSyncService.retryFailedItems).toHaveBeenCalled();
-  });
-
-  it('should refresh sync stats', async () => {
-    const { result } = renderHook(() => useBackgroundSync(), { wrapper: TestWrapper });
-
-    const mockStats = {
-      pending: 5,
-      failed: 2,
-      lastSync: new Date(),
-      syncHealth: 'warning' as const
+  it('updates stats when listeners emit new data', () => {
+    const { result } = renderHook(() => useBackgroundSync());
+    const statsUpdate: SyncStats = {
+      totalOperations: 10,
+      successfulOperations: 8,
+      failedOperations: 2,
+      conflictOperations: 1,
+      averageSyncTime: 1500,
+      syncSuccessRate: 80,
+      thresholdBreaches: 0,
+      slaThreshold: 30000
     };
 
-    mockSyncService.getSyncStats.mockResolvedValue(mockStats);
-
-    await act(async () => {
-      await result.current.refreshSyncStats();
+    act(() => {
+      mockedService.__listeners.stats.forEach(listener => listener(statsUpdate));
     });
 
-    expect(mockSyncService.getSyncStats).toHaveBeenCalled();
-    expect(result.current.syncStats).toEqual(mockStats);
+    expect(result.current.stats).toEqual(statsUpdate);
   });
 
-  it('should cleanup old items', async () => {
-    const { result } = renderHook(() => useBackgroundSync(), { wrapper: TestWrapper });
-
-    mockSyncService.cleanupOldItems.mockResolvedValue(10);
-    mockSyncService.getSyncStats.mockResolvedValue({
+  it('forces sync and updates progress', async () => {
+    const newProgress: SyncProgress = {
+      total: 2,
+      completed: 2,
+      failed: 0,
       pending: 0,
-      failed: 0,
-      lastSync: new Date(),
-      syncHealth: 'good'
-    });
+      conflicts: 0,
+      percentage: 100,
+      averageDuration: 500,
+      thresholdBreaches: 0,
+      slaThreshold: 30000,
+      slaBreached: false
+    };
+    mockedService.forceSync.mockResolvedValue(newProgress);
+
+    const { result } = renderHook(() => useBackgroundSync());
 
     await act(async () => {
-      const count = await result.current.cleanupOldItems(7);
-      expect(count).toBe(10);
+      await result.current.forceSync();
     });
 
-    expect(mockSyncService.cleanupOldItems).toHaveBeenCalledWith(7);
+    expect(mockedService.forceSync).toHaveBeenCalled();
+    expect(result.current.progress).toEqual(newProgress);
   });
 
-  it('should not auto-sync when autoSyncOnOnline is false', () => {
-    renderHook(() => useBackgroundSync({ autoSyncOnOnline: false }), { wrapper: TestWrapper });
+  it('captures errors thrown by forceSync', async () => {
+    const error = new Error('force sync failed');
+    mockedService.forceSync.mockRejectedValue(error);
 
-    // Switch network status to trigger auto-sync
-    mockUseNetworkStatus.mockReturnValue({
-      isOnline: true,
-      isOffline: false,
-      networkStatus: {
-        isOnline: true,
-        isOffline: false,
-        lastUpdated: new Date()
-      },
-      syncStatus: {
-        isSyncing: false,
-        lastSyncAttempt: null,
-        lastSuccessfulSync: null,
-        pendingItems: 0,
-        failedItems: 0,
-        syncError: null
-      },
-      isSyncing: false,
-      checkNetworkStatus: jest.fn(),
-      triggerSync: jest.fn(),
-      forceOffline: jest.fn(),
-      forceOnline: jest.fn(),
-      isConnectionSlow: jest.fn(),
-      isConnectionFast: jest.fn(),
-      getConnectionQuality: jest.fn(),
-      startPeriodicCheck: jest.fn(),
-      stopPeriodicCheck: jest.fn()
-    });
-
-    // Re-render
-    renderHook(() => useBackgroundSync({ autoSyncOnOnline: false }), { wrapper: TestWrapper });
-
-    expect(mockSyncService.syncWhenOnline).not.toHaveBeenCalled();
-  });
-
-  it('should call callbacks when provided', async () => {
-    const onSyncStart = jest.fn();
-    const onSyncComplete = jest.fn();
-    const onSyncError = jest.fn();
-
-    const { result } = renderHook(() => 
-      useBackgroundSync({
-        onSyncStart,
-        onSyncComplete,
-        onSyncError
-      }), { wrapper: TestWrapper }
-    );
-
-    mockSyncService.syncWhenOnline.mockResolvedValue({
-      processed: 1,
-      successful: 1,
-      failed: 0,
-      conflicts: 0,
-      results: []
-    });
-
-    mockSyncService.getSyncStats.mockResolvedValue({
-      pending: 0,
-      failed: 0,
-      lastSync: new Date(),
-      syncHealth: 'good'
-    });
+    const { result } = renderHook(() => useBackgroundSync());
 
     await act(async () => {
-      await result.current.triggerSync();
+      await expect(result.current.forceSync()).rejects.toThrow('force sync failed');
     });
 
-    expect(onSyncStart).toHaveBeenCalled();
-    expect(onSyncComplete).toHaveBeenCalledWith({
-      processed: 1,
-      successful: 1,
-      failed: 0,
-      conflicts: 0,
-      results: []
+    expect(result.current.error).toBe('force sync failed');
+  });
+
+  it('updates configuration through the service', () => {
+    const { result } = renderHook(() => useBackgroundSync());
+    const newConfig = { batchSize: 50, enableAutoSync: false };
+
+    act(() => {
+      result.current.updateConfig(newConfig);
     });
-    expect(onSyncError).not.toHaveBeenCalled();
+
+    expect(mockedService.updateConfig).toHaveBeenCalledWith(newConfig);
+  });
+
+  it('cleans up listeners on unmount', () => {
+    const { unmount } = renderHook(() => useBackgroundSync());
+    expect(mockedService.addProgressListener).toHaveBeenCalled();
+    expect(mockedService.addStatsListener).toHaveBeenCalled();
+
+    unmount();
+
+    expect(mockedService.__listeners.progress.size).toBe(0);
+    expect(mockedService.__listeners.stats.size).toBe(0);
   });
 });

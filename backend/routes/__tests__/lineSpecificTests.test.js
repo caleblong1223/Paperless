@@ -6,12 +6,17 @@
 import request from 'supertest';
 import express from 'express';
 import lineSpecificTestsRouter from '../lineSpecificTests.js';
+import lineSpecificTestService from '../../services/lineSpecificTestService.js';
 
 const app = express();
 app.use(express.json());
 app.use('/api/v1/line-specific-tests', lineSpecificTestsRouter);
 
 describe('Line-Specific Tests API', () => {
+  beforeAll(async () => {
+    await lineSpecificTestService.initialize();
+  });
+
   describe('GET /api/v1/line-specific-tests/:line', () => {
     test('should get test configuration for LINE_1', async () => {
       const response = await request(app)

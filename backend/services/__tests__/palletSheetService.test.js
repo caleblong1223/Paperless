@@ -403,9 +403,7 @@ describe('PalletSheetService', () => {
     });
   });
 
-  // Skipping PDF document generation tests in unit suite due to heavy PDFKit + fs streaming
-  // integration that depends on Node stream internals. Covered indirectly via integration tests.
-  describe.skip('PDF Document Creation', () => {
+  describe('PDF Document Creation', () => {
     test('should create PDF document with correct structure', async () => {
       const mockPalletData = {
         palletInfo: {
@@ -480,17 +478,26 @@ describe('PalletSheetService', () => {
       };
       const mockQRCodeDataURL = 'data:image/png;base64,mockqrcode';
       
+      const fsSyncInstance = jest.requireMock('fs');
+      const createWriteStreamMock = fsSyncInstance.createWriteStream;
       const createPDFPromise = palletSheetService.createPDFDocument(
         mockPalletData,
         mockQRCodeDataURL,
         {}
       );
-      
-      const fsModule = jest.requireMock('fs');
-      const createWriteStreamMock = fsModule.createWriteStream || fsModule.default?.createWriteStream;
-      const writeStreamInstance = createWriteStreamMock?.mock.results[createWriteStreamMock.mock.results.length - 1]?.value;
-      expect(writeStreamInstance).toBeDefined();
-      writeStreamInstance.emit('error', new Error('PDF creation failed'));
+
+      setImmediate(() => {
+        try {
+          const writeStreamInstance = createWriteStreamMock.mock.results[createWriteStreamMock.mock.results.length - 1]?.value;
+          if (!writeStreamInstance) {
+            throw new Error('writeStreamInstance not created');
+          }
+          writeStreamInstance.emit('error', new Error('PDF creation failed'));
+        } catch (error) {
+          // eslint-disable-next-line no-console
+          console.error('Failed to emit error on write stream:', error);
+        }
+      });
       
       await expect(createPDFPromise).rejects.toThrow(PalletSheetError);
     });

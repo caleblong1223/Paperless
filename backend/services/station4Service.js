@@ -10,6 +10,20 @@ import equipmentService from './equipmentService.js';
 import performanceMonitoringService from './performanceMonitoringService.js';
 import { ManufacturingError } from '../utils/errorHandling.js';
 
+const unwrapRows = (response) => {
+  if (Array.isArray(response)) {
+    return response[0] || [];
+  }
+  return response?.rows || [];
+};
+
+const unwrapResult = (response) => {
+  if (Array.isArray(response)) {
+    return response[0] || {};
+  }
+  return response || {};
+};
+
 class Station4Service {
   /**
    * Get panel data for Station 4 processing
@@ -35,7 +49,7 @@ class Station4Service {
         WHERE p.barcode = ? AND p.status IN ('in_production', 'pending_inspection')
       `;
 
-      const [panelRows] = await databaseManager.execute(panelQuery, [panelId]);
+      const panelRows = unwrapRows(await databaseManager.execute(panelQuery, [panelId]));
       
       if (panelRows.length === 0) {
         throw new ManufacturingError(`Panel ${panelId} not found or not available for Station 4 processing`);
@@ -58,7 +72,7 @@ class Station4Service {
         LIMIT 1
       `;
 
-      const [performanceRows] = await databaseManager.execute(performanceQuery, [panel.id]);
+      const performanceRows = unwrapRows(await databaseManager.execute(performanceQuery, [panel.id]));
       const performanceData = performanceRows[0] || null;
 
       // Get test results
@@ -75,7 +89,7 @@ class Station4Service {
         ORDER BY timestamp DESC
       `;
 
-      const [testRows] = await databaseManager.execute(testResultsQuery, [panel.id]);
+      const testRows = unwrapRows(await databaseManager.execute(testResultsQuery, [panel.id]));
 
       // Get quality inspection results
       const qualityQuery = `
@@ -90,7 +104,7 @@ class Station4Service {
         ORDER BY timestamp DESC
       `;
 
-      const [qualityRows] = await databaseManager.execute(qualityQuery, [panel.id]);
+      const qualityRows = unwrapRows(await databaseManager.execute(qualityQuery, [panel.id]));
 
       // Get print jobs
       const printQuery = `
@@ -107,7 +121,7 @@ class Station4Service {
         LIMIT 1
       `;
 
-      const [printRows] = await databaseManager.execute(printQuery, [panel.id]);
+      const printRows = unwrapRows(await databaseManager.execute(printQuery, [panel.id]));
       const printJob = printRows[0] || null;
 
       // Calculate workflow completion status
@@ -158,7 +172,7 @@ class Station4Service {
 
       // Get panel information to validate against panel type
       const panelQuery = 'SELECT panel_type, line_number FROM panels WHERE barcode = ?';
-      const [panelRows] = await databaseManager.execute(panelQuery, [panelId]);
+      const panelRows = unwrapRows(await databaseManager.execute(panelQuery, [panelId]));
       
       if (panelRows.length === 0) {
         throw new ManufacturingError(`Panel ${panelId} not found`);
@@ -186,7 +200,7 @@ class Station4Service {
         )
       `;
 
-      const [result] = await databaseManager.execute(insertQuery, [
+      const result = unwrapResult(await databaseManager.execute(insertQuery, [
         panelId,
         wattage,
         vmp,
@@ -194,7 +208,7 @@ class Station4Service {
         timestamp || new Date().toISOString(),
         notes,
         operatorId
-      ]);
+      ]));
 
       // Log activity
       await this.logActivity({
@@ -245,7 +259,7 @@ class Station4Service {
 
       // Get panel information
       const panelQuery = 'SELECT id, panel_type FROM panels WHERE barcode = ?';
-      const [panelRows] = await databaseManager.execute(panelQuery, [panelId]);
+      const panelRows = unwrapRows(await databaseManager.execute(panelQuery, [panelId]));
       
       if (panelRows.length === 0) {
         throw new ManufacturingError(`Panel ${panelId} not found`);
@@ -273,14 +287,14 @@ class Station4Service {
         safetyChecks: safetyChecks
       });
 
-      const [result] = await databaseManager.execute(insertQuery, [
+      const insertResult = unwrapResult(await databaseManager.execute(insertQuery, [
         panelDbId,
         result,
         testParameters,
         new Date().toISOString(),
         operatorId,
         notes
-      ]);
+      ]));
 
       // Log activity
       await this.logActivity({
@@ -297,7 +311,7 @@ class Station4Service {
       }
 
       return {
-        id: result.insertId,
+        id: insertResult.insertId,
         panelId,
         testName: 'high_pot',
         result,
@@ -330,7 +344,7 @@ class Station4Service {
 
       // Get panel information to check line number
       const panelQuery = 'SELECT id, line_number FROM panels WHERE barcode = ?';
-      const [panelRows] = await databaseManager.execute(panelQuery, [panelId]);
+      const panelRows = unwrapRows(await databaseManager.execute(panelQuery, [panelId]));
       
       if (panelRows.length === 0) {
         throw new ManufacturingError(`Panel ${panelId} not found`);
@@ -363,14 +377,14 @@ class Station4Service {
         lineNumber: line_number
       });
 
-      const [result] = await databaseManager.execute(insertQuery, [
+      const insertResult = unwrapResult(await databaseManager.execute(insertQuery, [
         panelDbId,
         result,
         testParameters,
         new Date().toISOString(),
         operatorId,
         notes
-      ]);
+      ]));
 
       // Log activity
       await this.logActivity({
@@ -382,7 +396,7 @@ class Station4Service {
       });
 
       return {
-        id: result.insertId,
+        id: insertResult.insertId,
         panelId,
         testName: 'el_test',
         result,
@@ -418,7 +432,7 @@ class Station4Service {
 
       // Get panel information
       const panelQuery = 'SELECT id FROM panels WHERE barcode = ?';
-      const [panelRows] = await databaseManager.execute(panelQuery, [panelId]);
+      const panelRows = unwrapRows(await databaseManager.execute(panelQuery, [panelId]));
       
       if (panelRows.length === 0) {
         throw new ManufacturingError(`Panel ${panelId} not found`);
@@ -446,14 +460,14 @@ class Station4Service {
         overallScore
       });
 
-      const [result] = await databaseManager.execute(insertQuery, [
+      const result = unwrapResult(await databaseManager.execute(insertQuery, [
         panelDbId,
         overallScore,
         details,
         new Date().toISOString(),
         operatorId,
         notes
-      ]);
+      ]));
 
       // Log activity
       await this.logActivity({
@@ -507,7 +521,7 @@ class Station4Service {
         FROM panels 
         WHERE barcode = ?
       `;
-      const [panelRows] = await databaseManager.execute(panelQuery, [panelId]);
+      const panelRows = unwrapRows(await databaseManager.execute(panelQuery, [panelId]));
       
       if (panelRows.length === 0) {
         throw new ManufacturingError(`Panel ${panelId} not found`);
@@ -529,16 +543,16 @@ class Station4Service {
         ) VALUES (?, 4, ?, ?, ?, 'pending', ?, ?)
       `;
 
-      const [result] = await databaseManager.execute(insertQuery, [
+      const insertResult = unwrapResult(await databaseManager.execute(insertQuery, [
         panel.id,
         printerId,
         templateId,
         JSON.stringify(printData),
         new Date().toISOString(),
         operatorId
-      ]);
+      ]));
 
-      const printJobId = result.insertId;
+      const printJobId = insertResult.insertId;
 
       // Send to printer service
       const printResult = await printerService.printSticker({
@@ -680,7 +694,7 @@ class Station4Service {
       `;
 
       const timeRangeHours = this.parseTimeRange(timeRange);
-      const [rows] = await databaseManager.execute(query, [timeRangeHours]);
+      const rows = unwrapRows(await databaseManager.execute(query, [timeRangeHours]));
 
       const metrics = rows[0];
       const highQualityRate = metrics.total_inspections > 0 ? 
@@ -729,7 +743,7 @@ class Station4Service {
         )
       `;
 
-      const [completionRows] = await databaseManager.execute(completionQuery, [timeRangeHours]);
+      const completionRows = unwrapRows(await databaseManager.execute(completionQuery, [timeRangeHours]));
 
       // Get test pass/fail rates
       const testQuery = `
@@ -743,7 +757,7 @@ class Station4Service {
         GROUP BY test_name
       `;
 
-      const [testRows] = await databaseManager.execute(testQuery, [timeRangeHours]);
+      const testRows = unwrapRows(await databaseManager.execute(testQuery, [timeRangeHours]));
 
       const completionData = completionRows[0];
       const completionRate = completionData.total_panels > 0 ? 

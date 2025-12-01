@@ -83,7 +83,7 @@ const ReworkFlowInterface: React.FC<ReworkFlowInterfaceProps> = ({
   }, [loadReworkQueue]);
 
   // Filter rework entries
-  const filteredRework = reworkQueue.filter(entry => {
+  const filteredRework = (reworkQueue ?? []).filter(entry => {
     const matchesFilter = filter === 'ALL' || entry.status === filter;
     const matchesSearch = searchTerm === '' || 
       entry.panelId.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -261,6 +261,7 @@ const ReworkFlowInterface: React.FC<ReworkFlowInterfaceProps> = ({
           filteredRework.map((entry) => (
             <div
               key={entry.reworkId}
+              data-testid="rework-entry"
               className={`p-4 border rounded-lg transition-all duration-200 ${
                 selectedRework === entry.reworkId
                   ? 'border-blue-500 bg-blue-50'
@@ -278,7 +279,10 @@ const ReworkFlowInterface: React.FC<ReworkFlowInterfaceProps> = ({
                       {entry.priority}
                     </span>
                     
-                    <span className={`px-2 py-1 text-xs font-medium rounded ${getStatusColor(entry.status)}`}>
+                    <span
+                      data-testid="rework-status"
+                      className={`px-2 py-1 text-xs font-medium rounded ${getStatusColor(entry.status)}`}
+                    >
                       <div className="flex items-center space-x-1">
                         {getStatusIcon(entry.status)}
                         <span>{entry.status.replace('_', ' ')}</span>

@@ -157,7 +157,7 @@ class PerformanceMonitoringService {
       };
 
       // Store alert in database
-      await databaseManager.execute(
+      await databaseManager.query(
         'INSERT INTO performance_alerts (id, name, severity, message, metric_data, timestamp, action, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
         [
           alertData.id,
@@ -196,7 +196,7 @@ class PerformanceMonitoringService {
         metrics: Object.fromEntries(this.metrics),
         alerts: await this.getActiveAlerts(),
         trends: await this.getPerformanceTrends(timeRange),
-        recommendations: await this.getOptimizationRecommendations()
+        recommendations: await this.generateRuntimeRecommendations()
       };
 
       return dashboardData;
@@ -236,7 +236,7 @@ class PerformanceMonitoringService {
    */
   async getSystemUptime() {
     try {
-      const result = await databaseManager.execute(
+      const result = await databaseManager.query(
         'SELECT EXTRACT(EPOCH FROM (NOW() - MIN(created_at))) as uptime_seconds FROM performance_metrics'
       );
       
@@ -256,7 +256,7 @@ class PerformanceMonitoringService {
    */
   async getActiveAlerts() {
     try {
-      const result = await databaseManager.execute(
+      const result = await databaseManager.query(
         'SELECT * FROM performance_alerts WHERE status = $1 ORDER BY timestamp DESC LIMIT 10',
         ['active']
       );
@@ -282,7 +282,7 @@ class PerformanceMonitoringService {
     try {
       const timeCondition = this.getTimeCondition(timeRange);
       
-      const result = await databaseManager.execute(`
+      const result = await databaseManager.query(`
         SELECT 
           DATE_TRUNC('hour', timestamp) as hour,
           AVG(response_time) as avg_response_time,
@@ -307,15 +307,19 @@ class PerformanceMonitoringService {
   }
 
   /**
-   * Get optimization recommendations
+   * Generate runtime optimization recommendations based on in-memory metrics
    */
-  async getOptimizationRecommendations() {
+  async generateRuntimeRecommendations() {
     const recommendations = [];
 
+    const responseMetric = this.metrics.get('response_time');
     // Database optimization
-    if (this.metrics.get('response_time').average > 300) {
+    if (
+      responseMetric &&
+      (responseMetric.average > 300 || responseMetric.current > responseMetric.threshold)
+    ) {
       recommendations.push({
-        id: 'database_optimization',
+        id: 'response_time_optimization',
         title: 'Database Performance Optimization',
         description: 'Optimize database queries and add missing indexes',
         priority: 'high',
@@ -323,8 +327,9 @@ class PerformanceMonitoringService {
       });
     }
 
+    const equipmentMetric = this.metrics.get('equipment_utilization');
     // Equipment scheduling
-    if (this.metrics.get('equipment_utilization').high_pot_tester > 0.9) {
+    if (equipmentMetric && equipmentMetric.high_pot_tester > 0.9) {
       recommendations.push({
         id: 'equipment_scheduling',
         title: 'Equipment Scheduling Optimization',
@@ -342,7 +347,7 @@ class PerformanceMonitoringService {
    */
   async storeMetrics(metricName, metric) {
     try {
-      await databaseManager.execute(`
+      await databaseManager.query(`
         INSERT INTO performance_metrics (
           metric_name, current_value, average_value, max_value, min_value, 
           count, threshold, additional_data, timestamp
@@ -373,7 +378,7 @@ class PerformanceMonitoringService {
     try {
       const timeCondition = this.getTimeCondition(timeRange);
       
-      const result = await databaseManager.execute(`
+      const result = await databaseManager.query(`
         SELECT 
           metric_name,
           current_value,
@@ -413,7 +418,7 @@ class PerformanceMonitoringService {
     try {
       const timeCondition = this.getTimeCondition(timeRange);
       
-      const result = await databaseManager.execute(`
+      const result = await databaseManager.query(`
         SELECT 
           metric_name,
           current_value,
@@ -486,7 +491,7 @@ class PerformanceMonitoringService {
       query += ' ORDER BY timestamp DESC LIMIT $' + (params.length + 1);
       params.push(limit);
 
-      const result = await databaseManager.execute(query, params);
+      const result = await databaseManager.query(query, params);
 
       return result.rows.map(row => ({
         id: row.id,
@@ -513,7 +518,7 @@ class PerformanceMonitoringService {
    */
   async acknowledgeAlert(alertId, userId, notes = null) {
     try {
-      await databaseManager.execute(`
+      await databaseManager.query(`
         UPDATE performance_alerts 
         SET status = 'acknowledged', 
             acknowledged_by = $1, 
@@ -534,7 +539,7 @@ class PerformanceMonitoringService {
    */
   async resolveAlert(alertId, userId, notes = null) {
     try {
-      await databaseManager.execute(`
+      await databaseManager.query(`
         UPDATE performance_alerts 
         SET status = 'resolved', 
             resolved_by = $1, 
@@ -580,7 +585,7 @@ class PerformanceMonitoringService {
         ORDER BY hour, metric_name
       `;
 
-      const result = await databaseManager.execute(query, params);
+      const result = await databaseManager.query(query, params);
 
       return result.rows.map(row => ({
         timestamp: row.hour.toISOString(),
@@ -626,7 +631,7 @@ class PerformanceMonitoringService {
 
       query += ' ORDER BY created_at DESC';
 
-      const result = await databaseManager.execute(query, params);
+      const result = await databaseManager.query(query, params);
 
       return result.rows.map(row => ({
         id: row.id,
@@ -652,7 +657,7 @@ class PerformanceMonitoringService {
    */
   async updateRecommendation(recommendationId, { status, implementationNotes, updatedBy }) {
     try {
-      await databaseManager.execute(`
+      await databaseManager.query(`
         UPDATE performance_recommendations 
         SET status = $1, 
             implementation_notes = COALESCE($2, implementation_notes),
@@ -699,7 +704,7 @@ class PerformanceMonitoringService {
         ORDER BY avg_utilization DESC
       `;
 
-      const result = await databaseManager.execute(query, params);
+      const result = await databaseManager.query(query, params);
 
       return result.rows.map(row => ({
         equipmentName: row.equipment_name,
@@ -722,7 +727,7 @@ class PerformanceMonitoringService {
    */
   async getHealthScore() {
     try {
-      const result = await databaseManager.execute('SELECT get_performance_health_score() as health_score');
+      const result = await databaseManager.query('SELECT get_performance_health_score() as health_score');
       return parseFloat(result.rows[0]?.health_score || 0);
     } catch (error) {
       manufacturingLogger.error('Error getting system health score', { error: error.message });
@@ -735,7 +740,7 @@ class PerformanceMonitoringService {
    */
   async cleanupOldData() {
     try {
-      await databaseManager.execute('SELECT cleanup_old_performance_data()');
+      await databaseManager.query('SELECT cleanup_old_performance_data()');
       manufacturingLogger.info('Performance data cleanup completed');
     } catch (error) {
       manufacturingLogger.error('Error cleaning up old performance data', { error: error.message });

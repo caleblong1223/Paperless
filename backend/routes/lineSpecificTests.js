@@ -10,6 +10,29 @@ import lineSpecificTestService from '../services/lineSpecificTestService.js';
 const router = express.Router();
 
 /**
+ * @route   GET /api/v1/line-specific-tests/status
+ * @desc    Get service status
+ * @access  Private (Admin role)
+ */
+router.get('/status', asyncHandler(async (req, res) => {
+  try {
+    const status = lineSpecificTestService.getStatus();
+
+    return res.status(200).json({
+      success: true,
+      data: status
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get service status',
+      code: 'STATUS_ERROR',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
+  }
+}));
+
+/**
  * @route   GET /api/v1/line-specific-tests/:line
  * @desc    Get line-specific test configuration
  * @access  Private (Inspector role)
@@ -224,29 +247,6 @@ router.get('/:line/na', asyncHandler(async (req, res) => {
       success: false,
       error: 'Failed to get N/A tests',
       code: 'GET_NA_ERROR',
-      details: process.env.NODE_ENV === 'development' ? err.message : undefined
-    });
-  }
-}));
-
-/**
- * @route   GET /api/v1/line-specific-tests/status
- * @desc    Get service status
- * @access  Private (Admin role)
- */
-router.get('/status', asyncHandler(async (req, res) => {
-  try {
-    const status = lineSpecificTestService.getStatus();
-
-    return res.status(200).json({
-      success: true,
-      data: status
-    });
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: 'Failed to get service status',
-      code: 'STATUS_ERROR',
       details: process.env.NODE_ENV === 'development' ? err.message : undefined
     });
   }

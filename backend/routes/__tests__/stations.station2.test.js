@@ -8,6 +8,18 @@ import request from 'supertest';
 import express from 'express';
 import stationRoutes from '../stations.js';
 
+// Mock station criteria validation engine
+jest.mock('../../services/stationCriteriaValidation.js', () => ({
+  __esModule: true,
+  default: {
+    getStationCriteriaConfig: jest.fn(),
+    validateStationCriteria: jest.fn(),
+    getAllStationCriteriaConfigs: jest.fn()
+  }
+}));
+
+import stationCriteriaValidationEngine from '../../services/stationCriteriaValidation.js';
+
 // Mock authentication middleware
 const mockAuth = (req, res, next) => {
   req.user = { id: 'test-inspector', role: 'INSPECTOR' };
@@ -19,11 +31,24 @@ const app = express();
 app.use(express.json());
 app.use('/api/v1/stations', mockAuth, stationRoutes);
 
-describe.skip('Station 2 Framing Workflow Tests', () => {
-  // TODO(legacy-tests): Station 2 workflow is superseded by Task 23; add new integration tests once endpoints are stabilized.
-
+describe('Station 2 Framing Workflow Tests', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    
+    // Default mock implementations
+    stationCriteriaValidationEngine.getStationCriteriaConfig.mockReturnValue({
+      id: 'STATION_2',
+      name: 'Framing',
+      line: 'LINE_1',
+      criteria: []
+    });
+    
+    stationCriteriaValidationEngine.validateStationCriteria.mockReturnValue({
+      stationId: 'STATION_2',
+      line: 'LINE_1',
+      overallResult: 'PASS',
+      percentageScore: 100
+    });
   });
 
   describe('GET /api/v1/stations/workflow/FRAMING/steps', () => {
@@ -250,6 +275,13 @@ describe.skip('Station 2 Framing Workflow Tests', () => {
 
   describe('GET /api/v1/stations/2/criteria-config', () => {
     test('should return Station 2 criteria configuration for Line 1', async () => {
+      stationCriteriaValidationEngine.getStationCriteriaConfig.mockReturnValue({
+        id: 'STATION_2',
+        name: 'Framing',
+        line: 'LINE_1',
+        criteria: []
+      });
+
       const response = await request(app)
         .get('/api/v1/stations/2/criteria-config?line=LINE_1')
         .expect(200);
@@ -261,6 +293,13 @@ describe.skip('Station 2 Framing Workflow Tests', () => {
     });
 
     test('should return Station 2 criteria configuration for Line 2', async () => {
+      stationCriteriaValidationEngine.getStationCriteriaConfig.mockReturnValue({
+        id: 'STATION_2',
+        name: 'Framing',
+        line: 'LINE_2',
+        criteria: []
+      });
+
       const response = await request(app)
         .get('/api/v1/stations/2/criteria-config?line=LINE_2')
         .expect(200);
@@ -271,6 +310,13 @@ describe.skip('Station 2 Framing Workflow Tests', () => {
     });
 
     test('should default to LINE_1 when no line specified', async () => {
+      stationCriteriaValidationEngine.getStationCriteriaConfig.mockReturnValue({
+        id: 'STATION_2',
+        name: 'Framing',
+        line: 'LINE_1',
+        criteria: []
+      });
+
       const response = await request(app)
         .get('/api/v1/stations/2/criteria-config')
         .expect(200);
@@ -293,6 +339,13 @@ describe.skip('Station 2 Framing Workflow Tests', () => {
     });
 
     test('should handle case-insensitive line identifiers', async () => {
+      stationCriteriaValidationEngine.getStationCriteriaConfig.mockReturnValue({
+        id: 'STATION_2',
+        name: 'Framing',
+        line: 'LINE_2',
+        criteria: []
+      });
+
       const response = await request(app)
         .get('/api/v1/stations/2/criteria-config?line=line_2')
         .expect(200);

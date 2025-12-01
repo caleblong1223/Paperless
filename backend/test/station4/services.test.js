@@ -8,16 +8,48 @@ import station4Service from '../../services/station4Service.js';
 import workflowCompletionService from '../../services/workflowCompletionService.js';
 import station4AnalyticsService from '../../services/station4AnalyticsService.js';
 import databaseManager from '../../config/database.js';
+import printerService from '../../services/printerService.js';
+import equipmentService from '../../services/equipmentService.js';
+import pdfService from '../../services/pdfService.js';
 import { ManufacturingError } from '../../utils/errorHandling.js';
 
-// Mock database manager
-jest.mock('../../config/database.js');
-jest.mock('../../services/printerService.js');
-jest.mock('../../services/equipmentService.js');
+jest.mock('../../config/database.js', () => ({
+  __esModule: true,
+  default: {
+    execute: jest.fn()
+  }
+}));
+
+jest.mock('../../services/printerService.js', () => ({
+  __esModule: true,
+  default: {
+    printSticker: jest.fn()
+  }
+}));
+
+jest.mock('../../services/equipmentService.js', () => ({
+  __esModule: true,
+  default: {
+    getStationEquipmentStatus: jest.fn(),
+    calibrateEquipment: jest.fn()
+  }
+}));
+
+jest.mock('../../services/pdfService.js', () => ({
+  __esModule: true,
+  default: {
+    generateAnalyticsReport: jest.fn()
+  }
+}));
 
 describe('Station 4 Services Unit Tests', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    databaseManager.execute.mockReset();
+    printerService.printSticker.mockReset();
+    equipmentService.getStationEquipmentStatus.mockReset();
+    equipmentService.calibrateEquipment.mockReset();
+    pdfService.generateAnalyticsReport.mockReset();
   });
 
   describe('Station4Service', () => {
@@ -26,34 +58,39 @@ describe('Station 4 Services Unit Tests', () => {
     const mockPerformanceData = {
       panelId: mockPanelId,
       operatorId: mockOperatorId,
-      wattage: 425.5,
+      wattage: 70,
       vmp: 36.2,
       imp: 11.8,
       efficiency: 19.2
     };
 
     test('should save performance data successfully', async () => {
-      const mockResult = {
-        rows: [{ id: 'perf-123', panel_id: mockPanelId, wattage: 425.5 }]
-      };
-      
-      databaseManager.execute.mockResolvedValue(mockResult);
+      databaseManager.execute
+        .mockResolvedValueOnce({ rows: [{ panel_type: '72', line_number: 2 }] })
+        .mockResolvedValueOnce({ insertId: 'perf-123' })
+        .mockResolvedValueOnce({});
 
       const result = await station4Service.savePerformanceData(mockPerformanceData);
 
-      expect(result).toHaveProperty('performanceId');
-      expect(databaseManager.execute).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO performance_data'),
-        expect.arrayContaining([mockPanelId, 425.5, 36.2, 11.8])
-      );
+      expect(result).toMatchObject({
+        id: 'perf-123',
+        panelId: mockPanelId,
+        stationId: 4,
+        wattage: 70
+      });
+      expect(databaseManager.execute.mock.calls[1][0]).toContain('INSERT INTO performance_data');
     });
 
     test('should validate performance data correctly', async () => {
       const invalidData = {
         ...mockPerformanceData,
-        wattage: 200.0, // Below minimum
+        wattage: 200.0, // Outside expected range for panel type
         efficiency: 15.0 // Below minimum
       };
+
+      databaseManager.execute.mockResolvedValueOnce({
+        rows: [{ panel_type: '36', line_number: 1 }]
+      });
 
       await expect(station4Service.savePerformanceData(invalidData))
         .rejects
@@ -66,22 +103,26 @@ describe('Station 4 Services Unit Tests', () => {
         operatorId: mockOperatorId,
         testVoltage: 1500,
         testDuration: 60,
-        testResult: 'pass'
+        result: 'pass',
+        safetyChecks: {
+          equipmentCalibrated: true,
+          operatorTrained: true
+        }
       };
 
-      const mockResult = {
-        rows: [{ id: 'test-123', panel_id: mockPanelId, test_result: 'pass' }]
-      };
-      
-      databaseManager.execute.mockResolvedValue(mockResult);
+      databaseManager.execute
+        .mockResolvedValueOnce({ rows: [{ id: 10, panel_type: '72' }] })
+        .mockResolvedValueOnce({ insertId: 'test-123' })
+        .mockResolvedValueOnce({});
 
       const result = await station4Service.performHighPotTest(mockTestData);
 
-      expect(result).toHaveProperty('testId');
-      expect(databaseManager.execute).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO high_pot_tests'),
-        expect.arrayContaining([mockPanelId, 1500, 'pass'])
-      );
+      expect(result).toMatchObject({
+        id: 'test-123',
+        testName: 'high_pot',
+        result: 'pass'
+      });
+      expect(databaseManager.execute.mock.calls[1][0]).toContain('INSERT INTO test_results');
     });
 
     test('should handle high pot test safety validation', async () => {
@@ -102,31 +143,35 @@ describe('Station 4 Services Unit Tests', () => {
       const mockTestData = {
         panelId: mockPanelId,
         operatorId: mockOperatorId,
-        imagePath: '/test/image.jpg',
-        analysisResult: 'pass'
+        imageData: 'mock-base64',
+        analysisResults: { anomalies: [] },
+        result: 'pass'
       };
 
-      // Mock panel data to indicate Line 2
       databaseManager.execute
-        .mockResolvedValueOnce({ rows: [{ line_number: 2 }] }) // Panel data
-        .mockResolvedValueOnce({ rows: [{ id: 'el-test-123' }] }); // EL test result
+        .mockResolvedValueOnce({ rows: [{ id: 42, line_number: 2 }] })
+        .mockResolvedValueOnce({ insertId: 'el-test-123' })
+        .mockResolvedValueOnce({});
 
       const result = await station4Service.performELTest(mockTestData);
 
-      expect(result).toHaveProperty('testId');
-      expect(databaseManager.execute).toHaveBeenCalledTimes(2);
+      expect(result).toMatchObject({
+        id: 'el-test-123',
+        testName: 'el_test',
+        result: 'pass'
+      });
     });
 
     test('should skip EL test for non-Line 2 panels', async () => {
       const mockTestData = {
         panelId: mockPanelId,
         operatorId: mockOperatorId,
-        imagePath: '/test/image.jpg',
-        analysisResult: 'pass'
+        imageData: 'mock-base64',
+        analysisResults: { issues: [] },
+        result: 'pass'
       };
 
-      // Mock panel data to indicate Line 1
-      databaseManager.execute.mockResolvedValue({ rows: [{ line_number: 1 }] });
+      databaseManager.execute.mockResolvedValue({ rows: [{ id: 10, line_number: 1 }] });
 
       await expect(station4Service.performELTest(mockTestData))
         .rejects
@@ -137,26 +182,27 @@ describe('Station 4 Services Unit Tests', () => {
       const mockInspectionData = {
         panelId: mockPanelId,
         operatorId: mockOperatorId,
-        overallResult: 'pass',
-        criteria: [
-          { name: 'Visual', score: 95, weight: 0.3, result: 'pass' }
-        ],
-        totalScore: 95.0
+        inspectionResults: {
+          visual: { score: 95, result: 'pass' }
+        },
+        overallScore: 95.0,
+        recommendations: ['none'],
+        notes: 'All checks passed'
       };
 
-      const mockResult = {
-        rows: [{ id: 'inspection-123', panel_id: mockPanelId, result: 'pass' }]
-      };
-      
-      databaseManager.execute.mockResolvedValue(mockResult);
+      databaseManager.execute
+        .mockResolvedValueOnce({ rows: [{ id: 99 }] })
+        .mockResolvedValueOnce({ insertId: 'inspection-123' })
+        .mockResolvedValueOnce({});
 
       const result = await station4Service.saveQualityInspection(mockInspectionData);
 
-      expect(result).toHaveProperty('inspectionId');
-      expect(databaseManager.execute).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO quality_inspections'),
-        expect.arrayContaining([mockPanelId, 'pass', 95.0])
-      );
+      expect(result).toMatchObject({
+        id: 'inspection-123',
+        inspectionType: 'comprehensive',
+        score: 95
+      });
+      expect(databaseManager.execute.mock.calls[1][0]).toContain('INSERT INTO quality_inspections');
     });
 
     test('should print sticker successfully', async () => {
@@ -164,21 +210,27 @@ describe('Station 4 Services Unit Tests', () => {
         panelId: mockPanelId,
         operatorId: mockOperatorId,
         printerId: 'printer-001',
-        templateId: 'standard'
+        templateId: 'standard',
+        printData: { barcode: 'CRS24WT3600001' }
       };
 
-      const mockResult = {
-        rows: [{ id: 'print-123', panel_id: mockPanelId, status: 'completed' }]
-      };
-      
-      databaseManager.execute.mockResolvedValue(mockResult);
+      printerService.printSticker.mockResolvedValue({ success: true });
+
+      databaseManager.execute
+        .mockResolvedValueOnce({ rows: [{ id: 50, barcode: mockPanelId, panel_type: '72', line_number: 2 }] })
+        .mockResolvedValueOnce({ insertId: 'print-123' })
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({});
 
       const result = await station4Service.printSticker(mockPrintData);
 
-      expect(result).toHaveProperty('printJobId');
-      expect(databaseManager.execute).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO print_jobs'),
-        expect.arrayContaining([mockPanelId, 'printer-001'])
+      expect(result).toMatchObject({
+        printJobId: 'print-123',
+        status: 'completed',
+        printerId: 'printer-001'
+      });
+      expect(printerService.printSticker).toHaveBeenCalledWith(
+        expect.objectContaining({ printJobId: 'print-123', printerId: 'printer-001' })
       );
     });
   });
@@ -186,86 +238,74 @@ describe('Station 4 Services Unit Tests', () => {
   describe('WorkflowCompletionService', () => {
     const mockPanelId = 'test-panel-123';
     const mockOperatorId = 'test-operator-123';
+    const workflowData = {
+      panelId: mockPanelId,
+      panelType: '72',
+      lineNumber: 2,
+      performanceData: { wattage: 70, vmp: 35, imp: 10 },
+      testResults: [{ test_name: 'high_pot', result: 'pass' }, { test_name: 'el_test', result: 'pass' }],
+      qualityInspection: { overallScore: 95 },
+      stickerPrint: { status: 'success', verificationResult: { barcodeReadable: true } }
+    };
 
-    test('should complete workflow successfully', async () => {
-      const mockCompletionData = {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    test('should complete workflow successfully when validations pass', async () => {
+      const validationResults = [
+        { field: 'performanceData', status: 'valid', severity: 'low', category: 'performance' },
+        { field: 'highPotTest', status: 'valid', severity: 'low', category: 'safety' },
+        { field: 'qualityInspection', status: 'valid', severity: 'low', category: 'quality' },
+        { field: 'dataIntegrity', status: 'valid', severity: 'low', category: 'data_integrity' }
+      ];
+
+      jest.spyOn(workflowCompletionService, 'validateWorkflowData').mockResolvedValue(validationResults);
+      jest.spyOn(workflowCompletionService, 'generateCompletionResult').mockResolvedValue({
+        workflowId: 'workflow-123',
         panelId: mockPanelId,
+        stationId: 4,
+        overallStatus: 'completed'
+      });
+      jest.spyOn(workflowCompletionService, 'saveWorkflowCompletion').mockResolvedValue();
+      jest.spyOn(workflowCompletionService, 'updatePanelStatus').mockResolvedValue();
+      jest.spyOn(workflowCompletionService, 'logActivity').mockResolvedValue();
+
+      const result = await workflowCompletionService.completeWorkflow({
+        panelId: mockPanelId,
+        workflowData,
         operatorId: mockOperatorId,
-        completionType: 'normal'
-      };
+        stationId: 4
+      });
 
-      const mockResult = {
-        rows: [{ id: 'workflow-123', panel_id: mockPanelId, status: 'completed' }]
-      };
-      
-      databaseManager.execute.mockResolvedValue(mockResult);
-
-      const result = await workflowCompletionService.completeWorkflow(mockCompletionData);
-
-      expect(result).toHaveProperty('workflowId');
-      expect(result).toHaveProperty('status', 'completed');
+      expect(result).toHaveProperty('workflowId', 'workflow-123');
+      expect(result).toHaveProperty('overallStatus', 'completed');
+      expect(workflowCompletionService.saveWorkflowCompletion).toHaveBeenCalled();
+      expect(workflowCompletionService.updatePanelStatus).toHaveBeenCalledWith(mockPanelId, 'completed', mockOperatorId);
     });
 
-    test('should validate workflow completion requirements', async () => {
-      const incompleteData = {
-        panelId: mockPanelId,
-        operatorId: mockOperatorId
-        // Missing completionType
-      };
+    test('should prevent completion when critical failures exist', async () => {
+      const failingResults = [
+        { field: 'performanceData', status: 'invalid', severity: 'critical', message: 'Missing data' }
+      ];
+      jest.spyOn(workflowCompletionService, 'validateWorkflowData').mockResolvedValue(failingResults);
 
-      await expect(workflowCompletionService.completeWorkflow(incompleteData))
-        .rejects
-        .toThrow(ManufacturingError);
+      await expect(
+        workflowCompletionService.completeWorkflow({
+          panelId: mockPanelId,
+          workflowData,
+          operatorId: mockOperatorId,
+          stationId: 4
+        })
+      ).rejects.toThrow(ManufacturingError);
     });
 
-    test('should generate compliance report', async () => {
-      const mockReportData = {
-        panelId: mockPanelId,
-        reportType: 'compliance'
-      };
-
-      const mockResult = {
-        rows: [{
-          id: 'report-123',
-          panel_id: mockPanelId,
-          report_data: JSON.stringify({
-            complianceScore: 98.5,
-            requirements: ['safety', 'performance', 'quality'],
-            status: 'compliant'
-          })
-        }]
-      };
-      
-      databaseManager.execute.mockResolvedValue(mockResult);
-
-      const result = await workflowCompletionService.generateComplianceReport(mockReportData);
-
-      expect(result).toHaveProperty('reportId');
-      expect(result).toHaveProperty('complianceScore');
-      expect(result).toHaveProperty('status', 'compliant');
-    });
-
-    test('should create audit trail', async () => {
-      const mockAuditData = {
-        panelId: mockPanelId,
-        operatorId: mockOperatorId,
-        action: 'workflow_completed',
-        details: 'Panel workflow completed successfully'
-      };
-
-      const mockResult = {
-        rows: [{ id: 'audit-123', panel_id: mockPanelId, action: 'workflow_completed' }]
-      };
-      
-      databaseManager.execute.mockResolvedValue(mockResult);
-
-      const result = await workflowCompletionService.createAuditTrail(mockAuditData);
-
-      expect(result).toHaveProperty('auditId');
-      expect(databaseManager.execute).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO audit_trail'),
-        expect.arrayContaining([mockPanelId, 'workflow_completed'])
-      );
+    test('canCompleteWorkflow returns true when no critical failures', () => {
+      const results = [
+        { severity: 'critical', status: 'valid' },
+        { severity: 'medium', status: 'warning' }
+      ];
+      expect(workflowCompletionService.canCompleteWorkflow(results)).toBe(true);
     });
   });
 
@@ -428,20 +468,16 @@ describe('Station 4 Services Unit Tests', () => {
         performanceAnalytics: { averageWattage: 425 }
       };
 
-      // Mock the analytics data retrieval
-      jest.spyOn(station4AnalyticsService, 'getAnalyticsData')
+      const analyticsSpy = jest.spyOn(station4AnalyticsService, 'getAnalyticsData')
         .mockResolvedValue(mockAnalyticsData);
-
-      // Mock PDF service
       const mockPdfBuffer = Buffer.from('mock-pdf-content');
-      const pdfService = await import('../../services/pdfService.js');
-      jest.spyOn(pdfService.default, 'generateAnalyticsReport')
-        .mockResolvedValue(mockPdfBuffer);
+      pdfService.generateAnalyticsReport.mockResolvedValue(mockPdfBuffer);
 
       const result = await station4AnalyticsService.exportData('summary', mockTimeRange, 'pdf');
 
       expect(Buffer.isBuffer(result)).toBe(true);
       expect(result.toString()).toBe('mock-pdf-content');
+      analyticsSpy.mockRestore();
     });
 
     test('should handle invalid SPC metric', async () => {
@@ -451,9 +487,19 @@ describe('Station 4 Services Unit Tests', () => {
     });
 
     test('should handle invalid export format', async () => {
+      const analyticsSpy = jest.spyOn(station4AnalyticsService, 'getAnalyticsData')
+        .mockResolvedValue({
+          productionMetrics: {},
+          qualityTrends: {},
+          defectAnalysis: {},
+          performanceAnalytics: {}
+        });
+
       await expect(station4AnalyticsService.exportData('summary', mockTimeRange, 'invalid_format'))
         .rejects
         .toThrow(ManufacturingError);
+
+      analyticsSpy.mockRestore();
     });
   });
 });

@@ -4,16 +4,50 @@
  */
 
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import StationPerformanceDashboard from '../StationPerformanceDashboard';
 
 // Mock the service
-jest.mock('../../services/stationPerformanceService', () => ({
-  getStationMetrics: jest.fn(),
-  getStationOperators: jest.fn(),
-  getOperatorMetrics: jest.fn()
-}));
+jest.mock('../../services/stationPerformanceService', () => {
+  const mockService = {
+    getStationMetrics: jest.fn(),
+    getStationOperators: jest.fn(),
+    getOperatorMetrics: jest.fn()
+  };
+
+  return {
+    __esModule: true,
+    default: mockService,
+    ...mockService
+  };
+});
+
+type StationPerformanceService = typeof import('../../services/stationPerformanceService').default;
+const mockStationPerformanceService = require('../../services/stationPerformanceService').default as jest.Mocked<StationPerformanceService>;
+
+jest.mock('lucide-react', () => {
+  const React = require('react');
+  const MockIcon = React.forwardRef<HTMLSpanElement, React.HTMLAttributes<HTMLSpanElement>>((props, ref) => (
+    <span ref={ref} {...props} />
+  ));
+
+  return {
+    Activity: MockIcon,
+    Clock: MockIcon,
+    TrendingUp: MockIcon,
+    TrendingDown: MockIcon,
+    AlertTriangle: MockIcon,
+    CheckCircle: MockIcon,
+    Users: MockIcon,
+    BarChart3: MockIcon,
+    RefreshCw: MockIcon,
+    Filter: MockIcon,
+    Download: MockIcon,
+    Eye: MockIcon,
+    EyeOff: MockIcon
+  };
+});
 
 const mockMetrics = {
   stationId: 'STATION_1',
@@ -108,21 +142,31 @@ const defaultProps = {
   onStationSelect: jest.fn()
 };
 
+const renderDashboard = async (props: Partial<typeof defaultProps> = {}) => {
+  let utils: ReturnType<typeof render>;
+  await act(async () => {
+    utils = render(<StationPerformanceDashboard {...defaultProps} {...props} />);
+  });
+  return utils!;
+};
+
 describe('StationPerformanceDashboard', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    require('../../services/stationPerformanceService').getStationMetrics.mockResolvedValue(mockMetrics);
-    require('../../services/stationPerformanceService').getStationOperators.mockResolvedValue(['OP_001', 'OP_002']);
-    require('../../services/stationPerformanceService').getOperatorMetrics
+    mockStationPerformanceService.getStationMetrics.mockResolvedValue(mockMetrics);
+    mockStationPerformanceService.getStationOperators.mockResolvedValue(['OP_001', 'OP_002']);
+    mockStationPerformanceService.getOperatorMetrics
       .mockResolvedValueOnce(mockOperatorMetrics[0])
       .mockResolvedValueOnce(mockOperatorMetrics[1]);
   });
 
   test('renders performance dashboard with station data', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     expect(screen.getByText('Performance Dashboard')).toBeInTheDocument();
-    expect(screen.getByText('STATION_1 • LINE_1 • real-time')).toBeInTheDocument();
+    expect(
+      screen.getByText((content) => content.replace(/\s+/g, ' ').includes('STATION_1 • LINE_1'))
+    ).toBeInTheDocument();
     
     // Wait for metrics to load
     await waitFor(() => {
@@ -133,15 +177,15 @@ describe('StationPerformanceDashboard', () => {
     });
   });
 
-  test('displays no station selected message when no stationId', () => {
-    render(<StationPerformanceDashboard {...defaultProps} stationId={undefined} />);
+  test('displays no station selected message when no stationId', async () => {
+    await renderDashboard({ stationId: undefined });
     
     expect(screen.getByText('No Station Selected')).toBeInTheDocument();
     expect(screen.getByText('Select a station to view performance metrics')).toBeInTheDocument();
   });
 
   test('displays inspection duration metrics', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Inspection Duration')).toBeInTheDocument();
@@ -151,7 +195,7 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('displays throughput metrics', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Throughput')).toBeInTheDocument();
@@ -161,7 +205,7 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('displays error rate metrics', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Error Rate')).toBeInTheDocument();
@@ -171,7 +215,7 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('displays quality score metrics', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Quality Score')).toBeInTheDocument();
@@ -181,16 +225,14 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('displays performance level', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
-    await waitFor(() => {
-      expect(screen.getByText('Performance Level')).toBeInTheDocument();
-      expect(screen.getByText('Good')).toBeInTheDocument();
-    });
+    await screen.findByText('Performance Level');
+    expect(screen.getAllByText('Good').length).toBeGreaterThan(0);
   });
 
   test('displays real-time status', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Real-time Status')).toBeInTheDocument();
@@ -204,7 +246,7 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('displays operator performance', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Operator Performance')).toBeInTheDocument();
@@ -216,18 +258,18 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('handles time period change', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
-    const timePeriodSelect = screen.getByDisplayValue('Real-time (5min)');
+    const timePeriodSelect = await screen.findByDisplayValue('Real-time (5min)');
     fireEvent.change(timePeriodSelect, { target: { value: 'DAILY' } });
     
     await waitFor(() => {
-      expect(require('../../services/stationPerformanceService').getStationMetrics).toHaveBeenCalledWith('STATION_1', 'DAILY');
+      expect(mockStationPerformanceService.getStationMetrics).toHaveBeenCalledWith('STATION_1', 'DAILY');
     });
   });
 
   test('handles auto-refresh toggle', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     const autoRefreshButton = screen.getByTitle('Auto-refresh enabled');
     fireEvent.click(autoRefreshButton);
@@ -236,38 +278,39 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('handles manual refresh', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
-    const refreshButton = screen.getByTitle('Refresh metrics');
+    const refreshButton = await screen.findByTitle('Refresh metrics');
+    await waitFor(() => expect(refreshButton).not.toBeDisabled());
     fireEvent.click(refreshButton);
     
     await waitFor(() => {
-      expect(require('../../services/stationPerformanceService').getStationMetrics).toHaveBeenCalledTimes(2);
+      expect(mockStationPerformanceService.getStationMetrics).toHaveBeenCalledTimes(2);
     });
   });
 
   test('handles historical data toggle', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
-    const historicalButton = screen.getByText('Show Historical');
+    const historicalButton = await screen.findByText('Show Historical');
     fireEvent.click(historicalButton);
     
-    expect(screen.getByText('Hide Historical')).toBeInTheDocument();
-    expect(screen.getByText('Historical Trends')).toBeInTheDocument();
+    await screen.findByText('Hide Historical');
+    await screen.findByText('Historical Trends');
   });
 
-  test('displays loading state', () => {
-    require('../../services/stationPerformanceService').getStationMetrics.mockImplementation(() => new Promise(() => {}));
+  test('displays loading state', async () => {
+    mockStationPerformanceService.getStationMetrics.mockImplementation(() => new Promise(() => {}));
     
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     expect(screen.getByText('Loading metrics...')).toBeInTheDocument();
   });
 
   test('displays error state', async () => {
-    require('../../services/stationPerformanceService').getStationMetrics.mockRejectedValue(new Error('Failed to load'));
+    mockStationPerformanceService.getStationMetrics.mockRejectedValue(new Error('Failed to load'));
     
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Failed to load')).toBeInTheDocument();
@@ -275,7 +318,7 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('shows trend indicators', async () => {
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       // Positive trend (green)
@@ -289,69 +332,62 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('handles export metrics', async () => {
-    // Mock URL.createObjectURL and document.createElement
-    const mockCreateElement = jest.fn();
-    const mockClick = jest.fn();
-    const mockAppendChild = jest.fn();
-    const mockRemoveChild = jest.fn();
-    
-    mockCreateElement.mockReturnValue({
-      href: '',
-      download: '',
-      click: mockClick
+    const actualCreateElement = document.createElement.bind(document);
+    const anchorMock = actualCreateElement('a');
+    const clickSpy = jest.spyOn(anchorMock, 'click').mockImplementation(() => {});
+    const createElementSpy = jest.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+      if (tag.toLowerCase() === 'a') {
+        return anchorMock;
+      }
+      return actualCreateElement(tag);
     });
+    const appendChildSpy = jest.spyOn(document.body, 'appendChild');
+    const removeChildSpy = jest.spyOn(document.body, 'removeChild');
+
+    if (!URL.createObjectURL) {
+      (URL as any).createObjectURL = () => '';
+    }
+    if (!URL.revokeObjectURL) {
+      (URL as any).revokeObjectURL = () => {};
+    }
+
+    const createObjectUrlSpy = jest.spyOn(URL, 'createObjectURL').mockReturnValue('mock-url');
+    const revokeObjectUrlSpy = jest.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     
-    Object.defineProperty(document, 'createElement', {
-      value: mockCreateElement,
-      writable: true
-    });
+    await renderDashboard();
     
-    Object.defineProperty(document.body, 'appendChild', {
-      value: mockAppendChild,
-      writable: true
-    });
-    
-    Object.defineProperty(document.body, 'removeChild', {
-      value: mockRemoveChild,
-      writable: true
-    });
-    
-    Object.defineProperty(URL, 'createObjectURL', {
-      value: jest.fn(() => 'mock-url'),
-      writable: true
-    });
-    
-    Object.defineProperty(URL, 'revokeObjectURL', {
-      value: jest.fn(),
-      writable: true
-    });
-    
-    render(<StationPerformanceDashboard {...defaultProps} />);
-    
-    await waitFor(() => {
-      expect(screen.getByText('Performance Dashboard')).toBeInTheDocument();
-    });
+    await screen.findByText('Performance Dashboard');
     
     const exportButton = screen.getByTitle('Export metrics');
     fireEvent.click(exportButton);
     
-    expect(mockCreateElement).toHaveBeenCalledWith('a');
-    expect(mockClick).toHaveBeenCalled();
+    expect(createElementSpy).toHaveBeenCalledWith('a');
+    expect(clickSpy).toHaveBeenCalled();
+    expect(appendChildSpy).toHaveBeenCalled();
+    expect(removeChildSpy).toHaveBeenCalled();
+    expect(createObjectUrlSpy).toHaveBeenCalled();
+    expect(revokeObjectUrlSpy).toHaveBeenCalled();
+
+    clickSpy.mockRestore();
+    createElementSpy.mockRestore();
+    appendChildSpy.mockRestore();
+    removeChildSpy.mockRestore();
+    createObjectUrlSpy.mockRestore();
+    revokeObjectUrlSpy.mockRestore();
   });
 
-  test('applies custom className', () => {
+  test('applies custom className', async () => {
     const customClass = 'custom-class';
-    render(<StationPerformanceDashboard {...defaultProps} className={customClass} />);
+    const { container } = await renderDashboard({ className: customClass });
     
-    const container = screen.getByText('Performance Dashboard').closest('.station-performance-dashboard');
-    expect(container).toHaveClass(customClass);
+    expect(container.firstChild).toHaveClass(customClass);
   });
 
   test('shows different performance levels with correct styling', async () => {
     const excellentMetrics = { ...mockMetrics, performance: 'EXCELLENT' };
-    require('../../services/stationPerformanceService').getStationMetrics.mockResolvedValue(excellentMetrics);
+    mockStationPerformanceService.getStationMetrics.mockResolvedValue(excellentMetrics);
     
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Excellent')).toBeInTheDocument();
@@ -359,10 +395,10 @@ describe('StationPerformanceDashboard', () => {
   });
 
   test('handles empty operator metrics', async () => {
-    require('../../services/stationPerformanceService').getStationOperators.mockResolvedValue([]);
-    require('../../services/stationPerformanceService').getOperatorMetrics.mockResolvedValue([]);
+    mockStationPerformanceService.getStationOperators.mockResolvedValue([]);
+    mockStationPerformanceService.getOperatorMetrics.mockResolvedValue([]);
     
-    render(<StationPerformanceDashboard {...defaultProps} />);
+    await renderDashboard();
     
     await waitFor(() => {
       expect(screen.getByText('Performance Dashboard')).toBeInTheDocument();

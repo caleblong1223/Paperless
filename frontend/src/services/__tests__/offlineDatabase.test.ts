@@ -6,10 +6,15 @@ import { offlineDB, InspectionData, InspectionCriteria } from '../offlineDatabas
 import { encryptionService } from '../encryptionService';
 import { storageManager } from '../storageManager';
 
+let uuidCounter = 0;
+
 // Mock crypto for testing
 Object.defineProperty(global, 'crypto', {
   value: {
-    randomUUID: () => 'test-uuid-123',
+    randomUUID: () => {
+      uuidCounter += 1;
+      return `test-uuid-${uuidCounter}`;
+    },
     getRandomValues: (arr: Uint8Array) => {
       for (let i = 0; i < arr.length; i++) {
         arr[i] = Math.floor(Math.random() * 256);
@@ -45,6 +50,7 @@ Object.defineProperty(global, 'crypto', {
 
 describe('OfflineDatabase', () => {
   beforeEach(async () => {
+    uuidCounter = 0;
     // Clear database before each test
     try {
       await offlineDB.inspections.clear();
@@ -299,6 +305,7 @@ describe('OfflineDatabase', () => {
 
 describe('StorageManager', () => {
   beforeEach(async () => {
+    uuidCounter = 0;
     // Clear all data
     await offlineDB.inspections.clear();
     await offlineDB.syncQueue.clear();

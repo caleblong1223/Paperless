@@ -230,6 +230,18 @@ class DatabaseManager {
     }
   }
 
+  // Backwards-compatible alias used throughout the codebase
+  async execute(text, params = []) {
+    const result = await this.query(text, params);
+    const rows = result?.rows ?? [];
+    const fields = result?.fields ?? [];
+
+    const iterableResult = [rows, fields];
+    Object.assign(iterableResult, result, { rows, fields });
+
+    return iterableResult;
+  }
+
   // Execute query with a specific client (for transactions)
   async queryWithClient(client, text, params = []) {
     const start = Date.now();

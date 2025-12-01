@@ -116,6 +116,52 @@ router.post('/:stationId/:panelId', asyncHandler(async (req, res) => {
  * @param   panelId - Panel identifier
  * @query   line - Line identifier (LINE_1 or LINE_2)
  */
+/**
+ * @route   GET /api/v1/manual-entry/station/:stationId
+ * @desc    Get all manual entry data for a station
+ * @access  Private (Inspector role, assigned to station)
+ * @param   stationId - Station identifier
+ * @query   line - Line identifier (LINE_1 or LINE_2)
+ */
+router.get('/station/:stationId', asyncHandler(async (req, res) => {
+  const { stationId } = req.params;
+  const line = req.query.line;
+
+  if (!line) {
+    return res.status(400).json({
+      success: false,
+      error: 'Missing required query parameter: line',
+      code: 'MISSING_LINE'
+    });
+  }
+
+  if (!['LINE_1', 'LINE_2'].includes(line)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid line identifier',
+      code: 'INVALID_LINE',
+      validValues: ['LINE_1', 'LINE_2']
+    });
+  }
+
+  try {
+    const stationData = Array.from(manualEntryData.values())
+      .filter(entry => entry.stationId === stationId && entry.line === line);
+
+    return res.status(200).json({
+      success: true,
+      data: stationData
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get station manual entry data',
+      code: 'GET_STATION_ERROR',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
+  }
+}));
+
 router.get('/:stationId/:panelId', asyncHandler(async (req, res) => {
   const { stationId, panelId } = req.params;
   const line = req.query.line;
@@ -319,52 +365,6 @@ router.delete('/:stationId/:panelId', asyncHandler(async (req, res) => {
       success: false,
       error: 'Failed to delete manual entry data',
       code: 'DELETE_ERROR',
-      details: process.env.NODE_ENV === 'development' ? err.message : undefined
-    });
-  }
-}));
-
-/**
- * @route   GET /api/v1/manual-entry/station/:stationId
- * @desc    Get all manual entry data for a station
- * @access  Private (Inspector role, assigned to station)
- * @param   stationId - Station identifier
- * @query   line - Line identifier (LINE_1 or LINE_2)
- */
-router.get('/station/:stationId', asyncHandler(async (req, res) => {
-  const { stationId } = req.params;
-  const line = req.query.line;
-
-  if (!line) {
-    return res.status(400).json({
-      success: false,
-      error: 'Missing required query parameter: line',
-      code: 'MISSING_LINE'
-    });
-  }
-
-  if (!['LINE_1', 'LINE_2'].includes(line)) {
-    return res.status(400).json({
-      success: false,
-      error: 'Invalid line identifier',
-      code: 'INVALID_LINE',
-      validValues: ['LINE_1', 'LINE_2']
-    });
-  }
-
-  try {
-    const stationData = Array.from(manualEntryData.values())
-      .filter(entry => entry.stationId === stationId && entry.line === line);
-
-    return res.status(200).json({
-      success: true,
-      data: stationData
-    });
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: 'Failed to get station manual entry data',
-      code: 'GET_STATION_ERROR',
       details: process.env.NODE_ENV === 'development' ? err.message : undefined
     });
   }

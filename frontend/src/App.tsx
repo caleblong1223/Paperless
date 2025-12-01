@@ -23,6 +23,7 @@ const PalletManager = lazy(() => import('./pages/PalletManager'))
 // Admin Panel Pages
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const ReworkDashboard = lazy(() => import('./pages/ReworkDashboard'))
+const FinalizedPanels = lazy(() => import('./pages/FinalizedPanels'))
 const ManufacturingOrders = lazy(() => import('./pages/ManufacturingOrders'))
 const PalletManagement = lazy(() => import('./pages/PalletManagement'))
 const Inspections = lazy(() => import('./pages/Inspections'))
@@ -236,6 +237,14 @@ function App() {
                   element={
                     <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <ReworkDashboard />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/finalized-panels"
+                  element={
+                    <ProtectedRoute requiredRole="SYSTEM_ADMIN" fallbackPath="/admin/login">
+                      <FinalizedPanels />
                     </ProtectedRoute>
                   }
                 />

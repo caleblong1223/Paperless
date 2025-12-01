@@ -207,9 +207,9 @@ export default function ReworkDashboard() {
   if (!stats) return null;
 
   // Calculate metrics
-  const agedItems = queue.filter(item => item.hours_in_queue > 24).length;
+  const agedItems = queue.filter(item => (Number(item.hours_in_queue) || 0) > 24).length;
   const avgWaitTime = queue.length > 0
-    ? queue.reduce((sum, item) => sum + item.hours_in_queue, 0) / queue.length
+    ? queue.reduce((sum, item) => sum + (Number(item.hours_in_queue) || 0), 0) / queue.length
     : 0;
 
   return (
@@ -533,10 +533,17 @@ export default function ReworkDashboard() {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-600">
-                          {item.hours_in_queue.toFixed(1)}h
-                          {item.hours_in_queue > 24 && (
-                            <ExclamationTriangleIcon className="h-4 w-4 text-red-600 inline ml-1" />
-                          )}
+                          {(() => {
+                            const hours = Number(item.hours_in_queue) || 0;
+                            return (
+                              <>
+                                {hours.toFixed(1)}h
+                                {hours > 24 && (
+                                  <ExclamationTriangleIcon className="h-4 w-4 text-red-600 inline ml-1" />
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-600">
                           Station {item.re_entry_station_id}
@@ -646,8 +653,10 @@ export default function ReworkDashboard() {
           size="xl"
         >
           <ReworkPanelDetail
-            panelId={selectedPanelId}
-            onDecision={handleReworkDecision}
+            panelId={selectedPanelId!}
+            onDecision={(decision, supervisorNotes, supervisorChecklist) => 
+              handleReworkDecision(selectedPanelId!, decision, supervisorNotes, supervisorChecklist)
+            }
             onClose={() => setSelectedPanelId(null)}
           />
         </Modal>

@@ -210,7 +210,7 @@ export default function ReworkPanelDetail({ panelId, onDecision, onClose }: Rewo
           {/* Queue Time */}
           <div className="flex items-center text-sm text-gray-600">
             <ExclamationTriangleIcon className="h-4 w-4 mr-1" />
-            <span>In queue for {panelDetails.hours_in_queue.toFixed(1)} hours</span>
+            <span>In queue for {(Number(panelDetails.hours_in_queue) || 0).toFixed(1)} hours</span>
           </div>
         </div>
       </Card>

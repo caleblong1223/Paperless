@@ -112,7 +112,26 @@ export class FailureClassificationService {
 
       // If no specific failures, return general failure
       if (!failedCriteria || failedCriteria.length === 0) {
-        return await this.getGeneralFailureForStation(stationId);
+        const generalFailure = await this.getGeneralFailureForStation(stationId);
+        if (!generalFailure) {
+          throw new FailureClassificationError(
+            `No general failure code found for station ${stationId} and no failed criteria provided`,
+            'NO_FAILURE_CODE',
+            { stationId }
+          );
+        }
+        // Transform database row format to expected return format
+        return {
+          code: generalFailure.code,
+          category: generalFailure.category,
+          severity: generalFailure.severity,
+          description: generalFailure.description,
+          estimatedTime: generalFailure.typical_rework_time_minutes,
+          requiresSpecialist: generalFailure.requires_specialist,
+          specialistCertification: generalFailure.specialist_certification_required,
+          restartFromStation1: generalFailure.restart_from_station_1,
+          canSkipToNext: generalFailure.can_skip_to_next_station
+        };
       }
 
       // Analyze failed criteria to determine failure type

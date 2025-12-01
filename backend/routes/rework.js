@@ -17,6 +17,121 @@ const router = express.Router();
 const logger = new ManufacturingLogger('ReworkRoutes');
 
 /**
+ * GET /api/v1/rework/finalized-panels
+ * Get panels marked as F (Failed) or B (Buyback) for admin review
+ */
+router.get('/finalized-panels', authenticateToken, authorizeRole(['SYSTEM_ADMIN', 'SUPERVISOR']), asyncHandler(async (req, res) => {
+  try {
+    logger.info('GET /rework/finalized-panels', { userId: req.user?.id });
+
+    const {
+      decision, // 'F' or 'B' or both
+      limit = 100,
+      offset = 0
+    } = req.query;
+
+    const { databaseManager } = await import('../config/database.js');
+    const db = databaseManager;
+    const client = await db.getClient();
+
+    try {
+      let whereConditions = ['rq.supervisor_decision IN (\'F\', \'B\')'];
+      const params = [];
+      let paramIndex = 1;
+
+      if (decision) {
+        const decisions = Array.isArray(decision) ? decision : decision.split(',');
+        const validDecisions = decisions.filter(d => ['F', 'B'].includes(d));
+        if (validDecisions.length > 0) {
+          whereConditions.push(`rq.supervisor_decision = ANY($${paramIndex})`);
+          params.push(validDecisions);
+          paramIndex++;
+        }
+      }
+
+      const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+
+      const query = `
+        SELECT 
+          p.id as panel_id,
+          p.barcode,
+          p.panel_type,
+          p.status,
+          p.quality_notes,
+          p.created_at as panel_created_at,
+          rq.supervisor_decision,
+          rq.supervisor_notes,
+          rq.supervisor_decided_at,
+          rq.supervisor_decided_by,
+          rq.failure_reason_code,
+          rq.failure_category,
+          rq.severity,
+          rq.priority,
+          rq.queued_at,
+          fr.description as failure_description,
+          s.name as failure_station_name,
+          s.station_number as failure_station_number,
+          supervisor.username as supervisor_name,
+          mo.order_number as mo_order_number
+        FROM rework_queue rq
+        JOIN panels p ON rq.panel_id = p.id
+        LEFT JOIN failure_reasons fr ON rq.failure_reason_code = fr.code
+        LEFT JOIN stations s ON rq.failure_station_id = s.id
+        LEFT JOIN users supervisor ON rq.supervisor_decided_by = supervisor.id
+        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+        ${whereClause}
+        ORDER BY rq.supervisor_decided_at DESC NULLS LAST, rq.queued_at DESC
+        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
+      `;
+      params.push(parseInt(limit), parseInt(offset));
+
+      const result = await client.query(query, params);
+      client.release();
+
+      // Get total count
+      const countQuery = `
+        SELECT COUNT(*) as total
+        FROM rework_queue rq
+        ${whereClause}
+      `;
+      const countParams = params.slice(0, -2); // Remove limit and offset
+      const countResult = await client.query(countQuery, countParams);
+      const total = parseInt(countResult.rows[0].total);
+
+      logger.info('Fetched finalized panels', { 
+        count: result.rows.length, 
+        total,
+        decision: decision || 'all'
+      });
+
+      return res.json({
+        success: true,
+        data: result.rows,
+        pagination: {
+          total,
+          limit: parseInt(limit),
+          offset: parseInt(offset),
+          hasMore: (parseInt(offset) + result.rows.length) < total
+        }
+      });
+
+    } catch (dbError) {
+      client.release();
+      throw dbError;
+    }
+
+  } catch (error) {
+    logger.error('Error fetching finalized panels', { error: error.message });
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to fetch finalized panels',
+      code: 'FETCH_ERROR',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}));
+
+/**
  * GET /api/v1/rework/queue
  * Get rework queue with filtering and pagination
  */
@@ -422,12 +537,15 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
 
       if (decision === 'F') {
         // Mark panel as final failure
+        // Note: quality_notes is required by check_failed_panel_documentation constraint
+        const qualityNotes = supervisorNotes || notes || 'Marked as final failure by supervisor';
         await client.query(`
           UPDATE panels 
           SET status = 'FAILED', 
+              quality_notes = $2,
               updated_at = CURRENT_TIMESTAMP
           WHERE id = $1
-        `, [panelId]);
+        `, [panelId, qualityNotes]);
 
         // Update rework queue entry status with supervisor decision
         await client.query(`
@@ -464,12 +582,15 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
 
       } else if (decision === 'B') {
         // B = Buyback - Mark as buyback and route to completed/quarantine
+        // Note: quality_notes is required by check_failed_panel_documentation constraint
+        const qualityNotes = supervisorNotes || notes || 'Marked as buyback by supervisor';
         await client.query(`
           UPDATE panels 
           SET status = 'FAILED', 
+              quality_notes = $2,
               updated_at = CURRENT_TIMESTAMP
           WHERE id = $1
-        `, [panelId]);
+        `, [panelId, qualityNotes]);
 
         await client.query(`
           UPDATE rework_queue

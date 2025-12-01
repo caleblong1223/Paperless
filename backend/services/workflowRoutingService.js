@@ -449,6 +449,47 @@ export class WorkflowRoutingService extends EventEmitter {
         ...inspectionData
       });
 
+      // Validate that the failure code exists in the database
+      if (!failureClassification || !failureClassification.code) {
+        logger.error('Invalid failure classification result', {
+          panelId,
+          failureClassification,
+          inspectionData: {
+            hasFailedCriteria: !!inspectionData.failedCriteria,
+            failedCriteriaCount: inspectionData.failedCriteria?.length || 0,
+            hasFailureReasons: !!inspectionData.failureReasons,
+            failureReasonsCount: inspectionData.failureReasons?.length || 0
+          }
+        });
+        throw new WorkflowError(
+          'Failed to classify failure - invalid classification result',
+          panelId,
+          'REWORK',
+          'INVALID_CLASSIFICATION'
+        );
+      }
+
+      // Verify the failure code exists in failure_reasons table
+      const verifyFailureCodeQuery = `
+        SELECT code FROM failure_reasons WHERE code = $1 AND is_active = TRUE
+      `;
+      const verifyResult = await this._safeQuery(verifyFailureCodeQuery, [failureClassification.code]);
+      
+      if (verifyResult.rows.length === 0) {
+        logger.error('Failure code does not exist in database', {
+          panelId,
+          failureCode: failureClassification.code,
+          stationId: failureStationId
+        });
+        throw new WorkflowError(
+          `Failure code '${failureClassification.code}' not found in failure_reasons table`,
+          panelId,
+          'REWORK',
+          'INVALID_FAILURE_CODE',
+          { failureCode: failureClassification.code }
+        );
+      }
+
       logger.info('Failure classified', {
       panelId,
         code: failureClassification.code,

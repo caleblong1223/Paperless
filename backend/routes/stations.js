@@ -350,6 +350,51 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
         currentStation: existingPanel.current_station_id,
         newStation: numericId 
       });
+
+      // VALIDATION: Check rework queue status for F/B/R decisions
+      const reworkStatusQuery = `
+        SELECT supervisor_decision, status
+        FROM rework_queue
+        WHERE panel_id = $1
+        ORDER BY supervisor_decided_at DESC NULLS LAST, queued_at DESC
+        LIMIT 1
+      `;
+      const reworkStatusResult = await db.query(reworkStatusQuery, [existingPanel.id]);
+      
+      if (reworkStatusResult.rows.length > 0) {
+        const reworkEntry = reworkStatusResult.rows[0];
+        const decision = reworkEntry.supervisor_decision;
+        
+        // Check if station is a rework station
+        const stationTypeQuery = `
+          SELECT station_type FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1
+        `;
+        const stationTypeResult = await db.query(stationTypeQuery, [numericId, 'LINE_1']);
+        const isReworkStation = stationTypeResult.rows.length > 0 && 
+                                stationTypeResult.rows[0].station_type === 'REWORK';
+        
+        // Block F (Failed) and B (Buyback) panels from all stations
+        if (decision === 'F' || decision === 'B') {
+          const decisionType = decision === 'F' ? 'Failed (Final)' : 'Buyback';
+          return res.status(403).json({
+            success: false,
+            error: `Panel has been marked as ${decisionType} and cannot be scanned at any station`,
+            code: 'PANEL_FINALIZED',
+            decision: decision,
+            decisionType: decisionType
+          });
+        }
+        
+        // Restrict R (Rework) panels to rework station only
+        if (decision === 'R' && !isReworkStation) {
+          return res.status(403).json({
+            success: false,
+            error: 'Panel marked for rework can only be scanned at rework station',
+            code: 'REWORK_STATION_REQUIRED',
+            decision: 'R'
+          });
+        }
+      }
     }
   } catch (lookupError) {
     logger.warn('Failed to lookup existing panel', { barcode, error: lookupError.message });
@@ -1603,6 +1648,7 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         try {
           // Extract failure reasons from criteria
           const failureReasons = [];
+          const failedCriteria = [];
           if (criteria && Array.isArray(criteria)) {
             criteria.forEach(item => {
               if (item.result === 'FAIL' || item.result === false) {
@@ -1611,6 +1657,14 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
                   description: item.description || item.name || item.id || 'Unknown failure',
                   category: item.category || 'COSMETIC',
                   severity: item.severity || 'MINOR'
+                });
+                // Add to failedCriteria array for classifyFailure function
+                failedCriteria.push({
+                  id: item.id || item.name,
+                  name: item.name || item.id,
+                  description: item.description,
+                  category: item.category,
+                  severity: item.severity
                 });
               }
             });
@@ -1621,7 +1675,9 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
             inspectionId: createdInspectionId,
             notes: notes || 'Panel failed inspection',
             failureReasons: failureReasons,
-            criteria: criteriaResults
+            criteria: criteriaResults,
+            failedCriteria: failedCriteria, // Required by classifyFailure function
+            overallResult: false
           };
 
           await workflowRoutingService.routeToRework(

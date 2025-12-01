@@ -33,10 +33,16 @@ import { conflictResolutionService } from '../conflictResolutionService';
 describe('SyncHealthService', () => {
   let service: SyncHealthService;
   let mockConfig: Partial<SyncHealthConfig>;
+  let consoleLogSpy: jest.SpyInstance;
+  let consoleErrorSpy: jest.SpyInstance;
+  let consoleWarnSpy: jest.SpyInstance;
 
   beforeEach(() => {
     // Reset all mocks
     jest.clearAllMocks();
+    consoleLogSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     
     // Setup default mock returns
     (backgroundSyncService.getSyncProgress as jest.Mock).mockReturnValue({
@@ -94,6 +100,9 @@ describe('SyncHealthService', () => {
 
   afterEach(() => {
     service.cleanup();
+    consoleLogSpy.mockRestore();
+    consoleErrorSpy.mockRestore();
+    consoleWarnSpy.mockRestore();
   });
 
   describe('Initialization', () => {

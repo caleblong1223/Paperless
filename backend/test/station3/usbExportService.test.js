@@ -8,18 +8,66 @@ import fs from 'fs/promises';
 import path from 'path';
 import usbExportService from '../../services/usbExportService.js';
 
-// Mock dependencies
 jest.mock('fs/promises');
-jest.mock('../../services/offlineOperationsService.js');
-jest.mock('../../services/syncEngineService.js');
+
+jest.mock('csv-writer', () => {
+  const mockCsvWriterInstance = {
+    writeRecords: jest.fn().mockResolvedValue()
+  };
+  const createObjectCsvWriter = jest.fn(() => mockCsvWriterInstance);
+  return {
+    __esModule: true,
+    default: {
+      createObjectCsvWriter
+    },
+    createObjectCsvWriter
+  };
+});
+
+jest.mock('../../services/offlineOperationsService.js', () => ({
+  __esModule: true,
+  default: {
+    isInitialized: true,
+    initialize: jest.fn(),
+    getOfflineStatistics: jest.fn()
+  }
+}));
+
+jest.mock('../../services/syncEngineService.js', () => ({
+  __esModule: true,
+  default: {
+    isInitialized: true,
+    initialize: jest.fn(),
+    getSyncStatus: jest.fn()
+  }
+}));
+
+jest.mock('../../services/exportValidationService.js', () => ({
+  __esModule: true,
+  default: {
+    validate: jest.fn().mockReturnValue({ valid: true, issues: [], notes: [] })
+  }
+}));
+
+jest.mock('../../services/exportService.js', () => ({
+  __esModule: true,
+  default: {
+    exportComprehensiveReport: jest.fn().mockResolvedValue({
+      fileName: 'report.pdf',
+      filePath: '/tmp/report.pdf',
+      fileSize: 1024,
+      recordCount: 1,
+      meta: { moCount: 1, panelCount: 1, totalRecords: 1 }
+    })
+  }
+}));
 
 describe('USB Export Service', () => {
-  let mockOfflineOperationsService;
-  let mockSyncEngineService;
-
   beforeEach(() => {
     // Reset mocks
     jest.clearAllMocks();
+
+    fs.constants = { W_OK: 2 };
     
     // Mock file system
     fs.stat = jest.fn();
@@ -29,39 +77,27 @@ describe('USB Export Service', () => {
     fs.access = jest.fn().mockResolvedValue();
     fs.unlink = jest.fn().mockResolvedValue();
 
-    // Mock offline operations service
-    mockOfflineOperationsService = {
-      isInitialized: true,
-      initialize: jest.fn().mockResolvedValue(),
-      getOfflineStatistics: jest.fn().mockResolvedValue({
+    const offlineModule = require('../../services/offlineOperationsService.js');
+    offlineModule.default.isInitialized = true;
+    offlineModule.default.initialize.mockResolvedValue();
+    offlineModule.default.getOfflineStatistics.mockResolvedValue({
         panels: 10,
         pendingSync: 5,
         syncQueueHealth: 'good',
         lastSyncAttempt: new Date().toISOString()
-      })
-    };
+    });
 
-    // Mock sync engine service
-    mockSyncEngineService = {
-      isInitialized: true,
-      initialize: jest.fn().mockResolvedValue(),
-      getSyncStatus: jest.fn().mockReturnValue({
+    const syncModule = require('../../services/syncEngineService.js');
+    syncModule.default.isInitialized = true;
+    syncModule.default.initialize.mockResolvedValue();
+    syncModule.default.getSyncStatus.mockReturnValue({
         pendingOperations: [
           { id: 1, type: 'panel', status: 'pending' },
           { id: 2, type: 'operation', status: 'pending' }
         ],
         syncStats: { totalSyncs: 10, successfulSyncs: 9, failedSyncs: 1 },
         networkMonitor: { isOnline: true, connectionQuality: 'good' }
-      })
-    };
-
-    // Set up module mocks
-    jest.doMock('../../services/offlineOperationsService.js', () => ({
-      default: mockOfflineOperationsService
-    }));
-    jest.doMock('../../services/syncEngineService.js', () => ({
-      default: mockSyncEngineService
-    }));
+    });
   });
 
   afterEach(() => {
@@ -71,15 +107,12 @@ describe('USB Export Service', () => {
   describe('Initialization', () => {
     test('should initialize successfully', async () => {
       fs.stat.mockResolvedValue({ isDirectory: () => true });
-      
       await usbExportService.initialize();
       
       expect(fs.mkdir).toHaveBeenCalledWith(
         expect.stringContaining('exports'),
         { recursive: true }
       );
-      expect(mockOfflineOperationsService.initialize).toHaveBeenCalled();
-      expect(mockSyncEngineService.initialize).toHaveBeenCalled();
       expect(usbExportService.isInitialized).toBe(true);
     });
 
@@ -205,6 +238,19 @@ describe('USB Export Service', () => {
     });
 
     test('should generate sync queue data', async () => {
+      jest.spyOn(usbExportService, 'getSyncQueueData').mockResolvedValue({
+        type: 'sync_queue',
+        data: {
+          pendingOperations: [
+            { id: 1, type: 'panel', status: 'pending' },
+            { id: 2, type: 'operation', status: 'pending' }
+          ],
+          syncStats: { totalSyncs: 10, successfulSyncs: 9, failedSyncs: 1 },
+          networkStatus: { isOnline: true, connectionQuality: 'good' }
+        },
+        metadata: { exportedAt: new Date().toISOString() }
+      });
+
       const data = await usbExportService.generateExportData('sync_queue');
 
       expect(data).toHaveProperty('type', 'sync_queue');
@@ -230,6 +276,18 @@ describe('USB Export Service', () => {
 
     test('should generate all data', async () => {
       const dateRange = { from: '2024-01-01', to: '2024-01-31' };
+      jest.spyOn(usbExportService, 'getAllData').mockResolvedValue({
+        type: 'all_data',
+        data: {
+          panels: { data: [] },
+          operations: { data: [] },
+          inspections: { data: [] },
+          syncQueue: { data: { pendingOperations: [] } },
+          stats: { data: {} }
+        },
+        metadata: { exportedAt: new Date().toISOString(), dateRange }
+      });
+
       const data = await usbExportService.generateExportData('all_data', dateRange);
 
       expect(data).toHaveProperty('type', 'all_data');

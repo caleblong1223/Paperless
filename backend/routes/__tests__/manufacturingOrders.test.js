@@ -6,29 +6,35 @@
 import request from 'supertest';
 import express from 'express';
 import manufacturingOrdersRoutes from '../manufacturing-orders.js';
-import manufacturingOrderService from '../../services/manufacturingOrderService.js';
 
 // Mock the manufacturing order service
 jest.mock('../../services/manufacturingOrderService.js', () => ({
-  createManufacturingOrder: jest.fn(),
-  getActiveManufacturingOrders: jest.fn(),
-  getManufacturingOrder: jest.fn(),
-  activateManufacturingOrder: jest.fn(),
-  pauseManufacturingOrder: jest.fn(),
-  resumeManufacturingOrder: jest.fn(),
-  completeManufacturingOrder: jest.fn(),
-  cancelManufacturingOrder: jest.fn(),
-  getMOProgress: jest.fn(),
-  getMOStatistics: jest.fn(),
-  getStatus: jest.fn()
+  __esModule: true,
+  default: {
+    createManufacturingOrder: jest.fn(),
+    getManufacturingOrders: jest.fn(),
+    getManufacturingOrderById: jest.fn(),
+    getManufacturingOrderByNumber: jest.fn(),
+    getNextOrderNumber: jest.fn(),
+    updateManufacturingOrder: jest.fn(),
+    deleteManufacturingOrder: jest.fn(),
+    getMOStatistics: jest.fn()
+  }
 }));
+
+import manufacturingOrderService from '../../services/manufacturingOrderService.js';
 
 // Mock authentication middleware
 jest.mock('../../middleware/auth.js', () => ({
   authenticateToken: (req, res, next) => {
-    req.user = { id: 'test_user', role: 'admin' };
+    req.user = { id: 'test_user', role: 'PRODUCTION_SUPERVISOR' };
     next();
   }
+}));
+
+// Mock authorization middleware
+jest.mock('../../middleware/authorization.js', () => ({
+  validateRole: () => (req, res, next) => next()
 }));
 
 // Mock validation middleware
@@ -40,8 +46,7 @@ const app = express();
 app.use(express.json());
 app.use('/api/v1/manufacturing-orders', manufacturingOrdersRoutes);
 
-describe.skip('Manufacturing Orders Routes', () => {
-  // TODO(legacy-tests): manufacturing order API under active refactor; re-enable once new controllers are in place.
+describe('Manufacturing Orders Routes', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -61,8 +66,8 @@ describe.skip('Manufacturing Orders Routes', () => {
         moId: 'MO_123',
         ...moData,
         status: 'DRAFT',
-        createdAt: new Date(),
-        updatedAt: new Date()
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
       };
 
       manufacturingOrderService.createManufacturingOrder.mockResolvedValue(mockMO);
@@ -72,32 +77,36 @@ describe.skip('Manufacturing Orders Routes', () => {
         .send(moData)
         .expect(201);
 
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockMO,
-        message: 'Manufacturing order created successfully'
-      });
+      expect(response.body.success).toBe(true);
+      expect(response.body.message).toBe('Manufacturing order created successfully');
+      expect(response.body.data).toBeDefined();
+      expect(response.body.data.moId).toBe('MO_123');
+      expect(response.body.data.panelType).toBe('36');
 
-      expect(manufacturingOrderService.createManufacturingOrder).toHaveBeenCalledWith(moData);
+      // Controller adds created_by from req.user.id
+      expect(manufacturingOrderService.createManufacturingOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ...moData,
+          created_by: 'test_user'
+        })
+      );
     });
 
     test('should return 400 for missing required fields', async () => {
+      const error = new Error('Missing required fields: startDate');
+      manufacturingOrderService.createManufacturingOrder.mockRejectedValue(error);
+
       const response = await request(app)
         .post('/api/v1/manufacturing-orders')
         .send({
           panelType: '36',
           quantity: 100
-          // Missing startDate and createdBy
+          // Missing startDate
         })
         .expect(400);
 
-      expect(response.body).toMatchObject({
-        success: false,
-        error: 'Missing required fields',
-        details: {
-          required: ['panelType', 'quantity', 'startDate', 'createdBy']
-        }
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Missing required fields: startDate');
     });
 
     test('should return 400 for service error', async () => {
@@ -119,12 +128,8 @@ describe.skip('Manufacturing Orders Routes', () => {
         .send(moData)
         .expect(400);
 
-      expect(response.body).toMatchObject({
-        success: false,
-        error: 'Invalid panel type',
-        code: 'INVALID_PANEL_TYPE',
-        details: { validTypes: ['36', '40', '60', '72', '144'] }
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Invalid panel type');
     });
   });
 
@@ -145,38 +150,32 @@ describe.skip('Manufacturing Orders Routes', () => {
         }
       ];
 
-      manufacturingOrderService.getActiveManufacturingOrders.mockReturnValue(mockMOs);
+      manufacturingOrderService.getManufacturingOrders.mockResolvedValue(mockMOs);
 
       const response = await request(app)
         .get('/api/v1/manufacturing-orders')
         .expect(200);
 
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockMOs,
-        count: 2
-      });
+      expect(response.body.success).toBe(true);
+      expect(response.body.data).toEqual(mockMOs);
+      expect(response.body.meta).toBeDefined();
+      expect(response.body.meta.count).toBe(2);
 
-      expect(manufacturingOrderService.getActiveManufacturingOrders).toHaveBeenCalled();
+      expect(manufacturingOrderService.getManufacturingOrders).toHaveBeenCalled();
     });
 
     test('should return 500 for service error', async () => {
       const error = new Error('Service error');
       error.code = 'SERVICE_ERROR';
 
-      manufacturingOrderService.getActiveManufacturingOrders.mockImplementation(() => {
-        throw error;
-      });
+      manufacturingOrderService.getManufacturingOrders.mockRejectedValue(error);
 
       const response = await request(app)
         .get('/api/v1/manufacturing-orders')
         .expect(500);
 
-      expect(response.body).toMatchObject({
-        success: false,
-        error: 'Service error',
-        code: 'SERVICE_ERROR'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Failed to retrieve manufacturing orders');
     });
   });
 
@@ -189,315 +188,193 @@ describe.skip('Manufacturing Orders Routes', () => {
         status: 'ACTIVE'
       };
 
-      manufacturingOrderService.getManufacturingOrder.mockReturnValue(mockMO);
+      manufacturingOrderService.getManufacturingOrderById.mockResolvedValue(mockMO);
 
       const response = await request(app)
-        .get('/api/v1/manufacturing-orders/MO_123')
+        .get('/api/v1/manufacturing-orders/123')
         .expect(200);
 
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockMO
-      });
+      expect(response.body.success).toBe(true);
+      expect(response.body.data).toEqual(mockMO);
 
-      expect(manufacturingOrderService.getManufacturingOrder).toHaveBeenCalledWith('MO_123');
+      expect(manufacturingOrderService.getManufacturingOrderById).toHaveBeenCalledWith(123);
     });
 
     test('should return 404 for non-existent MO', async () => {
-      manufacturingOrderService.getManufacturingOrder.mockReturnValue(null);
+      manufacturingOrderService.getManufacturingOrderById.mockResolvedValue(null);
 
       const response = await request(app)
-        .get('/api/v1/manufacturing-orders/NON_EXISTENT')
+        .get('/api/v1/manufacturing-orders/999')
         .expect(404);
 
-      expect(response.body).toMatchObject({
-        success: false,
-        error: 'Manufacturing order not found'
-      });
-    });
-  });
-
-  describe('POST /api/v1/manufacturing-orders/:moId/activate', () => {
-    test('should activate manufacturing order', async () => {
-      const mockMO = {
-        moId: 'MO_123',
-        status: 'ACTIVE',
-        activatedBy: 'admin_user',
-        activatedAt: new Date()
-      };
-
-      manufacturingOrderService.activateManufacturingOrder.mockResolvedValue(mockMO);
-
-      const response = await request(app)
-        .post('/api/v1/manufacturing-orders/MO_123/activate')
-        .send({ activatedBy: 'admin_user' })
-        .expect(200);
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockMO,
-        message: 'Manufacturing order activated successfully'
-      });
-
-      expect(manufacturingOrderService.activateManufacturingOrder).toHaveBeenCalledWith(
-        'MO_123',
-        'admin_user'
-      );
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Manufacturing order not found');
     });
 
-    test('should return 400 for missing activatedBy', async () => {
+    test('should return 400 for invalid MO ID', async () => {
       const response = await request(app)
-        .post('/api/v1/manufacturing-orders/MO_123/activate')
-        .send({})
+        .get('/api/v1/manufacturing-orders/invalid')
         .expect(400);
 
-      expect(response.body).toMatchObject({
-        success: false,
-        error: 'activatedBy is required'
-      });
-    });
-
-    test('should return 400 for service error', async () => {
-      const error = new Error('MO cannot be activated');
-      error.code = 'INVALID_STATUS';
-
-      manufacturingOrderService.activateManufacturingOrder.mockRejectedValue(error);
-
-      const response = await request(app)
-        .post('/api/v1/manufacturing-orders/MO_123/activate')
-        .send({ activatedBy: 'admin_user' })
-        .expect(400);
-
-      expect(response.body).toMatchObject({
-        success: false,
-        error: 'MO cannot be activated',
-        code: 'INVALID_STATUS'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Invalid manufacturing order ID');
     });
   });
 
-  describe('POST /api/v1/manufacturing-orders/:moId/pause', () => {
-    test('should pause manufacturing order', async () => {
+  describe('GET /api/v1/manufacturing-orders/number/:orderNumber', () => {
+    test('should get manufacturing order by order number', async () => {
       const mockMO = {
-        moId: 'MO_123',
-        status: 'PAUSED',
-        pausedBy: 'admin_user',
-        pausedAt: new Date(),
-        pauseReason: 'Maintenance'
+        id: 123,
+        order_number: 'MO-2024-001',
+        panel_type: '36',
+        target_quantity: 100,
+        status: 'ACTIVE'
       };
 
-      manufacturingOrderService.pauseManufacturingOrder.mockResolvedValue(mockMO);
+      manufacturingOrderService.getManufacturingOrderByNumber.mockResolvedValue(mockMO);
 
       const response = await request(app)
-        .post('/api/v1/manufacturing-orders/MO_123/pause')
-        .send({ reason: 'Maintenance', pausedBy: 'admin_user' })
+        .get('/api/v1/manufacturing-orders/number/MO-2024-001')
         .expect(200);
 
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockMO,
-        message: 'Manufacturing order paused successfully'
-      });
-
-      expect(manufacturingOrderService.pauseManufacturingOrder).toHaveBeenCalledWith(
-        'MO_123',
-        'Maintenance',
-        'admin_user'
-      );
+      expect(response.body.success).toBe(true);
+      expect(response.body.data).toEqual(mockMO);
+      expect(manufacturingOrderService.getManufacturingOrderByNumber).toHaveBeenCalledWith('MO-2024-001');
     });
 
-    test('should return 400 for missing required fields', async () => {
-      const response = await request(app)
-        .post('/api/v1/manufacturing-orders/MO_123/pause')
-        .send({ reason: 'Maintenance' })
-        .expect(400);
-
-      expect(response.body).toMatchObject({
-        success: false,
-        error: 'reason and pausedBy are required'
-      });
-    });
-  });
-
-  describe('POST /api/v1/manufacturing-orders/:moId/resume', () => {
-    test('should resume manufacturing order', async () => {
-      const mockMO = {
-        moId: 'MO_123',
-        status: 'ACTIVE',
-        resumedBy: 'admin_user',
-        resumedAt: new Date()
-      };
-
-      manufacturingOrderService.resumeManufacturingOrder.mockResolvedValue(mockMO);
+    test('should return 404 for non-existent order number', async () => {
+      manufacturingOrderService.getManufacturingOrderByNumber.mockResolvedValue(null);
 
       const response = await request(app)
-        .post('/api/v1/manufacturing-orders/MO_123/resume')
-        .send({ resumedBy: 'admin_user' })
-        .expect(200);
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockMO,
-        message: 'Manufacturing order resumed successfully'
-      });
-
-      expect(manufacturingOrderService.resumeManufacturingOrder).toHaveBeenCalledWith(
-        'MO_123',
-        'admin_user'
-      );
-    });
-  });
-
-  describe('POST /api/v1/manufacturing-orders/:moId/complete', () => {
-    test('should complete manufacturing order', async () => {
-      const mockMO = {
-        moId: 'MO_123',
-        status: 'COMPLETED',
-        completedAt: new Date(),
-        completionReason: 'Production completed'
-      };
-
-      manufacturingOrderService.completeManufacturingOrder.mockResolvedValue(mockMO);
-
-      const response = await request(app)
-        .post('/api/v1/manufacturing-orders/MO_123/complete')
-        .send({ reason: 'Production completed' })
-        .expect(200);
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockMO,
-        message: 'Manufacturing order completed successfully'
-      });
-
-      expect(manufacturingOrderService.completeManufacturingOrder).toHaveBeenCalledWith(
-        'MO_123',
-        'Production completed'
-      );
-    });
-  });
-
-  describe('POST /api/v1/manufacturing-orders/:moId/cancel', () => {
-    test('should cancel manufacturing order', async () => {
-      const mockMO = {
-        moId: 'MO_123',
-        status: 'CANCELLED',
-        cancelledBy: 'admin_user',
-        cancelledAt: new Date(),
-        cancellationReason: 'Customer request'
-      };
-
-      manufacturingOrderService.cancelManufacturingOrder.mockResolvedValue(mockMO);
-
-      const response = await request(app)
-        .post('/api/v1/manufacturing-orders/MO_123/cancel')
-        .send({ reason: 'Customer request', cancelledBy: 'admin_user' })
-        .expect(200);
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockMO,
-        message: 'Manufacturing order cancelled successfully'
-      });
-
-      expect(manufacturingOrderService.cancelManufacturingOrder).toHaveBeenCalledWith(
-        'MO_123',
-        'Customer request',
-        'admin_user'
-      );
-    });
-  });
-
-  describe('GET /api/v1/manufacturing-orders/:moId/progress', () => {
-    test('should get manufacturing order progress', async () => {
-      const mockProgress = {
-        moId: 'MO_123',
-        startTime: new Date(),
-        lastActivity: new Date(),
-        stationProgress: new Map(),
-        qualityMetrics: {
-          passRate: 95,
-          failRate: 3,
-          reworkRate: 2
-        }
-      };
-
-      manufacturingOrderService.getMOProgress.mockReturnValue(mockProgress);
-
-      const response = await request(app)
-        .get('/api/v1/manufacturing-orders/MO_123/progress')
-        .expect(200);
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockProgress
-      });
-
-      expect(manufacturingOrderService.getMOProgress).toHaveBeenCalledWith('MO_123');
-    });
-
-    test('should return 404 for non-existent progress', async () => {
-      manufacturingOrderService.getMOProgress.mockReturnValue(null);
-
-      const response = await request(app)
-        .get('/api/v1/manufacturing-orders/MO_123/progress')
+        .get('/api/v1/manufacturing-orders/number/NON_EXISTENT')
         .expect(404);
 
-      expect(response.body).toMatchObject({
-        success: false,
-        error: 'Progress data not found for this manufacturing order'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Manufacturing order not found');
     });
   });
 
-  describe('GET /api/v1/manufacturing-orders/statistics', () => {
+  describe('GET /api/v1/manufacturing-orders/next-order-number', () => {
+    test('should get next order number', async () => {
+      manufacturingOrderService.getNextOrderNumber.mockResolvedValue('MO-2024-002');
+
+      const response = await request(app)
+        .get('/api/v1/manufacturing-orders/next-order-number')
+        .expect(200);
+
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.orderNumber).toBe('MO-2024-002');
+      expect(manufacturingOrderService.getNextOrderNumber).toHaveBeenCalledWith(null);
+    });
+
+    test('should get next order number for specific year', async () => {
+      manufacturingOrderService.getNextOrderNumber.mockResolvedValue('MO-2025-001');
+
+      const response = await request(app)
+        .get('/api/v1/manufacturing-orders/next-order-number?year=2025')
+        .expect(200);
+
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.orderNumber).toBe('MO-2025-001');
+      expect(manufacturingOrderService.getNextOrderNumber).toHaveBeenCalledWith(2025);
+    });
+  });
+
+  describe('PUT /api/v1/manufacturing-orders/:id', () => {
+    test('should update manufacturing order', async () => {
+      const updateData = { status: 'ACTIVE', priority: 'HIGH' };
+      const mockUpdatedMO = {
+        id: 123,
+        order_number: 'MO-2024-001',
+        status: 'ACTIVE',
+        priority: 'HIGH'
+      };
+
+      manufacturingOrderService.updateManufacturingOrder.mockResolvedValue(mockUpdatedMO);
+
+      const response = await request(app)
+        .put('/api/v1/manufacturing-orders/123')
+        .send(updateData)
+        .expect(200);
+
+      expect(response.body.success).toBe(true);
+      expect(response.body.message).toBe('Manufacturing order updated successfully');
+      expect(response.body.data).toEqual(mockUpdatedMO);
+      expect(manufacturingOrderService.updateManufacturingOrder).toHaveBeenCalledWith(123, updateData);
+    });
+
+    test('should return 400 for invalid MO ID', async () => {
+      const response = await request(app)
+        .put('/api/v1/manufacturing-orders/invalid')
+        .send({ status: 'ACTIVE' })
+        .expect(400);
+
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Invalid manufacturing order ID');
+    });
+
+    test('should return 404 for non-existent MO', async () => {
+      const error = new Error('Manufacturing order not found');
+      manufacturingOrderService.updateManufacturingOrder.mockRejectedValue(error);
+
+      const response = await request(app)
+        .put('/api/v1/manufacturing-orders/999')
+        .send({ status: 'ACTIVE' })
+        .expect(404);
+
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Manufacturing order not found');
+    });
+  });
+
+  describe('DELETE /api/v1/manufacturing-orders/:id', () => {
+    test('should cancel (delete) manufacturing order', async () => {
+      const mockCancelledMO = {
+        id: 123,
+        order_number: 'MO-2024-001',
+        status: 'CANCELLED'
+      };
+
+      manufacturingOrderService.deleteManufacturingOrder.mockResolvedValue(mockCancelledMO);
+
+      const response = await request(app)
+        .delete('/api/v1/manufacturing-orders/123')
+        .expect(200);
+
+      expect(response.body.success).toBe(true);
+      expect(response.body.message).toBe('Manufacturing order cancelled successfully');
+      expect(response.body.data).toEqual(mockCancelledMO);
+      expect(manufacturingOrderService.deleteManufacturingOrder).toHaveBeenCalledWith(123);
+    });
+
+    test('should return 400 for invalid MO ID', async () => {
+      const response = await request(app)
+        .delete('/api/v1/manufacturing-orders/invalid')
+        .expect(400);
+
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Invalid manufacturing order ID');
+    });
+  });
+
+  describe('GET /api/v1/manufacturing-orders/:id/statistics', () => {
     test('should get manufacturing order statistics', async () => {
       const mockStats = {
-        totalActive: 5,
-        byStatus: { ACTIVE: 3, DRAFT: 2 },
-        byPriority: { NORMAL: 4, HIGH: 1 },
-        byPanelType: { '36': 3, '144': 2 },
-        totalPanels: 500,
-        completedPanels: 300,
-        averageProgress: 60
+        moId: 123,
+        totalPanels: 100,
+        completedPanels: 75,
+        progress: 75
       };
 
-      manufacturingOrderService.getMOStatistics.mockReturnValue(mockStats);
+      manufacturingOrderService.getMOStatistics.mockResolvedValue(mockStats);
 
       const response = await request(app)
-        .get('/api/v1/manufacturing-orders/statistics')
+        .get('/api/v1/manufacturing-orders/123/statistics')
         .expect(200);
 
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockStats
-      });
-
-      expect(manufacturingOrderService.getMOStatistics).toHaveBeenCalled();
-    });
-  });
-
-  describe('GET /api/v1/manufacturing-orders/status', () => {
-    test('should get service status', async () => {
-      const mockStatus = {
-        initialized: true,
-        activeMOs: 5,
-        bomTemplates: 5,
-        timestamp: new Date()
-      };
-
-      manufacturingOrderService.getStatus.mockReturnValue(mockStatus);
-
-      const response = await request(app)
-        .get('/api/v1/manufacturing-orders/status')
-        .expect(200);
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: mockStatus
-      });
-
-      expect(manufacturingOrderService.getStatus).toHaveBeenCalled();
+      expect(response.body.success).toBe(true);
+      expect(response.body.data).toEqual(mockStats);
+      expect(manufacturingOrderService.getMOStatistics).toHaveBeenCalledWith(123);
     });
   });
 });

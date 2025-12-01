@@ -12,23 +12,29 @@ import palletDataService from '../../services/palletDataService.js';
 import palletSheetService from '../../services/palletSheetService.js';
 
 // Mock authentication middleware
-const mockAuth = (req, res, next) => {
+jest.mock('../../middleware/auth.js', () => ({
+  authenticateToken: (req, res, next) => {
   req.user = { id: 'test-user', role: 'INSPECTOR' };
   next();
-};
+  }
+}));
 
 // Create test app
 const app = express();
 app.use(express.json());
-app.use('/api/v1/pallets', mockAuth, palletRoutes);
+app.use('/api/v1/pallets', palletRoutes);
 
 // Mock services
 jest.mock('../../services/palletGenerationService.js');
 jest.mock('../../services/palletDataService.js');
 jest.mock('../../services/palletSheetService.js');
 
-describe.skip('Pallets Routes Integration', () => {
-  // TODO(legacy-tests): Pallet flows replaced by Task 18 exports; reinstate tests post refactor.
+// Mock fs/promises for PDF file reading
+jest.mock('fs/promises', () => ({
+  readFile: jest.fn().mockResolvedValue(Buffer.from('mock pdf content'))
+}));
+
+describe('Pallets Routes Integration', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -44,6 +50,7 @@ describe.skip('Pallets Routes Integration', () => {
       };
       
       palletGenerationService.createManualPallet.mockResolvedValue(palletData);
+      palletGenerationService.setCurrentPallet.mockResolvedValue({ success: true });
       
       const response = await request(app)
         .post('/api/v1/pallets')
@@ -54,29 +61,30 @@ describe.skip('Pallets Routes Integration', () => {
         })
         .expect(201);
       
-      expect(response.body).toEqual({
-        success: true,
-        data: palletData
-      });
+      expect(response.body.success).toBe(true);
+      expect(response.body.message).toBe('Pallet created successfully');
+      expect(response.body.data).toMatchObject(palletData);
+      expect(response.body.data.activated).toBeDefined();
       
-      expect(palletGenerationService.createManualPallet).toHaveBeenCalledWith(1, {
+      expect(palletGenerationService.createManualPallet).toHaveBeenCalledWith(
+        expect.any(Number),
+        expect.objectContaining({
         capacity: 25,
         createdBy: 'test-user'
-      });
+        })
+      );
     });
 
     test('should trigger automatic pallet generation', async () => {
-      const activeMOs = [
-        {
-          id: 1,
-          order_number: 'MO-001',
-          panel_type: '72_CELL',
-          completed_quantity: 25
-        }
-      ];
+      const palletData = {
+        palletId: 1,
+        palletNumber: 'P2024120110001',
+        moId: 1,
+        status: 'OPEN'
+      };
       
-      palletGenerationService.getActiveManufacturingOrders.mockResolvedValue(activeMOs);
-      palletGenerationService.processManufacturingOrderForPalletGeneration.mockResolvedValue();
+      palletGenerationService.createAutomaticPallet.mockResolvedValue(palletData);
+      palletGenerationService.setCurrentPallet.mockResolvedValue({ success: true });
       
       const response = await request(app)
         .post('/api/v1/pallets')
@@ -86,13 +94,12 @@ describe.skip('Pallets Routes Integration', () => {
         })
         .expect(201);
       
-      expect(response.body).toEqual({
-        success: true,
-        data: {
-          message: 'Automatic pallet generation triggered',
+      expect(response.body.success).toBe(true);
+      expect(response.body.message).toBe('Pallet created successfully');
+      expect(response.body.data).toMatchObject(palletData);
+      expect(palletGenerationService.createAutomaticPallet).toHaveBeenCalledWith({
           moId: 1,
-          status: 'PROCESSING'
-        }
+        createdBy: 'test-user'
       });
     });
 
@@ -104,11 +111,8 @@ describe.skip('Pallets Routes Integration', () => {
         })
         .expect(400);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Missing required field: moId',
-        code: 'MISSING_MO_ID'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Manufacturing order ID is required');
     });
 
     test('should return 400 for invalid moId', async () => {
@@ -120,15 +124,13 @@ describe.skip('Pallets Routes Integration', () => {
         })
         .expect(400);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Invalid moId: must be a number',
-        code: 'INVALID_MO_ID'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toContain('Capacity is required');
     });
 
     test('should return 404 for non-existent MO', async () => {
-      palletGenerationService.getActiveManufacturingOrders.mockResolvedValue([]);
+      const error = new Error('Manufacturing order not found');
+      palletGenerationService.createAutomaticPallet.mockRejectedValue(error);
       
       const response = await request(app)
         .post('/api/v1/pallets')
@@ -138,11 +140,8 @@ describe.skip('Pallets Routes Integration', () => {
         })
         .expect(404);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Manufacturing order not found or not active',
-        code: 'MO_NOT_FOUND'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Manufacturing order not found');
     });
   });
 
@@ -178,12 +177,8 @@ describe.skip('Pallets Routes Integration', () => {
         .post('/api/v1/pallets/generate-automatic')
         .expect(500);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Failed to trigger automatic pallet generation',
-        code: 'AUTOMATIC_GENERATION_FAILED',
-        details: 'Generation failed'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Failed to trigger automatic pallet generation');
     });
   });
 
@@ -236,11 +231,8 @@ describe.skip('Pallets Routes Integration', () => {
         .get('/api/v1/pallets/invalid/data')
         .expect(400);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Invalid pallet ID: must be a number',
-        code: 'INVALID_PALLET_ID'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Invalid pallet ID');
     });
 
     test('should handle data compilation errors', async () => {
@@ -251,12 +243,8 @@ describe.skip('Pallets Routes Integration', () => {
         .get('/api/v1/pallets/1/data')
         .expect(500);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Failed to compile pallet data',
-        code: 'PALLET_DATA_COMPILATION_FAILED',
-        details: 'Data compilation failed'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Data compilation failed');
     });
   });
 
@@ -293,11 +281,8 @@ describe.skip('Pallets Routes Integration', () => {
         .get('/api/v1/pallets/999/summary')
         .expect(404);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Pallet not found',
-        code: 'PALLET_NOT_FOUND'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Pallet not found');
     });
   });
 
@@ -337,45 +322,40 @@ describe.skip('Pallets Routes Integration', () => {
         .send({ options: {} })
         .expect(500);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Failed to generate pallet sheet',
-        code: 'PALLET_SHEET_GENERATION_FAILED',
-        details: 'Sheet generation failed'
-      });
+      expect(response.body.success).toBe(false);
+      // Controller uses error.message if available, otherwise falls back to 'Failed to generate pallet sheet'
+      expect(response.body.message).toBe('Sheet generation failed');
     });
   });
 
-  describe('GET /api/v1/pallets/:palletId/sheet/download', () => {
+  describe('GET /api/v1/pallets/:palletId/sheet', () => {
     test('should download generated sheet successfully', async () => {
-      const mockSheetInfo = {
+      const mockResult = {
         palletId: 1,
         palletNumber: 'P2024120110001',
-        pdfPath: '/path/to/pallet-sheet.pdf'
+        pdfPath: '/tmp/pallet-P2024120110001-sheet.pdf'
       };
       
-      palletSheetService.getGeneratedSheetInfo.mockReturnValue(mockSheetInfo);
+      palletSheetService.generatePalletSheet.mockResolvedValue(mockResult);
       
       const response = await request(app)
-        .get('/api/v1/pallets/1/sheet/download')
+        .get('/api/v1/pallets/1/sheet')
         .expect(200);
       
       expect(response.headers['content-type']).toBe('application/pdf');
-      expect(response.headers['content-disposition']).toContain('pallet-sheet-P2024120110001.pdf');
+      expect(response.headers['content-disposition']).toContain('pallet-P2024120110001-sheet.pdf');
     });
 
     test('should return 404 for non-existent sheet', async () => {
-      palletSheetService.getGeneratedSheetInfo.mockReturnValue(null);
+      const error = new Error('Pallet sheet not found');
+      palletSheetService.generatePalletSheet.mockRejectedValue(error);
       
       const response = await request(app)
-        .get('/api/v1/pallets/1/sheet/download')
+        .get('/api/v1/pallets/1/sheet')
         .expect(404);
       
-      expect(response.body).toEqual({
-        success: false,
-        error: 'Pallet sheet not found. Generate the sheet first.',
-        code: 'SHEET_NOT_FOUND'
-      });
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe('Pallet sheet not found');
     });
   });
 
@@ -391,6 +371,7 @@ describe.skip('Pallets Routes Integration', () => {
       };
       
       palletGenerationService.createManualPallet.mockResolvedValue(palletData);
+      palletGenerationService.setCurrentPallet.mockResolvedValue({ success: true });
       
       const createResponse = await request(app)
         .post('/api/v1/pallets')
@@ -427,12 +408,9 @@ describe.skip('Pallets Routes Integration', () => {
       
       // Step 3: Generate sheet
       const mockSheetResult = {
-        success: true,
         palletId: 1,
         palletNumber: 'P2024120110001',
-        pdfPath: '/path/to/sheet.pdf',
-        fileSize: 1024,
-        downloadUrl: '/api/v1/pallets/1/sheet/download'
+        pdfPath: '/tmp/pallet-P2024120110001-sheet.pdf'
       };
       
       palletSheetService.generatePalletSheet.mockResolvedValue(mockSheetResult);
@@ -445,16 +423,9 @@ describe.skip('Pallets Routes Integration', () => {
       expect(sheetResponse.body.success).toBe(true);
       
       // Step 4: Download sheet
-      const mockSheetInfo = {
-        palletId: 1,
-        palletNumber: 'P2024120110001',
-        pdfPath: '/path/to/sheet.pdf'
-      };
-      
-      palletSheetService.getGeneratedSheetInfo.mockReturnValue(mockSheetInfo);
-      
+      // fs/promises is already mocked at module level
       const downloadResponse = await request(app)
-        .get('/api/v1/pallets/1/sheet/download')
+        .get('/api/v1/pallets/1/sheet')
         .expect(200);
       
       expect(downloadResponse.headers['content-type']).toBe('application/pdf');
@@ -472,12 +443,13 @@ describe.skip('Pallets Routes Integration', () => {
         .post('/api/v1/pallets')
         .send({
           moId: 1,
-          manual: true
+          manual: true,
+          capacity: 25
         })
         .expect(500);
       
       expect(response.body.success).toBe(false);
-      expect(response.body.code).toBe('PALLET_CREATION_FAILED');
+      expect(response.body.message).toBe('Service not initialized');
     });
 
     test('should handle database connection errors', async () => {
@@ -490,7 +462,7 @@ describe.skip('Pallets Routes Integration', () => {
         .expect(500);
       
       expect(response.body.success).toBe(false);
-      expect(response.body.code).toBe('PALLET_DATA_COMPILATION_FAILED');
+      expect(response.body.message).toBe('Database connection failed');
     });
 
     test('should handle file system errors', async () => {
@@ -504,7 +476,7 @@ describe.skip('Pallets Routes Integration', () => {
         .expect(500);
       
       expect(response.body.success).toBe(false);
-      expect(response.body.code).toBe('PALLET_SHEET_GENERATION_FAILED');
+      expect(response.body.message).toContain('File system error');
     });
   });
 
@@ -517,7 +489,8 @@ describe.skip('Pallets Routes Integration', () => {
           .get(`/api/v1/pallets/${invalidId}/data`)
           .expect(400);
         
-        expect(response.body.code).toBe('INVALID_PALLET_ID');
+        expect(response.body.success).toBe(false);
+        expect(response.body.message).toBe('Invalid pallet ID');
       }
     });
 
@@ -526,7 +499,7 @@ describe.skip('Pallets Routes Integration', () => {
       
       for (const validId of validIds) {
         palletDataService.compilePalletData.mockResolvedValue({
-          palletInfo: { id: parseInt(validId) }
+          palletInfo: { id: Number(validId) }
         });
         
         await request(app)

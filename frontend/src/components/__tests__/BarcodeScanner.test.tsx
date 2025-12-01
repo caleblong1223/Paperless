@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import BarcodeScanner from '../BarcodeScanner';
 import barcodeScanningService from '../../services/barcodeScanningService';
@@ -34,6 +34,20 @@ jest.mock('html5-qrcode', () => ({
     start: jest.fn().mockResolvedValue(undefined),
     stop: jest.fn().mockResolvedValue(undefined),
   })),
+}));
+
+// Mock Tesseract.js to prevent worker initialization errors in Node.js
+jest.mock('tesseract.js', () => ({
+  createWorker: jest.fn().mockResolvedValue({
+    load: jest.fn().mockResolvedValue(undefined),
+    loadLanguage: jest.fn().mockResolvedValue(undefined),
+    initialize: jest.fn().mockResolvedValue(undefined),
+    setParameters: jest.fn().mockResolvedValue(undefined),
+    recognize: jest.fn().mockResolvedValue({
+      data: { text: '' }
+    }),
+    terminate: jest.fn().mockResolvedValue(undefined),
+  }),
 }));
 
 // Mock ResizeObserver
@@ -68,6 +82,26 @@ describe('BarcodeScanner', () => {
   const mockOnScanError = jest.fn();
   const mockOnManualEntry = jest.fn();
 
+  // Helper to render component and wait for async initialization
+  const renderComponent = async (props = {}) => {
+    let component;
+    await act(async () => {
+      component = render(
+        <BarcodeScanner
+          onScanSuccess={mockOnScanSuccess}
+          onScanError={mockOnScanError}
+          onManualEntry={mockOnManualEntry}
+          {...props}
+        />
+      );
+    });
+    // Wait for camera enumeration to complete
+    await waitFor(() => {
+      expect(screen.queryByText('Camera Selection')).toBeInTheDocument();
+    }, { timeout: 3000 });
+    return component;
+  };
+
   beforeEach(() => {
     jest.clearAllMocks();
     (barcodeScanningService.validateBarcodeFormat as jest.Mock).mockReturnValue({
@@ -77,41 +111,23 @@ describe('BarcodeScanner', () => {
   });
 
   describe('Rendering', () => {
-    it('should render camera selection section', () => {
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+    it('should render camera selection section', async () => {
+      await renderComponent();
 
       expect(screen.getByText('Camera Selection')).toBeInTheDocument();
       expect(screen.getByLabelText('Select Camera')).toBeInTheDocument();
     });
 
-    it('should render video container', () => {
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+    it('should render video container', async () => {
+      await renderComponent();
 
       expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
       // Button text is "Start Camera" or "Request Camera Access"
       expect(screen.getByRole('button', { name: /start camera|request camera access/i })).toBeInTheDocument();
     });
 
-    it('should render manual entry section', () => {
-      const { container } = render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+    it('should render manual entry section', async () => {
+      const { container } = await renderComponent();
 
       // Switch to manual mode first
       const manualButton = screen.getByText('Manual');
@@ -126,13 +142,7 @@ describe('BarcodeScanner', () => {
 
   describe('Camera Selection', () => {
     it('should populate camera options', async () => {
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         const cameraSelect = screen.getByLabelText('Select Camera');
@@ -147,13 +157,7 @@ describe('BarcodeScanner', () => {
     it('should handle camera selection change', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByLabelText('Select Camera')).toBeInTheDocument();
@@ -170,13 +174,7 @@ describe('BarcodeScanner', () => {
     it('should start scanning when start button is clicked', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for camera to be initialized and button to appear
       await waitFor(() => {
@@ -195,13 +193,7 @@ describe('BarcodeScanner', () => {
     it('should stop scanning when stop button is clicked', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for start button
       await waitFor(() => {
@@ -229,13 +221,7 @@ describe('BarcodeScanner', () => {
     it('should handle successful barcode scan', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for start button
       await waitFor(() => {
@@ -269,13 +255,7 @@ describe('BarcodeScanner', () => {
         error: 'Invalid barcode format',
       });
 
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for start button
       await waitFor(() => {
@@ -306,13 +286,7 @@ describe('BarcodeScanner', () => {
     it('should handle valid manual barcode entry', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode first
       const manualButton = screen.getByText('Manual');
@@ -343,13 +317,7 @@ describe('BarcodeScanner', () => {
         error: 'Invalid barcode format. Expected: CRSYYFBPP#####',
       });
 
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode first
       const manualButton = screen.getByText('Manual');
@@ -376,13 +344,7 @@ describe('BarcodeScanner', () => {
     it('should handle Enter key press for manual entry', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode first
       const manualButton = screen.getByText('Manual');
@@ -404,13 +366,7 @@ describe('BarcodeScanner', () => {
     });
 
     it('should disable submit button when input is empty', async () => {
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode first
       const manualButton = screen.getByText('Manual');
@@ -428,13 +384,7 @@ describe('BarcodeScanner', () => {
     it('should enable submit button when input has content', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode first
       const manualButton = screen.getByText('Manual');
@@ -463,13 +413,7 @@ describe('BarcodeScanner', () => {
         error: 'Custom error message',
       });
 
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode first
       const manualButton = screen.getByText('Manual');
@@ -495,13 +439,7 @@ describe('BarcodeScanner', () => {
       // Mock camera enumeration failure
       mockEnumerateDevices.mockRejectedValueOnce(new Error('Camera access denied'));
 
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for error message to appear
       await waitFor(() => {
@@ -518,13 +456,7 @@ describe('BarcodeScanner', () => {
 
   describe('Accessibility', () => {
     it('should have proper labels and roles', async () => {
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for camera selection to appear
       await waitFor(() => {
@@ -546,13 +478,7 @@ describe('BarcodeScanner', () => {
     it('should disable camera selection during scanning', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for start button
       await waitFor(() => {
@@ -571,26 +497,15 @@ describe('BarcodeScanner', () => {
   });
 
   describe('Component Lifecycle', () => {
-    it('should initialize audio feedback service on mount', () => {
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+    it('should initialize audio feedback service on mount', async () => {
+      await renderComponent();
 
       expect(audioFeedbackService.initialize).toHaveBeenCalled();
     });
 
-    it('should dispose audio feedback service on unmount', () => {
-      const { unmount } = render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+    it('should dispose audio feedback service on unmount', async () => {
+      const component = await renderComponent();
+      const { unmount } = component!;
 
       unmount();
 
@@ -599,15 +514,9 @@ describe('BarcodeScanner', () => {
   });
 
   describe('Custom Class Name', () => {
-    it('should apply custom className', () => {
-      const { container } = render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-          className="custom-class"
-        />
-      );
+    it('should apply custom className', async () => {
+      const component = await renderComponent({ className: 'custom-class' });
+      const { container } = component!;
 
       expect(container.firstChild).toHaveClass('custom-class');
     });

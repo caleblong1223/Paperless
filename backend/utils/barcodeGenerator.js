@@ -3,8 +3,9 @@
 
 import { 
   BARCODE_CONFIG, 
+  parseBarcode,
   validateBarcodeComponents,
-  processBarcodeComplete 
+  determineLineAssignment
 } from './barcodeProcessor.js';
 
 /**
@@ -38,27 +39,22 @@ export class BarcodeGenerator {
       factoryCode = 'CRS',
       productionYear = new Date().getFullYear().toString().slice(-2),
       panelType = null,
+      frameType = null,
+      backsheetType = null,
       constructionType = null,
       sequence = null,
-      ensureUnique = true,
-      moId = null,
-      lineAssignment = null
+      ensureUnique = true
     } = options;
 
     try {
-      // Determine panel type if not specified
       const selectedPanelType = panelType || this._selectRandomPanelType();
-      
-      // Determine construction type if not specified
-      const selectedConstruction = constructionType || this._selectRandomConstruction(selectedPanelType);
-      
-      // Generate sequence number
+      const selectedFrame = frameType || this._selectFrameType(selectedPanelType);
+      const normalizedBacksheetPreference = this._normalizeBacksheetInput(backsheetType || constructionType);
+      const selectedBacksheet = normalizedBacksheetPreference || this._selectBacksheetType(selectedPanelType);
       const sequenceNumber = sequence || this._generateSequenceNumber();
       
-      // Build barcode in CRSYYFBPP##### format
-      const barcodeFormat = `CRS${productionYear}${selectedConstruction}T${selectedPanelType}${sequenceNumber.toString().padStart(5, '0')}`;
+      const barcodeFormat = `${factoryCode}${productionYear}${selectedFrame}${selectedBacksheet}${selectedPanelType}${sequenceNumber.toString().padStart(5, '0')}`;
 
-      // Ensure uniqueness if requested
       if (ensureUnique && this.generatedBarcodes.has(barcodeFormat)) {
         return this.generateBarcode({
           ...options,
@@ -66,34 +62,36 @@ export class BarcodeGenerator {
         });
       }
 
-      // Validate generated barcode
-      const processResult = processBarcodeComplete(barcodeFormat);
-      const validation = { isValid: processResult.success, errors: processResult.error };
+      const parsedComponents = parseBarcode(barcodeFormat);
+      const validation = validateBarcodeComponents(parsedComponents);
+
       if (!validation.isValid) {
         throw new BarcodeGenerationError(
           'Generated invalid barcode',
           'GENERATION_FAILED',
-          { barcode: barcodeFormat, errors: processResult.error }
+          { barcode: barcodeFormat, errors: validation.errors }
         );
       }
 
-      // Track generated barcode
       if (ensureUnique) {
         this.generatedBarcodes.add(barcodeFormat);
       }
 
-      // Get full processing result
-      const fullProcessResult = processBarcodeComplete(barcodeFormat);
+      const lineAssignment = determineLineAssignment(parsedComponents.panelType);
+      const processingSnapshot = this._buildProcessingSnapshot(parsedComponents, validation, lineAssignment);
+
       return {
         barcode: barcodeFormat,
         components: {
           factoryCode,
           productionYear,
-          constructionType: selectedConstruction,
+          frameType: selectedFrame,
+          backsheetType: selectedBacksheet,
+          constructionType: this._mapBacksheetToConstruction(selectedBacksheet),
           panelType: selectedPanelType,
           sequenceNumber
         },
-        processing: fullProcessResult,
+        processing: processingSnapshot,
         generatedAt: new Date().toISOString()
       };
 
@@ -108,6 +106,31 @@ export class BarcodeGenerator {
         { originalError: error.message, options }
       );
     }
+  }
+
+  _mapBacksheetToConstruction(code) {
+    if (!code) {
+      return 'monofacial';
+    }
+    return code.toUpperCase() === 'T' ? 'bifacial' : 'monofacial';
+  }
+
+  _buildProcessingSnapshot(parsedComponents, validation, lineAssignment) {
+    return {
+      success: validation.isValid,
+      barcode: parsedComponents.raw,
+      components: parsedComponents,
+      validation,
+      result: {
+        panelSpecs: {
+          panelType: parsedComponents.panelType,
+          constructionType: this._mapBacksheetToConstruction(parsedComponents.backsheetType),
+          frameType: parsedComponents.frameType,
+          backsheetType: parsedComponents.backsheetType
+        },
+        lineAssignment
+      }
+    };
   }
 
   /**
@@ -160,6 +183,8 @@ export class BarcodeGenerator {
       factoryCode = 'CRS',
       productionYear = new Date().getFullYear().toString().slice(-2),
       panelType = null,
+      frameType = null,
+      backsheetType = null,
       constructionType = null,
       startSequence = null,
       reserveExtra = 0.1 // Reserve 10% extra for potential rework
@@ -183,13 +208,16 @@ export class BarcodeGenerator {
       
       // Determine panel specifications
       const selectedPanelType = panelType || this._selectRandomPanelType();
-      const selectedConstruction = constructionType || this._selectRandomConstruction(selectedPanelType);
+      const selectedFrame = frameType || this._selectFrameType(selectedPanelType);
+      const normalizedBacksheetPreference = this._normalizeBacksheetInput(backsheetType || constructionType);
+      const selectedBacksheet = normalizedBacksheetPreference || this._selectBacksheetType(selectedPanelType);
 
       // Generate range template
       const template = this._createBarcodeTemplate({
         factoryCode,
         productionYear,
-        constructionType: selectedConstruction,
+        frameType: selectedFrame,
+        backsheetType: selectedBacksheet,
         panelType: selectedPanelType
       });
 
@@ -206,7 +234,9 @@ export class BarcodeGenerator {
           factoryCode,
           productionYear,
           panelType: selectedPanelType,
-          constructionType: selectedConstruction
+          frameType: selectedFrame,
+          backsheetType: selectedBacksheet,
+          constructionType: this._mapBacksheetToConstruction(selectedBacksheet)
         },
         sampleBarcodes: [],
         createdAt: new Date().toISOString()
@@ -218,12 +248,15 @@ export class BarcodeGenerator {
       for (const index of sampleIndices) {
         const sequence = startSeq + index;
         const sampleBarcode = template.replace('#####', sequence.toString().padStart(5, '0'));
+        const parsed = parseBarcode(sampleBarcode);
+        const validation = validateBarcodeComponents(parsed);
+        const lineInfo = determineLineAssignment(parsed.panelType);
         
         range.sampleBarcodes.push({
           position: index + 1,
           sequence,
           barcode: sampleBarcode,
-          processing: processBarcodeComplete(sampleBarcode)
+          processing: this._buildProcessingSnapshot(parsed, validation, lineInfo)
         });
       }
 
@@ -270,13 +303,17 @@ export class BarcodeGenerator {
     const sequence = range.startSequence + position - 1;
     const barcode = range.template.replace('#####', sequence.toString().padStart(5, '0'));
 
+    const parsed = parseBarcode(barcode);
+    const validation = validateBarcodeComponents(parsed);
+    const lineAssignment = determineLineAssignment(parsed.panelType);
+
     return {
       moId,
       position,
       sequence,
       barcode,
       isReserve: position > range.targetQuantity,
-      processing: processBarcodeComplete(barcode),
+      processing: this._buildProcessingSnapshot(parsed, validation, lineAssignment),
       generatedAt: new Date().toISOString()
     };
   }
@@ -300,17 +337,19 @@ export class BarcodeGenerator {
     };
 
     try {
-      // Generate samples for each panel type and construction
+      // Generate samples for each panel type and construction/backsheet combination
+      const constructionCodes = this._getBacksheetCodes();
       for (const panelType of BARCODE_CONFIG.VALID_PANEL_TYPES) {
-        for (const construction of BARCODE_CONFIG.VALID_FACTORY_CODES) {
+        for (const backsheet of constructionCodes) {
           const barcodeResult = this.generateBarcodes(samplesPerType, {
             panelType,
-            constructionType: construction.code
+            backsheetType: backsheet
           });
           
           dataset.valid.push({
             panelType,
-            constructionType: construction.code,
+            backsheetType: backsheet,
+            constructionType: this._mapBacksheetToConstruction(backsheet),
             samples: barcodeResult.barcodes
           });
         }
@@ -318,12 +357,18 @@ export class BarcodeGenerator {
 
       // Generate edge cases
       if (includeEdgeCases) {
+        try {
         dataset.edgeCases = [
-          this.generateBarcode({ sequence: 1 }), // First possible sequence
-          this.generateBarcode({ sequence: 99999 }), // Last possible sequence
-          this.generateBarcode({ productionYear: '00' }), // Year 2000
-          this.generateBarcode({ productionYear: '99' }), // Year 2099
+            this.generateBarcode({ sequence: 1, frameType: 'W', backsheetType: 'W' }), // First possible sequence
+            this.generateBarcode({ sequence: 99999, frameType: 'W', backsheetType: 'W' }), // Last possible sequence
+            this.generateBarcode({ productionYear: '24', frameType: 'W', backsheetType: 'W' }), // Current year format
+            this.generateBarcode({ productionYear: '25', frameType: 'W', backsheetType: 'W' }), // Next year format
         ];
+        } catch (edgeError) {
+          // If edge cases fail, continue without them
+          console.warn('Failed to generate some edge cases:', edgeError.message);
+          dataset.edgeCases = [];
+        }
       }
 
       // Generate MO ranges
@@ -350,9 +395,9 @@ export class BarcodeGenerator {
 
     } catch (error) {
       throw new BarcodeGenerationError(
-        'Test dataset generation failed',
+        `Test dataset generation failed: ${error.message}`,
         'DATASET_ERROR',
-        { originalError: error.message }
+        { originalError: error.message, stack: error.stack }
       );
     }
   }
@@ -360,11 +405,11 @@ export class BarcodeGenerator {
   /**
    * Validate MO barcode template
    */
-  validateMOTemplate(template, moSpecifications) {
-    const { panelType, constructionType, expectedQuantity } = moSpecifications;
+  validateMOTemplate(template, moSpecifications = {}) {
+    const { panelType, backsheetType, constructionType, expectedQuantity } = moSpecifications;
+    const errors = [];
     
     try {
-      // Basic template format validation
       if (!template.includes('#####')) {
         throw new BarcodeGenerationError(
           'Template must include ##### for sequence number',
@@ -372,30 +417,38 @@ export class BarcodeGenerator {
         );
       }
 
-      // Generate sample barcode from template
       const sampleBarcode = template.replace('#####', '00001');
-      const processResult = processBarcodeComplete(sampleBarcode);
-      const validation = { isValid: processResult.success, errors: processResult.error };
+      const parsed = parseBarcode(sampleBarcode);
+      const validation = validateBarcodeComponents(parsed);
       
-      if (!processResult.success) {
+      if (!validation.isValid) {
         throw new BarcodeGenerationError(
           'Template generates invalid barcodes',
           'INVALID_TEMPLATE',
-          processResult.error
+          validation.errors
         );
       }
 
-      // Check sequence capacity
+      if (panelType && parsed.panelType !== panelType) {
+        errors.push(`Panel type mismatch: template produces ${parsed.panelType}, expected ${panelType}`);
+      }
+
+      const normalizedBacksheet = this._normalizeBacksheetInput(backsheetType || constructionType);
+      if (normalizedBacksheet && parsed.backsheetType !== normalizedBacksheet) {
+        errors.push(`Backsheet type mismatch: template uses ${parsed.backsheetType}, expected ${normalizedBacksheet}`);
+      }
+
       const maxSequence = 99999;
-      if (expectedQuantity > maxSequence) {
+      if (expectedQuantity && expectedQuantity > maxSequence) {
         errors.push(`Expected quantity ${expectedQuantity} exceeds maximum sequence capacity ${maxSequence}`);
       }
 
       return {
         template,
-        isValid: true,
+        isValid: errors.length === 0,
         errors,
         sampleBarcode,
+        validation,
         capacity: {
           maxCapacity: maxSequence
         },
@@ -425,9 +478,9 @@ export class BarcodeGenerator {
       availableRanges: Array.from(this.moRanges.keys()),
       generationCapacity: {
         maxSequence: 99999,
-        factoryCodes: BARCODE_CONFIG.VALID_FACTORY_CODES,
         panelTypes: BARCODE_CONFIG.VALID_PANEL_TYPES,
-        constructionTypes: BARCODE_CONFIG.VALID_FACTORY_CODES.map(c => c.code)
+        frameTypes: this._getFrameCodes(),
+        backsheetTypes: this._getBacksheetCodes()
       },
       timestamp: new Date().toISOString()
     };
@@ -444,199 +497,6 @@ export class BarcodeGenerator {
       success: true,
       message: 'Generation cache cleared',
       clearedAt: new Date().toISOString()
-    };
-  }
-
-  /**
-   * Generate barcode from specific position in MO range
-   */
-  generateFromMORange(moId, position) {
-    try {
-      const moRange = this.moRanges.get(moId);
-      if (!moRange) {
-        throw new BarcodeGenerationError(
-          'MO range not found',
-          'MO_RANGE_NOT_FOUND',
-          { moId }
-        );
-      }
-
-      if (position < 1 || position > moRange.totalQuantity) {
-        throw new BarcodeGenerationError(
-          'Invalid position in MO range',
-          'INVALID_POSITION',
-          { position, rangeSize: moRange.totalQuantity }
-        );
-      }
-
-      const sequence = moRange.startSequence + position - 1;
-      const barcode = moRange.template.replace('#####', sequence.toString().padStart(5, '0'));
-      
-      return {
-        barcode,
-        position,
-        moId,
-        sequence,
-        metadata: moRange.specifications,
-        processing: processBarcodeComplete(barcode)
-      };
-
-    } catch (error) {
-      throw new BarcodeGenerationError(
-        'Failed to generate barcode from MO range',
-        'MO_RANGE_ACCESS_FAILED',
-        { moId, position, originalError: error.message }
-      );
-    }
-  }
-
-  /**
-   * Validate MO barcode template
-   */
-  validateMOTemplate(template, specifications = {}) {
-    try {
-      const errors = [];
-      const warnings = [];
-
-      // Validate required fields
-      if (!template.panelType) {
-        errors.push('Panel type is required');
-      } else if (!['36', '40', '60', '72', '144'].includes(template.panelType)) {
-        errors.push('Invalid panel type');
-      }
-
-      if (!template.targetQuantity || template.targetQuantity < 1) {
-        errors.push('Target quantity must be at least 1');
-      }
-
-      if (template.targetQuantity > 10000) {
-        warnings.push('Large target quantity may impact performance');
-      }
-
-      // Validate panel type consistency with line assignment
-      if (template.panelType && template.lineAssignment) {
-        const expectedLine = this._determineLineAssignment(template.panelType);
-        if (template.lineAssignment !== expectedLine) {
-          warnings.push(`Panel type ${template.panelType} typically goes to ${expectedLine}, not ${template.lineAssignment}`);
-        }
-      }
-
-      // Validate sequence range
-      if (template.startSequence && template.endSequence) {
-        if (template.startSequence >= template.endSequence) {
-          errors.push('Start sequence must be less than end sequence');
-        }
-        
-        const rangeSize = template.endSequence - template.startSequence + 1;
-        if (rangeSize !== template.targetQuantity) {
-          warnings.push(`Sequence range (${rangeSize}) doesn't match target quantity (${template.targetQuantity})`);
-        }
-      }
-
-      const isValid = errors.length === 0;
-      
-      return {
-        isValid,
-        errors,
-        warnings,
-        template,
-        specifications,
-        validatedAt: new Date().toISOString()
-      };
-
-    } catch (error) {
-      return {
-        isValid: false,
-        errors: ['Template validation failed: ' + error.message],
-        warnings: [],
-        template,
-        specifications,
-        validatedAt: new Date().toISOString()
-      };
-    }
-  }
-
-  /**
-   * Get comprehensive test dataset
-   */
-  generateTestDataset(options = {}) {
-    const {
-      samplesPerType = 5,
-      includeEdgeCases = true,
-      includeInvalid = false
-    } = options;
-
-    const dataset = {
-      valid: {},
-      edgeCases: [],
-      invalid: [],
-      metadata: {
-        generatedAt: new Date().toISOString(),
-        options
-      }
-    };
-
-    // Generate samples for each panel type
-    const panelTypes = ['36', '40', '60', '72', '144'];
-    
-    for (const panelType of panelTypes) {
-      dataset.valid[panelType] = this.generateBarcodes(samplesPerType, { 
-        panelType,
-        ensureUnique: true
-      });
-    }
-
-    // Generate edge cases
-    if (includeEdgeCases) {
-      dataset.edgeCases = [
-        this.generateBarcode({ panelType: '36', sequence: 1 }),
-        this.generateBarcode({ panelType: '144', sequence: 99999 }),
-        this.generateBarcode({ productionYear: '20' }),
-        this.generateBarcode({ productionYear: '99' })
-      ];
-    }
-
-    // Generate invalid examples for testing
-    if (includeInvalid) {
-      dataset.invalid = [
-        { barcode: 'INVALID123', reason: 'Invalid format' },
-        { barcode: 'CRS15YBPP00001', reason: 'Invalid year' },
-        { barcode: 'CRS24XBPP00001', reason: 'Invalid construction type' },
-        { barcode: 'CRS24YBPP0001', reason: 'Too short' },
-        { barcode: 'CRS24YBPP000001', reason: 'Too long' }
-      ];
-    }
-
-    return dataset;
-  }
-
-  /**
-   * Get generation statistics
-   */
-  getStatistics() {
-    const totalGenerated = this.generatedBarcodes.size;
-    const totalMORanges = this.moRanges.size;
-    
-    // Calculate success rates
-    const successRate = totalGenerated > 0 ? 100 : 0;
-    
-    // Panel type distribution
-    const panelTypeCounts = {};
-    for (const barcode of this.generatedBarcodes) {
-      const panelType = barcode.substring(6, 8);
-      panelTypeCounts[panelType] = (panelTypeCounts[panelType] || 0) + 1;
-    }
-
-    return {
-      totalGenerated,
-      totalMORanges,
-      successRate: `${successRate}%`,
-      panelTypeDistribution: panelTypeCounts,
-      cacheSize: {
-        barcodes: this.generatedBarcodes.size,
-        moRanges: this.moRanges.size
-      },
-      generatedAt: new Date().toISOString()
     };
   }
 
@@ -658,18 +518,56 @@ export class BarcodeGenerator {
     return types[Math.floor(Math.random() * types.length)];
   }
 
-  _selectRandomConstruction(panelType) {
-    // Bias construction type selection based on panel type
-    // For solar panels, we use factory codes as construction types
-    const constructions = BARCODE_CONFIG.VALID_FACTORY_CODES;
-    
-    if (panelType === '144') {
-      // 144-cell panels are more commonly bifacial (T)
-      return Math.random() < 0.7 ? 'T' : 'W';
-    } else {
-      // Other types are more commonly monofacial (W)
-      return Math.random() < 0.8 ? 'W' : 'T';
+  _getFrameCodes() {
+    if (Array.isArray(BARCODE_CONFIG.frameTypes)) {
+      return BARCODE_CONFIG.frameTypes.map(frame => frame.code);
     }
+    return BARCODE_CONFIG.VALID_FRAME_TYPES || ['W', 'B'];
+  }
+
+  _getBacksheetCodes() {
+    if (Array.isArray(BARCODE_CONFIG.backsheetTypes)) {
+      return BARCODE_CONFIG.backsheetTypes.map(type => type.code);
+    }
+    return BARCODE_CONFIG.VALID_BACKSHEET_TYPES || ['T', 'W', 'B'];
+  }
+
+  _selectFrameType() {
+    const frames = this._getFrameCodes();
+    return frames[Math.floor(Math.random() * frames.length)] || 'W';
+  }
+
+  _selectBacksheetType(panelType) {
+    const backsheets = this._getBacksheetCodes();
+    if (panelType === '144') {
+      return Math.random() < 0.7
+        ? 'T'
+        : backsheets.find(code => code !== 'T') || 'W';
+    }
+    return Math.random() < 0.8
+      ? 'W'
+      : backsheets.find(code => code !== 'W') || 'T';
+  }
+
+  _normalizeBacksheetInput(input) {
+    if (!input) {
+      return null;
+    }
+
+    const normalized = input.toString().trim().toUpperCase();
+    if (this._getBacksheetCodes().includes(normalized)) {
+      return normalized;
+    }
+
+    if (normalized.startsWith('BI')) {
+      return 'T';
+    }
+
+    if (normalized.startsWith('MONO')) {
+      return 'W';
+    }
+
+    return null;
   }
 
   _generateSequenceNumber() {
@@ -683,16 +581,12 @@ export class BarcodeGenerator {
   }
 
   _createBarcodeTemplate(specs) {
-    const { factoryCode, productionYear, constructionType, panelType } = specs;
+    const { factoryCode = 'CRS', productionYear, frameType, backsheetType, panelType } = specs;
     
-    // Format: CRSYYFBPP#####
-    // CRS: Company prefix (fixed)
-    // YY: Year (2 digits)
-    // F: Factory identifier (from constructionType)
-    // B: Batch indicator (default to 'T' for test)
-    // PP: Panel type (2 digits)
-    // #####: Sequence placeholder
-    return `CRS${productionYear}${constructionType}T${panelType}#####`;
+    const selectedFrame = frameType || this._selectFrameType(panelType);
+    const selectedBacksheet = backsheetType || this._selectBacksheetType(panelType);
+    
+    return `${factoryCode}${productionYear}${selectedFrame}${selectedBacksheet}${panelType}#####`;
   }
 }
 

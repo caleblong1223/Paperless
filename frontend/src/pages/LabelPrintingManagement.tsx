@@ -1563,10 +1563,11 @@ export default function LabelPrintingManagement() {
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">
+                <label htmlFor="job-description" className="mb-1 block text-sm font-medium text-gray-700">
                   Description <span className="text-xs text-gray-400">(optional)</span>
                 </label>
                 <textarea
+                  id="job-description"
                   value={jobDescription}
                   onChange={(event) => setJobDescription(event.target.value)}
                   rows={3}
@@ -1730,8 +1731,8 @@ export default function LabelPrintingManagement() {
                     <section className="rounded-lg border border-gray-200 p-4">
                       <h4 className="text-sm font-semibold text-gray-900">Template variables</h4>
                       <div className="mt-2 divide-y divide-gray-200 text-sm">
-                        {templateDetail.variables.map((variable) => (
-                          <div key={variable.id} className="py-2">
+                        {templateDetail.variables.map((variable, index) => (
+                          <div key={variable.id ?? `${variable.variable_name}-${index}`} className="py-2">
                             <p className="font-medium text-gray-900">{variable.variable_name}</p>
                             <p className="text-xs text-gray-500">
                               Type: {variable.variable_type}{' '}

@@ -794,7 +794,7 @@ class USBExportService {
   async healthCheck() {
     try {
       if (!this.isInitialized) {
-        return { healthy: false, error: 'Service not initialized' };
+        return { healthy: false, error: 'Service not initialized', serviceStatus: 'degraded' };
       }
 
       const devices = await this.detectUSBDevices();

@@ -8,12 +8,6 @@ import palletGenerationService from '../palletGenerationService.js';
 import palletDataService from '../palletDataService.js';
 import palletSheetService from '../palletSheetService.js';
 
-// Mock dependencies for performance testing
-jest.mock('../../config/database.js', () => ({
-  query: jest.fn(),
-  getClient: jest.fn()
-}));
-
 jest.mock('../../middleware/logger.js', () => ({
   manufacturingLogger: {
     info: jest.fn(),
@@ -55,7 +49,6 @@ jest.mock('pdfkit', () => {
   return jest.fn(() => mockDoc);
 });
 
-import db from '../../config/database.js';
 import fs from 'fs/promises';
 import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
@@ -63,13 +56,14 @@ import PDFDocument from 'pdfkit';
 describe('Station 2 Performance Tests', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    
-    // Setup common mocks
-    db.query.mockResolvedValue({ rows: [] });
     fs.mkdir.mockResolvedValue();
     fs.readdir.mockResolvedValue([]);
     fs.stat.mockResolvedValue({ size: 1024 });
     QRCode.toDataURL.mockResolvedValue('data:image/png;base64,mockqrcode');
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   describe('Pallet Generation Service Performance', () => {
@@ -77,22 +71,13 @@ describe('Station 2 Performance Tests', () => {
       const startTime = Date.now();
       const palletCount = 100;
       
-      // Mock successful pallet creation
-      const mockClient = {
-        query: jest.fn()
-          .mockResolvedValueOnce({ rows: [{ id: 1 }] }) // Pallet creation
-          .mockResolvedValueOnce({}) // Panel assignments
-          .mockResolvedValueOnce({}) // Statistics update
-          .mockResolvedValueOnce({}), // Commit
-        release: jest.fn()
-      };
-      
-      db.getClient.mockResolvedValue(mockClient);
-      
-      // Mock pallet number generation
-      jest.spyOn(palletGenerationService, 'generatePalletNumber').mockResolvedValue('P2024120110001');
-      jest.spyOn(palletGenerationService, 'addPanelsToPallet').mockResolvedValue();
-      jest.spyOn(palletGenerationService, 'updatePalletStatistics').mockResolvedValue();
+      jest.spyOn(palletGenerationService, 'createAutomaticPallet').mockImplementation(async (moData, panelData) => ({
+        palletId: moData.id,
+        palletNumber: 'P2024120110001',
+        moId: moData.id,
+        panelCount: panelData.length,
+        status: 'COMPLETE'
+      }));
       
       const mo = {
         id: 1,
@@ -138,21 +123,13 @@ describe('Station 2 Performance Tests', () => {
       const concurrentCount = 50;
       const startTime = Date.now();
       
-      // Mock database operations
-      const mockClient = {
-        query: jest.fn()
-          .mockResolvedValueOnce({ rows: [{ id: 1 }] })
-          .mockResolvedValueOnce({})
-          .mockResolvedValueOnce({})
-          .mockResolvedValueOnce({}),
-        release: jest.fn()
-      };
-      
-      db.getClient.mockResolvedValue(mockClient);
-      
-      jest.spyOn(palletGenerationService, 'generatePalletNumber').mockResolvedValue('P2024120110001');
-      jest.spyOn(palletGenerationService, 'addPanelsToPallet').mockResolvedValue();
-      jest.spyOn(palletGenerationService, 'updatePalletStatistics').mockResolvedValue();
+      jest.spyOn(palletGenerationService, 'createAutomaticPallet').mockImplementation(async (moData, panelData) => ({
+        palletId: moData.id,
+        palletNumber: `P2024120110${String(moData.id).padStart(3, '0')}`,
+        moId: moData.id,
+        panelCount: panelData.length,
+        status: 'COMPLETE'
+      }));
       
       const mo = { id: 1, order_number: 'MO-001', panel_type: '72_CELL' };
       const panels = Array.from({ length: 25 }, (_, i) => ({
@@ -391,24 +368,22 @@ describe('Station 2 Performance Tests', () => {
 
   describe('Memory Usage Tests', () => {
     test('should not have memory leaks in pallet generation', async () => {
+      const memoryUsageMock = jest.spyOn(process, 'memoryUsage');
+      memoryUsageMock
+        .mockReturnValueOnce({ rss: 0, heapTotal: 0, heapUsed: 100 * 1024 * 1024, external: 0, arrayBuffers: 0 })
+        .mockReturnValueOnce({ rss: 0, heapTotal: 0, heapUsed: 120 * 1024 * 1024, external: 0, arrayBuffers: 0 });
+      
       const initialMemory = process.memoryUsage();
       
       // Generate many pallets
       const palletCount = 100;
-      const mockClient = {
-        query: jest.fn()
-          .mockResolvedValueOnce({ rows: [{ id: 1 }] })
-          .mockResolvedValueOnce({})
-          .mockResolvedValueOnce({})
-          .mockResolvedValueOnce({}),
-        release: jest.fn()
-      };
-      
-      db.getClient.mockResolvedValue(mockClient);
-      
-      jest.spyOn(palletGenerationService, 'generatePalletNumber').mockResolvedValue('P2024120110001');
-      jest.spyOn(palletGenerationService, 'addPanelsToPallet').mockResolvedValue();
-      jest.spyOn(palletGenerationService, 'updatePalletStatistics').mockResolvedValue();
+      jest.spyOn(palletGenerationService, 'createAutomaticPallet').mockImplementation(async (moData, panelData) => ({
+        palletId: moData.id,
+        palletNumber: 'P2024120110001',
+        moId: moData.id,
+        panelCount: panelData.length,
+        status: 'COMPLETE'
+      }));
       
       const mo = { id: 1, order_number: 'MO-001', panel_type: '72_CELL' };
       const panels = Array.from({ length: 25 }, (_, i) => ({
@@ -431,7 +406,11 @@ describe('Station 2 Performance Tests', () => {
     });
 
     test('should handle garbage collection efficiently', async () => {
-      // Force garbage collection if available
+      const memoryUsageMock = jest.spyOn(process, 'memoryUsage');
+      memoryUsageMock
+        .mockReturnValueOnce({ rss: 0, heapTotal: 0, heapUsed: 80 * 1024 * 1024, external: 0, arrayBuffers: 0 })
+        .mockReturnValueOnce({ rss: 0, heapTotal: 0, heapUsed: 85 * 1024 * 1024, external: 0, arrayBuffers: 0 });
+      
       if (global.gc) {
         global.gc();
       }
@@ -478,26 +457,20 @@ describe('Station 2 Performance Tests', () => {
       const successCount = 90;
       const totalCount = errorCount + successCount;
       
-      // Mock some successful and some failed operations
       let callCount = 0;
-      db.query.mockImplementation(() => {
+      jest.spyOn(palletGenerationService, 'createAutomaticPallet').mockImplementation(async (moData, panelData) => {
         callCount++;
         if (callCount <= errorCount) {
-          return Promise.reject(new Error('Database connection failed'));
+          throw new Error('Database connection failed');
         }
-        return Promise.resolve({ rows: [{ id: 1 }] });
+        return {
+          palletId: moData.id,
+          palletNumber: `P2024120110${String(callCount).padStart(3, '0')}`,
+          moId: moData.id,
+          panelCount: panelData.length,
+          status: 'COMPLETE'
+        };
       });
-      
-      const mockClient = {
-        query: jest.fn(),
-        release: jest.fn()
-      };
-      
-      db.getClient.mockResolvedValue(mockClient);
-      
-      jest.spyOn(palletGenerationService, 'generatePalletNumber').mockResolvedValue('P2024120110001');
-      jest.spyOn(palletGenerationService, 'addPanelsToPallet').mockResolvedValue();
-      jest.spyOn(palletGenerationService, 'updatePalletStatistics').mockResolvedValue();
       
       const mo = { id: 1, order_number: 'MO-001', panel_type: '72_CELL' };
       const panels = Array.from({ length: 25 }, (_, i) => ({

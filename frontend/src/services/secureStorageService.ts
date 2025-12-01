@@ -648,7 +648,7 @@ export class SecureStorageService {
   }
 
   private async updateMetrics(): Promise<void> {
-    const inspections = await offlineDB.getInspectionsByStation('secure-storage');
+    const inspections = (await offlineDB.getInspectionsByStation('secure-storage')) || [];
     const secureRecords = inspections
       .filter(inspection => inspection.metadata?.secureStorage)
       .map(inspection => inspection.results as SecureRecord);

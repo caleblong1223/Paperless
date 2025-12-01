@@ -42,10 +42,10 @@ const mockOfflineState = {
     errorRate: 10
   },
   queueStatus: {
-    pending: 1,
+    pending: 0,
     processing: 0,
     completed: 8,
-    failed: 1,
+    failed: 0,
     conflicts: 0
   },
   lastSyncTime: new Date(),
@@ -117,6 +117,7 @@ describe('OfflineStatusIndicator', () => {
   it('should show critical errors', () => {
     const errorState = {
       ...mockOfflineState,
+      queueStatus: { ...mockOfflineState.queueStatus, pending: 0 },
       errors: [{
         id: 'error-1',
         type: 'sync',
@@ -136,6 +137,7 @@ describe('OfflineStatusIndicator', () => {
   it('should show warnings', () => {
     const warningState = {
       ...mockOfflineState,
+      queueStatus: { ...mockOfflineState.queueStatus, pending: 0 },
       warnings: [{
         id: 'warning-1',
         type: 'storage',
@@ -194,7 +196,7 @@ describe('OfflineStatusIndicator', () => {
     // Click to expand
     fireEvent.click(screen.getByText('▼'));
     
-    expect(screen.getByText('100%')).toBeInTheDocument();
+    expect(screen.getByText(/100\s*%/)).toBeInTheDocument();
   });
 
   it('should show error and warning counts', () => {
@@ -282,10 +284,10 @@ describe('OfflineStatusIndicator', () => {
 
   it('should position indicator correctly', () => {
     const { rerender } = render(<OfflineStatusIndicator position="top-left" />);
-    expect(screen.getByText('Online').closest('div')).toHaveClass('top-4', 'left-4');
+    expect(screen.getByTestId('offline-status-indicator')).toHaveClass('top-4', 'left-4');
 
     rerender(<OfflineStatusIndicator position="bottom-right" />);
-    expect(screen.getByText('Online').closest('div')).toHaveClass('bottom-4', 'right-4');
+    expect(screen.getByTestId('offline-status-indicator')).toHaveClass('bottom-4', 'right-4');
   });
 
   it('should format last sync time correctly', () => {

@@ -2,6 +2,29 @@
 // Comprehensive testing for barcode generation utilities
 
 import { jest } from '@jest/globals';
+
+// Mock database and cache dependencies before importing barcodeProcessor
+jest.mock('../../config/database.js', () => ({
+  databaseManager: {
+    query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
+    execute: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 })
+  }
+}));
+
+jest.mock('../performanceCache.js', () => ({
+  performanceCache: {
+    getBarcodeValidation: jest.fn().mockReturnValue(null),
+    setBarcodeValidation: jest.fn(),
+    warmUp: jest.fn().mockResolvedValue(undefined)
+  }
+}));
+
+jest.mock('../../services/metricsService.js', () => ({
+  metricsService: {
+    recordBarcodeEvent: jest.fn()
+  }
+}));
+
 import { 
   BarcodeGenerator, 
   BarcodeGenerationError,
@@ -26,7 +49,7 @@ describe('BarcodeGenerator Class', () => {
       const result = generator.generateBarcode();
 
       expect(result.barcode).toBeDefined();
-      expect(result.barcode).toMatch(/^CRS\d{2}[WT][346]\d{2}\d{5}$/);
+      expect(result.barcode).toMatch(/^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/);
       expect(result.components).toBeDefined();
       expect(result.processing.success).toBe(true);
       expect(result.generatedAt).toBeDefined();
@@ -37,25 +60,28 @@ describe('BarcodeGenerator Class', () => {
         factoryCode: 'CRS',
         productionYear: '24',
         panelType: '144',
-        constructionType: 'T',
+        frameType: 'W',
+        backsheetType: 'T',
         sequence: 12345
       };
 
       const result = generator.generateBarcode(options);
 
-      expect(result.barcode).toBe('CRS24T144412345');
+      expect(result.barcode).toBe('CRS24WT14412345');
       expect(result.components.factoryCode).toBe('CRS');
       expect(result.components.productionYear).toBe('24');
       expect(result.components.panelType).toBe('144');
-      expect(result.components.constructionType).toBe('T');
+      expect(result.components.frameType).toBe('W');
+      expect(result.components.backsheetType).toBe('T');
+      expect(result.components.constructionType).toBe('bifacial');
       expect(result.components.sequenceNumber).toBe(12345);
     });
 
     test('should ensure uniqueness when requested', () => {
       const options = { 
-        sequence: 1001,
         panelType: '36',
-        constructionType: 'W',
+        backsheetType: 'W',
+        frameType: 'W',
         ensureUnique: true 
       };
 
@@ -77,16 +103,16 @@ describe('BarcodeGenerator Class', () => {
       }
     });
 
-    test('should generate barcode for each construction type', () => {
-      const constructionTypes = ['W', 'T'];
+    test('should generate barcode for each backsheet type', () => {
+      const backsheetTypes = ['W', 'T', 'B'];
       
-      for (const constructionType of constructionTypes) {
-        const result = generator.generateBarcode({ constructionType });
+      for (const backsheetType of backsheetTypes) {
+        const result = generator.generateBarcode({ backsheetType });
+        const expectedConstruction = backsheetType === 'T' ? 'bifacial' : 'monofacial';
         
-        expect(result.processing.result.panelSpecs.constructionType).toBe(
-          constructionType === 'W' ? 'monofacial' : 'bifacial'
-        );
-        expect(result.barcode).toContain(constructionType);
+        expect(result.components.backsheetType).toBe(backsheetType);
+        expect(result.components.constructionType).toBe(expectedConstruction);
+        expect(result.processing.result.panelSpecs.constructionType).toBe(expectedConstruction);
       }
     });
   });
@@ -119,12 +145,12 @@ describe('BarcodeGenerator Class', () => {
     });
 
     test('should generate barcodes with consistent options', () => {
-      const options = { panelType: '72', constructionType: 'T' };
+      const options = { panelType: '72', backsheetType: 'T' };
       const result = generator.generateBarcodes(10, options);
 
       result.barcodes.forEach(barcode => {
         expect(barcode.components.panelType).toBe('72');
-        expect(barcode.components.constructionType).toBe('T');
+        expect(barcode.components.backsheetType).toBe('T');
       });
     });
   });
@@ -157,7 +183,9 @@ describe('BarcodeGenerator Class', () => {
       const range = generator.generateMORange(102, 500);
       
       range.sampleBarcodes.forEach(sample => {
-        expect(sample.barcode).toMatch(/^CRS\d{2}[WT][346]\d{2}\d{5}$/);
+        // Updated regex to match actual barcode format: CRSYYFBPP#####
+        // YY: 2 digits, F: frame type (W/B), B: backsheet (T/W/B), PP: panel type (36/40/60/72/144), #####: 5 digits
+        expect(sample.barcode).toMatch(/^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/);
         expect(sample.processing.success).toBe(true);
         expect(sample.sequence).toBeGreaterThanOrEqual(range.startSequence);
         expect(sample.sequence).toBeLessThanOrEqual(range.endSequence);
@@ -261,7 +289,7 @@ describe('BarcodeGenerator Class', () => {
       const template = 'CRS24WT36#####';
       const specifications = {
         panelType: '36',
-        constructionType: 'monofacial',
+        backsheetType: 'T', // Template uses T (transparent), not W
         expectedQuantity: 1000
       };
 
@@ -270,7 +298,7 @@ describe('BarcodeGenerator Class', () => {
       expect(result.isValid).toBe(true);
       expect(result.errors).toHaveLength(0);
       expect(result.sampleBarcode).toBe('CRS24WT3600001');
-      expect(result.templateAnalysis).toBeDefined();
+      expect(result.validation).toBeDefined();
     });
 
     test('should detect template format errors', () => {
@@ -285,7 +313,8 @@ describe('BarcodeGenerator Class', () => {
       const template = 'CRS24WT36#####';
       const specifications = {
         panelType: '72', // Doesn't match template
-        constructionType: 'bifacial', // Doesn't match template
+        constructionType: 'bifacial', // Legacy field to ensure compatibility
+        backsheetType: 'B', // Doesn't match template (template uses T)
         expectedQuantity: 500
       };
 
@@ -294,7 +323,7 @@ describe('BarcodeGenerator Class', () => {
       expect(result.isValid).toBe(false);
       expect(result.errors.length).toBeGreaterThan(0);
       expect(result.errors[0]).toContain('Panel type mismatch');
-      expect(result.errors[1]).toContain('Construction type mismatch');
+      expect(result.errors[1]).toContain('Backsheet type mismatch');
     });
 
     test('should detect quantity capacity issues', () => {
@@ -389,7 +418,7 @@ describe('Utility Functions', () => {
     test('should validate MO template', () => {
       const result = validateMOBarcodeTemplate('CRS24WT72#####', {
         panelType: '72',
-        constructionType: 'monofacial',
+        backsheetType: 'T', // Template uses T (transparent), not W
         expectedQuantity: 500
       });
 

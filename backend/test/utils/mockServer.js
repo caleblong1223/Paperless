@@ -7,7 +7,7 @@
 
 const express = require('express');
 
-const createTestApp = () => {
+const createTestApp = async () => {
   const app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
@@ -21,6 +21,10 @@ const createTestApp = () => {
     req.context = req.context || {};
     next();
   });
+
+  // Register station routes for integration tests
+  // Note: Services should be mocked before routes are imported
+  // This is handled by the test files themselves via jest.mock()
 
   return app;
 };

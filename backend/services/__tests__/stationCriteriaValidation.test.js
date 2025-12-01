@@ -9,7 +9,7 @@ import stationCriteriaValidationEngine, {
   VALIDATION_RESULTS 
 } from '../stationCriteriaValidation.js';
 
-describe.skip('StationCriteriaValidationEngine', () => {
+describe('StationCriteriaValidationEngine', () => {
   // TODO(legacy-tests): validation engine logic replaced by Task 23; rebuild smoke tests against new config service.
   beforeEach(async () => {
     // Initialize engine before each test
@@ -160,12 +160,12 @@ describe.skip('StationCriteriaValidationEngine', () => {
   describe('Station 3 (Junction Box) Criteria Validation', () => {
     test('should validate Station 3 criteria for LINE_1', () => {
       const criteriaData = {
-        pottingGel: true,
+        pottingGelApplied: true,
         jboxSoldered: true,
+        jboxCapped: true,
         elTested: true,
         barcodeVerified: true,
-        evaAlignment: true
-        // No secondElTest for LINE_1
+        evaBacksheetAlignment: true
       };
 
       const result = stationCriteriaValidationEngine.validateStationCriteria(
@@ -178,14 +178,14 @@ describe.skip('StationCriteriaValidationEngine', () => {
       expect(result.percentageScore).toBe(100);
     });
 
-    test('should validate Station 3 criteria for LINE_2 with second EL test', () => {
+    test('should validate Station 3 criteria for LINE_2', () => {
       const criteriaData = {
-        pottingGel: true,
+        pottingGelApplied: true,
         jboxSoldered: true,
+        jboxCapped: true,
         elTested: true,
         barcodeVerified: true,
-        evaAlignment: true,
-        secondElTest: true // Line 2 specific
+        evaBacksheetAlignment: true
       };
 
       const result = stationCriteriaValidationEngine.validateStationCriteria(
@@ -198,14 +198,14 @@ describe.skip('StationCriteriaValidationEngine', () => {
       expect(result.percentageScore).toBe(100);
     });
 
-    test('should fail Station 3 validation for LINE_2 without second EL test', () => {
+    test('should fail Station 3 validation when required criteria missing', () => {
       const criteriaData = {
-        pottingGel: true,
+        pottingGelApplied: true,
         jboxSoldered: true,
         elTested: true,
         barcodeVerified: true,
-        evaAlignment: true
-        // Missing secondElTest for LINE_2
+        evaBacksheetAlignment: true
+        // Missing jboxCapped
       };
 
       const result = stationCriteriaValidationEngine.validateStationCriteria(
@@ -215,7 +215,7 @@ describe.skip('StationCriteriaValidationEngine', () => {
       );
 
       expect(result.overallResult).toBe(VALIDATION_RESULTS.FAIL);
-      expect(result.errors).toContain('Second EL Test: Value not provided');
+      expect(result.errors).toContain('J-Box Capped: Value not provided');
     });
   });
 
@@ -339,7 +339,7 @@ describe.skip('StationCriteriaValidationEngine', () => {
       expect(config.stationId).toBe('STATION_3');
       expect(config.line).toBe('LINE_2');
       expect(config.stationName).toBe('Junction Box');
-      expect(config.lineSpecificCriteria.secondElTest).toBeDefined();
+      expect(config.lineSpecificCriteria).toEqual({});
     });
 
     test('should get all station criteria configurations', () => {

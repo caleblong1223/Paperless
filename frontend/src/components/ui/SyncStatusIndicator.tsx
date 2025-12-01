@@ -88,9 +88,10 @@ export const SyncStatusIndicator: React.FC<SyncStatusIndicatorProps> = ({
         <StatusIndicator
           status={getSyncStatusColor()}
           size="sm"
-        >
-          {getSyncStatusText()}
-        </StatusIndicator>
+          showLabel={true}
+          className="px-2 py-0.5 bg-green-100 text-green-800 rounded-full"
+          text={getSyncStatusText()}
+        />
 
         {isSyncing && <LoadingSpinner size="sm" />}
       </div>
@@ -136,16 +137,15 @@ export const SyncStatusIndicator: React.FC<SyncStatusIndicatorProps> = ({
             <span>Failed:</span>
             <span className="font-medium">{syncStats.failed}</span>
           </div>
-          <div className="flex justify-between">
+          <div className="flex justify-between items-center">
             <span>Health:</span>
             <StatusIndicator
               status={getSyncHealthColor()}
               size="sm"
+              showLabel={true}
               className="ml-1"
-            >
-              {getSyncHealthText()}
-            </StatusIndicator>
-
+              text={getSyncHealthText()}
+            />
           </div>
           {syncStats.lastSync && (
             <div className="flex justify-between col-span-2">

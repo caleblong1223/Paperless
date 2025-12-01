@@ -37,6 +37,20 @@ jest.mock('html5-qrcode', () => ({
   Html5Qrcode: jest.fn().mockImplementation(() => mockHtml5Qrcode),
 }));
 
+// Mock Tesseract.js to prevent worker initialization errors in Node.js
+jest.mock('tesseract.js', () => ({
+  createWorker: jest.fn().mockResolvedValue({
+    load: jest.fn().mockResolvedValue(undefined),
+    loadLanguage: jest.fn().mockResolvedValue(undefined),
+    initialize: jest.fn().mockResolvedValue(undefined),
+    setParameters: jest.fn().mockResolvedValue(undefined),
+    recognize: jest.fn().mockResolvedValue({
+      data: { text: '' }
+    }),
+    terminate: jest.fn().mockResolvedValue(undefined),
+  }),
+}));
+
 // Mock ResizeObserver
 global.ResizeObserver = jest.fn().mockImplementation(() => ({
   observe: jest.fn(),
@@ -71,6 +85,26 @@ describe('Enhanced BarcodeScanner', () => {
   const mockValidateBarcodeFormat = barcodeScanningService.validateBarcodeFormat as jest.Mock;
   const mockAudioFeedbackService = audioFeedbackService as jest.Mocked<typeof audioFeedbackService>;
 
+  // Helper to render component and wait for async initialization
+  const renderComponent = async (props = {}) => {
+    let component;
+    await act(async () => {
+      component = render(
+        <BarcodeScanner
+          onScanSuccess={mockOnScanSuccess}
+          onScanError={mockOnScanError}
+          onManualEntry={mockOnManualEntry}
+          {...props}
+        />
+      );
+    });
+    // Wait for camera enumeration to complete
+    await waitFor(() => {
+      expect(screen.queryByText('Camera Selection')).toBeInTheDocument();
+    }, { timeout: 3000 });
+    return component;
+  };
+
   beforeEach(() => {
     jest.clearAllMocks();
     
@@ -88,13 +122,7 @@ describe('Enhanced BarcodeScanner', () => {
 
   describe('Scan Mode Switching', () => {
     it('should render camera mode by default', async () => {
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Camera Selection')).toBeInTheDocument();
@@ -111,13 +139,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should switch to manual mode when manual button is clicked', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Camera Selection')).toBeInTheDocument();
@@ -138,13 +160,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should switch back to camera mode when camera button is clicked', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for initial render
       await waitFor(() => {
@@ -174,13 +190,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should show error count when errors occur', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -215,13 +225,7 @@ describe('Enhanced BarcodeScanner', () => {
       // which is complex. Integration tests with actual error scenarios would verify
       // the full retry flow.
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -237,13 +241,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should show reset button when errors occur', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -270,13 +268,7 @@ describe('Enhanced BarcodeScanner', () => {
       // Note: This test requires simulating maxErrors (5) camera failures.
       // The component uses getUserMedia, not html5-qrcode.
       // This is complex to mock correctly, so we'll verify the fallback capability exists.
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -294,13 +286,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should render manual entry form in manual mode', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode
       const manualButton = screen.getByRole('button', { name: /manual/i });
@@ -314,13 +300,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should handle manual barcode submission', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode
       const manualButton = screen.getByRole('button', { name: /manual/i });
@@ -344,13 +324,7 @@ describe('Enhanced BarcodeScanner', () => {
         error: 'Invalid barcode format',
       });
 
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode
       const manualButton = screen.getByRole('button', { name: /manual/i });
@@ -370,13 +344,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should handle Enter key submission in manual mode', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Switch to manual mode
       const manualButton = screen.getByRole('button', { name: /manual/i });
@@ -392,13 +360,7 @@ describe('Enhanced BarcodeScanner', () => {
 
   describe('Camera Integration', () => {
     it('should initialize camera on mount', async () => {
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       // Wait for camera enumeration
       await waitFor(() => {
@@ -414,13 +376,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should start scanning when start button is clicked', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -438,13 +394,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should stop scanning when stop button is clicked', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -470,13 +420,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should handle camera access denied error', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -499,13 +443,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should handle no camera found error', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -528,13 +466,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should handle camera not supported error and switch to manual mode', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -560,13 +492,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should validate barcode format on successful scan', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -595,13 +521,7 @@ describe('Enhanced BarcodeScanner', () => {
         error: 'Invalid barcode format. Expected: CRSYYFBPP#####',
       });
 
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -627,13 +547,7 @@ describe('Enhanced BarcodeScanner', () => {
     it('should reset error state when reset button is clicked', async () => {
       const user = userEvent.setup();
       
-      render(
-        <BarcodeScanner
-          onScanSuccess={mockOnScanSuccess}
-          onScanError={mockOnScanError}
-          onManualEntry={mockOnManualEntry}
-        />
-      );
+      await renderComponent();
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();

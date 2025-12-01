@@ -134,6 +134,29 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * @route   GET /api/v1/stations/criteria-configs
+ * @desc    Get all station criteria configurations
+ * @access  Private (Inspector role)
+ */
+router.get('/criteria-configs', asyncHandler(async (req, res) => {
+  try {
+    const configs = stationCriteriaValidationEngine.getAllStationCriteriaConfigs();
+
+    return res.status(200).json({
+      success: true,
+      data: configs
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get station criteria configurations',
+      code: 'CRITERIA_CONFIGS_ERROR',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
+  }
+}));
+
+/**
  * @route   GET /api/v1/stations/:id
  * @desc    Get specific station details and configuration
  * @access  Private (Inspector must be assigned to station)
@@ -2862,6 +2885,57 @@ router.post('/workflow/:panelId/process', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * @route   GET /api/v1/stations/workflow/active
+ * @desc    Get all active workflows
+ * @access  Private (Inspector role)
+ */
+router.get('/workflow/active', asyncHandler(async (req, res) => {
+  try {
+    let workflows = [];
+    try {
+      workflows = panelWorkflowEngine.getAllActiveWorkflows();
+    } catch (e) {
+      workflows = [];
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: workflows
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get active workflows',
+      code: 'ACTIVE_WORKFLOWS_ERROR',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/stations/workflow/stats
+ * @desc    Get workflow completion statistics
+ * @access  Private (Admin role)
+ */
+router.get('/workflow/stats', asyncHandler(async (req, res) => {
+  try {
+    const stats = panelWorkflowEngine.getCompletionStats();
+
+    return res.status(200).json({
+      success: true,
+      data: stats
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get workflow statistics',
+      code: 'WORKFLOW_STATS_ERROR',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
+  }
+}));
+
+/**
  * @route   GET /api/v1/stations/workflow/:panelId
  * @desc    Get panel workflow state
  * @access  Private (Inspector role)
@@ -3166,57 +3240,6 @@ router.get('/workflow/steps/:stepId/criteria', asyncHandler(async (req, res) => 
 }));
 
 /**
- * @route   GET /api/v1/stations/workflow/active
- * @desc    Get all active workflows
- * @access  Private (Inspector role)
- */
-router.get('/workflow/active', asyncHandler(async (req, res) => {
-  try {
-    let workflows = [];
-    try {
-      workflows = panelWorkflowEngine.getAllActiveWorkflows();
-    } catch (e) {
-      workflows = [];
-    }
-
-    return res.status(200).json({
-      success: true,
-      data: workflows
-    });
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: 'Failed to get active workflows',
-      code: 'ACTIVE_WORKFLOWS_ERROR',
-      details: process.env.NODE_ENV === 'development' ? err.message : undefined
-    });
-  }
-}));
-
-/**
- * @route   GET /api/v1/stations/workflow/stats
- * @desc    Get workflow completion statistics
- * @access  Private (Admin role)
- */
-router.get('/workflow/stats', asyncHandler(async (req, res) => {
-  try {
-    const stats = panelWorkflowEngine.getCompletionStats();
-
-    return res.status(200).json({
-      success: true,
-      data: stats
-    });
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: 'Failed to get workflow statistics',
-      code: 'WORKFLOW_STATS_ERROR',
-      details: process.env.NODE_ENV === 'development' ? err.message : undefined
-    });
-  }
-}));
-
-/**
  * @route   POST /api/v1/stations/:id/validate-criteria
  * @desc    Validate station-specific criteria
  * @access  Private (Inspector role, assigned to station)
@@ -3296,29 +3319,6 @@ router.get('/:id/criteria-config', asyncHandler(async (req, res) => {
       success: false,
       error: 'Failed to get station criteria configuration',
       code: 'CRITERIA_CONFIG_ERROR',
-      details: process.env.NODE_ENV === 'development' ? err.message : undefined
-    });
-  }
-}));
-
-/**
- * @route   GET /api/v1/stations/criteria-configs
- * @desc    Get all station criteria configurations
- * @access  Private (Inspector role)
- */
-router.get('/criteria-configs', asyncHandler(async (req, res) => {
-  try {
-    const configs = stationCriteriaValidationEngine.getAllStationCriteriaConfigs();
-
-    return res.status(200).json({
-      success: true,
-      data: configs
-    });
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: 'Failed to get station criteria configurations',
-      code: 'CRITERIA_CONFIGS_ERROR',
       details: process.env.NODE_ENV === 'development' ? err.message : undefined
     });
   }

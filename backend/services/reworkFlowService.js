@@ -54,6 +54,17 @@ export class ReworkFlowService extends EventEmitter {
   }
 
   /**
+   * Test helper to reset internal state without re-instantiating singleton.
+   * Keeps initialization flag true so routes can operate during unit tests.
+   */
+  resetForTests() {
+    this.reworkQueue.clear();
+    this.reworkHistory.clear();
+    this.failureReasons.clear();
+    this.initialized = true;
+  }
+
+  /**
    * Create rework entry for failed panel
    * @param {string} panelId - Panel identifier
    * @param {string} failureStationId - Station where failure occurred
@@ -123,7 +134,9 @@ export class ReworkFlowService extends EventEmitter {
 
     const reworkEntry = this.findReworkEntry(reworkId);
     if (!reworkEntry) {
-      throw new WorkflowError('Rework entry not found', reworkId, 'ASSIGN_REWORK', 'REWORK_NOT_FOUND');
+      const error = new WorkflowError('Rework entry not found', reworkId, 'ASSIGN_REWORK', 'REWORK_NOT_FOUND');
+      error.code = 'REWORK_NOT_FOUND';
+      throw error;
     }
 
     reworkEntry.assignedOperator = operatorId;
@@ -150,7 +163,9 @@ export class ReworkFlowService extends EventEmitter {
 
     const reworkEntry = this.findReworkEntry(reworkId);
     if (!reworkEntry) {
-      throw new WorkflowError('Rework entry not found', reworkId, 'COMPLETE_REWORK', 'REWORK_NOT_FOUND');
+      const error = new WorkflowError('Rework entry not found', reworkId, 'COMPLETE_REWORK', 'REWORK_NOT_FOUND');
+      error.code = 'REWORK_NOT_FOUND';
+      throw error;
     }
 
     reworkEntry.status = success ? REWORK_STATUS.COMPLETED : REWORK_STATUS.FAILED;
@@ -179,7 +194,9 @@ export class ReworkFlowService extends EventEmitter {
 
     const reworkEntry = this.findReworkEntry(reworkId);
     if (!reworkEntry) {
-      throw new WorkflowError('Rework entry not found', reworkId, 'CANCEL_REWORK', 'REWORK_NOT_FOUND');
+      const error = new WorkflowError('Rework entry not found', reworkId, 'CANCEL_REWORK', 'REWORK_NOT_FOUND');
+      error.code = 'REWORK_NOT_FOUND';
+      throw error;
     }
 
     reworkEntry.status = REWORK_STATUS.CANCELLED;

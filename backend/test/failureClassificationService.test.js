@@ -3,7 +3,7 @@
  * Tests failure classification logic, database operations, and edge cases
  */
 
-import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
+import { describe, it, expect, beforeAll, afterAll, jest } from '@jest/globals';
 import { 
   failureClassificationService,
   FailureClassificationError,
@@ -12,10 +12,251 @@ import {
 } from '../services/failureClassificationService.js';
 import { databaseManager } from '../config/database.js';
 
+const createFailureReason = (overrides = {}) => ({
+  code: 'GENERIC_FAILURE',
+  category: FAILURE_CATEGORY.COSMETIC,
+  severity: FAILURE_SEVERITY.MINOR,
+  description: 'Generic failure description',
+  root_cause_category: 'GENERAL',
+  typical_rework_time_minutes: 30,
+  requires_specialist: false,
+  specialist_certification_required: null,
+  restart_from_station_1: false,
+  can_skip_to_next_station: true,
+  common_parts_needed: ['inspection_kit'],
+  estimated_parts_cost: 25,
+  occurrence_count: 10,
+  is_active: true,
+  resolution_instructions: 'Follow SOP 4.2',
+  prevention_notes: 'Increase inspections',
+  ...overrides
+});
+
+const severityOrder = {
+  [FAILURE_SEVERITY.CRITICAL]: 3,
+  [FAILURE_SEVERITY.MAJOR]: 2,
+  [FAILURE_SEVERITY.MINOR]: 1
+};
+
+const mockFailureReasons = [
+  createFailureReason({
+    code: 'COSMETIC_SCRATCH',
+    category: FAILURE_CATEGORY.COSMETIC,
+    severity: FAILURE_SEVERITY.MINOR,
+    description: 'Surface scratch on panel face'
+  }),
+  createFailureReason({
+    code: 'COSMETIC_DISCOLOR',
+    category: FAILURE_CATEGORY.COSMETIC,
+    severity: FAILURE_SEVERITY.MINOR,
+    description: 'Discoloration observed on panel',
+    occurrence_count: 8
+  }),
+  createFailureReason({
+    code: 'STRUCT_CELL_CRACK',
+    category: FAILURE_CATEGORY.STRUCTURAL,
+    severity: FAILURE_SEVERITY.CRITICAL,
+    description: 'Structural cell crack detected',
+    restart_from_station_1: true,
+    can_skip_to_next_station: false
+  }),
+  createFailureReason({
+    code: 'STRUCT_FRAME_DAMAGE',
+    category: FAILURE_CATEGORY.STRUCTURAL,
+    severity: FAILURE_SEVERITY.CRITICAL,
+    description: 'Frame alignment/damage issue',
+    restart_from_station_1: true,
+    can_skip_to_next_station: false
+  }),
+  createFailureReason({
+    code: 'STRUCT_BACKSHEET_ISSUE',
+    category: FAILURE_CATEGORY.STRUCTURAL,
+    severity: FAILURE_SEVERITY.MAJOR,
+    description: 'Backsheet defect requiring rework',
+    restart_from_station_1: true,
+    can_skip_to_next_station: false
+  }),
+  createFailureReason({
+    code: 'ELEC_POOR_CONNECTION',
+    category: FAILURE_CATEGORY.ELECTRICAL,
+    severity: FAILURE_SEVERITY.MAJOR,
+    description: 'Poor solder connection detected'
+  }),
+  createFailureReason({
+    code: 'ELEC_JBOX_FAULT',
+    category: FAILURE_CATEGORY.ELECTRICAL,
+    severity: FAILURE_SEVERITY.MAJOR,
+    description: 'Junction box installation fault',
+    requires_specialist: true,
+    specialist_certification_required: 'JBOX_CERT'
+  }),
+  createFailureReason({
+    code: 'ELEC_HIGHPOT_FAIL',
+    category: FAILURE_CATEGORY.ELECTRICAL,
+    severity: FAILURE_SEVERITY.CRITICAL,
+    description: 'High pot test failure',
+    restart_from_station_1: true,
+    can_skip_to_next_station: false
+  }),
+  createFailureReason({
+    code: 'ELEC_SHORT_CIRCUIT',
+    category: FAILURE_CATEGORY.ELECTRICAL,
+    severity: FAILURE_SEVERITY.CRITICAL,
+    description: 'Short circuit detected during testing',
+    restart_from_station_1: true,
+    can_skip_to_next_station: false
+  }),
+  createFailureReason({
+    code: 'FUNC_NO_OUTPUT',
+    category: FAILURE_CATEGORY.FUNCTIONAL,
+    severity: FAILURE_SEVERITY.CRITICAL,
+    description: 'No power output detected',
+    restart_from_station_1: true,
+    can_skip_to_next_station: false
+  }),
+  createFailureReason({
+    code: 'FUNC_LOW_OUTPUT',
+    category: FAILURE_CATEGORY.FUNCTIONAL,
+    severity: FAILURE_SEVERITY.MAJOR,
+    description: 'Output below specification',
+    restart_from_station_1: false,
+    can_skip_to_next_station: false
+  }),
+  createFailureReason({
+    code: 'FUNC_INCONSISTENT',
+    category: FAILURE_CATEGORY.FUNCTIONAL,
+    severity: FAILURE_SEVERITY.MAJOR,
+    description: 'Inconsistent performance recorded'
+  })
+];
+
+const normalizeQuery = (queryText = '') => queryText.replace(/\s+/g, ' ').trim().toLowerCase();
+
+const buildStatsRows = () => {
+  const statsMap = new Map();
+
+  for (const reason of mockFailureReasons) {
+    const current = statsMap.get(reason.category) || {
+      category: reason.category,
+      count: 0,
+      total_occurrences: 0,
+      total_rework_time: 0,
+      critical_count: 0,
+      major_count: 0,
+      minor_count: 0
+    };
+
+    current.count += 1;
+    current.total_occurrences += reason.occurrence_count;
+    current.total_rework_time += reason.typical_rework_time_minutes;
+
+    if (reason.severity === FAILURE_SEVERITY.CRITICAL) {
+      current.critical_count += 1;
+    } else if (reason.severity === FAILURE_SEVERITY.MAJOR) {
+      current.major_count += 1;
+    } else {
+      current.minor_count += 1;
+    }
+
+    statsMap.set(reason.category, current);
+  }
+
+  return Array.from(statsMap.values()).map(stat => ({
+    category: stat.category,
+    count: stat.count,
+    total_occurrences: stat.total_occurrences,
+    avg_rework_time: parseFloat((stat.total_rework_time / stat.count).toFixed(2)),
+    critical_count: stat.critical_count,
+    major_count: stat.major_count,
+    minor_count: stat.minor_count
+  }));
+};
+
+const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+databaseManager.isConnected = true;
+jest.spyOn(databaseManager, 'initialize').mockResolvedValue(undefined);
+const querySpy = jest.spyOn(databaseManager, 'query');
+
+querySpy.mockImplementation(async (text, params = []) => {
+  const normalized = normalizeQuery(text);
+
+  if (normalized.includes('from panels')) {
+    return { rows: [{ id: 'panel-test-1' }], rowCount: 1 };
+  }
+
+  if (normalized.includes('from users')) {
+    return { rows: [{ id: 'user-test-1' }], rowCount: 1 };
+  }
+
+  if (normalized.includes('from stations')) {
+    return { rows: [{ id: 3 }], rowCount: 1 };
+  }
+
+  if (normalized.includes('group by category') && normalized.includes('total_occurrences')) {
+    const stats = buildStatsRows();
+    return { rows: stats, rowCount: stats.length };
+  }
+
+  if (normalized.startsWith('update failure_reasons')) {
+    const code = params[0];
+    const record = mockFailureReasons.find(reason => reason.code === code);
+    if (record) {
+      if (normalized.includes('description = $2')) {
+        record.description = params[1];
+      }
+      return { rows: [{ ...record }], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  }
+
+  if (normalized.includes('from failure_reasons') && normalized.includes('where code = $1')) {
+    const rows = mockFailureReasons.filter(reason => reason.code === params[0]);
+    return { rows, rowCount: rows.length };
+  }
+
+  if (normalized.includes('from failure_reasons') && normalized.includes('where category = $1')) {
+    const rows = mockFailureReasons
+      .filter(reason => reason.category === params[0])
+      .sort((a, b) => {
+        const severityDiff = severityOrder[b.severity] - severityOrder[a.severity];
+        if (severityDiff !== 0) {
+          return severityDiff;
+        }
+        return a.code.localeCompare(b.code);
+      });
+    return { rows, rowCount: rows.length };
+  }
+
+  if (normalized.includes('from failure_reasons') && normalized.includes('where is_active = true')) {
+    await delay(20);
+    const rows = mockFailureReasons
+      .filter(reason => reason.is_active)
+      .sort((a, b) => {
+        if (a.category !== b.category) {
+          return a.category.localeCompare(b.category);
+        }
+        const severityDiff = severityOrder[b.severity] - severityOrder[a.severity];
+        if (severityDiff !== 0) {
+          return severityDiff;
+        }
+        return a.code.localeCompare(b.code);
+      });
+    return { rows, rowCount: rows.length };
+  }
+
+  return { rows: [], rowCount: 0 };
+});
+
 describe('FailureClassificationService', () => {
   let testPanelId;
   let testUserId;
   let testStationId;
+
+  beforeEach(() => {
+    failureClassificationService.failureReasonsCache = null;
+    failureClassificationService.cacheTimestamp = null;
+  });
 
   beforeAll(async () => {
     // Ensure database is connected

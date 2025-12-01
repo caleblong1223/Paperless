@@ -25,6 +25,19 @@ import {
   MO_PATTERNS
 } from '../validation.js';
 
+const CURRENT_YEAR = new Date().getFullYear().toString().slice(-2);
+const buildBarcode = ({
+  year = CURRENT_YEAR,
+  frame = 'W',
+  backsheet = 'T',
+  panelType = '36',
+  sequence = '00001'
+} = {}) => {
+  const normalizedSequence =
+    typeof sequence === 'number' ? String(sequence).padStart(5, '0') : sequence;
+  return `CRS${year}${frame}${backsheet}${panelType}${normalizedSequence}`;
+};
+
 // Create test Express app
 const app = express();
 app.use(express.json());
@@ -90,7 +103,7 @@ app.use((error, req, res, next) => {
 describe('Input Validation Middleware', () => {
   describe('Barcode Validation', () => {
     test('should accept valid CRSYYFBPP##### format barcode', async () => {
-      const validBarcode = 'CRS24FT3660001';
+      const validBarcode = buildBarcode();
       const response = await request(app)
         .post('/test/barcode')
         .send({ barcode: validBarcode });
@@ -102,13 +115,12 @@ describe('Input Validation Middleware', () => {
 
     test('should reject invalid barcode format', async () => {
       const invalidBarcodes = [
-        'CRS24FT366000', // Too short
-        'CRS24FT36600012', // Too long
-        'CRS24FT3660000', // Invalid sequence (00000)
-        'CRS24FT3660001', // Invalid panel size
-        'CRS24FT3660001', // Invalid year
-        'CRS24FT3660001', // Invalid framed indicator
-        'CRS24FT3660001'  // Invalid backsheet type
+        `CRS${CURRENT_YEAR}WT360001`, // Too short
+        `CRS${CURRENT_YEAR}WT360000123`, // Too long
+        `CRS${CURRENT_YEAR}XT3600001`, // Invalid frame
+        `CRS${CURRENT_YEAR}WX3600001`, // Invalid backsheet
+        `CRS${CURRENT_YEAR}WT9900001`, // Invalid panel type
+        `CRS${CURRENT_YEAR}WT3600000` // Invalid sequence (00000)
       ];
 
       for (const barcode of invalidBarcodes) {
@@ -122,13 +134,13 @@ describe('Input Validation Middleware', () => {
     });
 
     test('should validate barcode components correctly', async () => {
-      const barcode = 'CRS24FT3660001';
+      const barcode = buildBarcode();
       const components = validationHelpers.parseBarcodeComponents(barcode);
       
       expect(components.company).toBe('CR');
       expect(components.type).toBe('S');
-      expect(components.year).toBe('24');
-      expect(components.framed).toBe('F');
+      expect(components.year).toBe(CURRENT_YEAR);
+      expect(components.framed).toBe('W');
       expect(components.backsheet).toBe('T');
       expect(components.panelSize).toBe('36');
       expect(components.sequence).toBe('00001');
@@ -136,8 +148,8 @@ describe('Input Validation Middleware', () => {
     });
 
     test('should assign correct line numbers based on panel size', async () => {
-      const line1Barcode = 'CRS24FT3660001'; // 36 -> Line 1
-      const line2Barcode = 'CRS24FTB1440001'; // 144 -> Line 2
+      const line1Barcode = buildBarcode({ panelType: '36', sequence: '12345' }); // Line 1
+      const line2Barcode = buildBarcode({ panelType: '144', frame: 'B', backsheet: 'W', sequence: '54321' }); // Line 2
       
       const line1Components = validationHelpers.parseBarcodeComponents(line1Barcode);
       const line2Components = validationHelpers.parseBarcodeComponents(line2Barcode);
@@ -303,7 +315,8 @@ describe('Input Validation Middleware', () => {
         .post('/test/workflow')
         .send({
           workflowStep: 'FRAMING',
-          previousStep: 'ASSEMBLY_EL'
+          previousStep: 'ASSEMBLY_EL',
+          nextStep: 'JUNCTION_BOX'
         });
       
       expect(response1.status).toBe(200);
@@ -313,7 +326,8 @@ describe('Input Validation Middleware', () => {
         .post('/test/workflow')
         .send({
           workflowStep: 'ASSEMBLY_EL',
-          previousStep: 'FRAMING'
+          previousStep: 'FRAMING',
+          nextStep: 'FRAMING'
         });
       
       expect(response2.status).toBe(400);
@@ -322,11 +336,13 @@ describe('Input Validation Middleware', () => {
 
   describe('Manufacturing Order Validation', () => {
     test('should accept valid manufacturing order data', async () => {
+      const futureDate = new Date();
+      futureDate.setMonth(futureDate.getMonth() + 1);
       const validOrder = {
         orderId: 'MO-2024-0001',
         quantity: 100,
         priority: 'high',
-        dueDate: '2024-12-31T23:59:59.000Z'
+        dueDate: futureDate.toISOString()
       };
       
       const response = await request(app)
@@ -357,9 +373,11 @@ describe('Input Validation Middleware', () => {
   });
 
   describe('Inspection Validation', () => {
+    const inspectionBarcode = buildBarcode();
+
     test('should accept valid inspection data', async () => {
       const validInspection = {
-        panelBarcode: 'CRS24FT3660001',
+        panelBarcode: inspectionBarcode,
         stationId: 1,
         inspectionResult: 'pass',
         criteria: [
@@ -380,9 +398,9 @@ describe('Input Validation Middleware', () => {
     test('should reject invalid inspection data', async () => {
       const invalidInspections = [
         { panelBarcode: 'INVALID' }, // Invalid barcode
-        { panelBarcode: 'CRS24FT3660001', stationId: 0 }, // Invalid station
-        { panelBarcode: 'CRS24FT3660001', stationId: 1, inspectionResult: 'maybe' }, // Invalid result
-        { panelBarcode: 'CRS24FT3660001', stationId: 1, inspectionResult: 'pass', criteria: 'invalid' } // Invalid criteria
+        { panelBarcode: inspectionBarcode, stationId: 0 }, // Invalid station
+        { panelBarcode: inspectionBarcode, stationId: 1, inspectionResult: 'maybe' }, // Invalid result
+        { panelBarcode: inspectionBarcode, stationId: 1, inspectionResult: 'pass', criteria: 'invalid' } // Invalid criteria
       ];
       
       for (const inspection of invalidInspections) {
@@ -433,9 +451,11 @@ describe('Input Validation Middleware', () => {
 
   describe('Date Range Validation', () => {
     test('should accept valid date ranges', async () => {
+      const startDate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const endDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const validDates = {
-        startDate: '2024-01-01T00:00:00.000Z',
-        endDate: '2024-12-31T23:59:59.000Z'
+        startDate,
+        endDate
       };
       
       const response = await request(app)
@@ -467,7 +487,7 @@ describe('Input Validation Middleware', () => {
     test('should accept valid search terms', async () => {
       const validSearches = [
         'solar panel',
-        'CRS24FT3660001',
+        buildBarcode(),
         'efficiency-test'
       ];
       
@@ -538,8 +558,8 @@ describe('Input Validation Middleware', () => {
 
   describe('Validation Patterns', () => {
     test('should have correct barcode patterns', () => {
-      expect(BARCODE_PATTERNS.FULL.test('CRS24FT3660001')).toBe(true);
-      expect(BARCODE_PATTERNS.FULL.test('CRS24FB1440001')).toBe(true);
+      expect(BARCODE_PATTERNS.FULL.test(buildBarcode({ panelType: '36' }))).toBe(true);
+      expect(BARCODE_PATTERNS.FULL.test(buildBarcode({ panelType: '144', frame: 'B', backsheet: 'W', sequence: '12345' }))).toBe(true);
       expect(BARCODE_PATTERNS.FULL.test('INVALID')).toBe(false);
     });
 
@@ -567,14 +587,14 @@ describe('Input Validation Middleware', () => {
     });
 
     test('should parse barcode components correctly', () => {
-      const barcode = 'CRS24FT3660001';
+      const barcode = buildBarcode();
       const components = validationHelpers.parseBarcodeComponents(barcode);
       
       expect(components).toEqual({
         company: 'CR',
         type: 'S',
-        year: '24',
-        framed: 'F',
+        year: CURRENT_YEAR,
+        framed: 'W',
         backsheet: 'T',
         panelSize: '36',
         sequence: '00001',

@@ -36,6 +36,20 @@ function getRemovePanelFromPalletMethod() {
   return null;
 }
 
+const normalizePalletId = (id) => {
+  if (typeof id === 'number') {
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
+  const normalized = String(id).trim();
+  if (!/^\d+$/.test(normalized)) {
+    return null;
+  }
+
+  const numericId = Number(normalized);
+  return numericId > 0 ? numericId : null;
+};
+
 try {
   if (!palletGenerationService) {
     logger.error('CRITICAL: palletGenerationService import failed - service is undefined');
@@ -181,9 +195,9 @@ class PalletController {
   async getPalletById(req, res) {
     try {
       const { id } = req.params;
-      const palletId = parseInt(id);
+      const palletId = normalizePalletId(id);
 
-      if (isNaN(palletId)) {
+      if (palletId === null) {
         return res.status(400).json({
           success: false,
           message: 'Invalid pallet ID'
@@ -436,7 +450,7 @@ class PalletController {
     try {
       const { id } = req.params;
       const { panelId, position, panelBarcode, finalGrade } = req.body;
-      const palletId = parseInt(id);
+      const palletId = normalizePalletId(id);
 
       logger.debug('Add panel to pallet request', {
         palletId: id,
@@ -513,9 +527,9 @@ class PalletController {
   async removePanelFromPallet(req, res) {
     try {
       const { id, panelId } = req.params;
-      const palletId = parseInt(id);
+      const palletId = normalizePalletId(id);
 
-      if (isNaN(palletId)) {
+      if (palletId === null) {
         return res.status(400).json({
           success: false,
           message: 'Invalid pallet ID'
@@ -637,9 +651,9 @@ class PalletController {
     try {
       const { id } = req.params;
       const { status, notes } = req.body;
-      const palletId = parseInt(id);
+      const palletId = normalizePalletId(id);
 
-      if (isNaN(palletId)) {
+      if (palletId === null) {
         return res.status(400).json({
           success: false,
           message: 'Invalid pallet ID'
@@ -706,10 +720,10 @@ class PalletController {
   async generatePalletSheet(req, res) {
     try {
       const { id } = req.params;
-      const palletId = parseInt(id);
+      const palletId = normalizePalletId(id);
       const { options = {} } = req.body || {};
 
-      if (isNaN(palletId)) {
+      if (palletId === null) {
         return res.status(400).json({
           success: false,
           message: 'Invalid pallet ID'
@@ -810,9 +824,9 @@ class PalletController {
   async deletePallet(req, res) {
     try {
       const { id } = req.params;
-      const palletId = parseInt(id);
+      const palletId = normalizePalletId(id);
 
-      if (isNaN(palletId)) {
+      if (palletId === null) {
         return res.status(400).json({
           success: false,
           message: 'Invalid pallet ID'
@@ -865,9 +879,9 @@ class PalletController {
   async getPalletData(req, res) {
     try {
       const { id } = req.params;
-      const palletId = parseInt(id);
+      const palletId = normalizePalletId(id);
 
-      if (isNaN(palletId)) {
+      if (palletId === null) {
         return res.status(400).json({
           success: false,
           message: 'Invalid pallet ID'
@@ -909,9 +923,9 @@ class PalletController {
   async getPalletSummary(req, res) {
     try {
       const { id } = req.params;
-      const palletId = parseInt(id);
+      const palletId = normalizePalletId(id);
 
-      if (isNaN(palletId)) {
+      if (palletId === null) {
         return res.status(400).json({
           success: false,
           message: 'Invalid pallet ID'
@@ -1029,9 +1043,9 @@ class PalletController {
     // Call removePanelFromPallet directly instead of going through this.removePanelFromPallet
     // to avoid any context issues
     const { id, panelId } = req.params;
-    const palletId = parseInt(id);
+    const palletId = normalizePalletId(id);
 
-    if (isNaN(palletId)) {
+    if (palletId === null) {
       return res.status(400).json({
         success: false,
         message: 'Invalid pallet ID'

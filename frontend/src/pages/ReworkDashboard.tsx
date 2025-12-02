@@ -404,79 +404,7 @@ export default function ReworkDashboard() {
         </Card>
       </div>
 
-      {/* Row 3: Failure Reasons & Action Statistics */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Top Failure Reasons */}
-        <Card>
-          <div className="p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Failure Categories</h3>
-            <div className="space-y-4">
-              {stats.failure.byCategory.map((category: any) => (
-                <div key={category.category} className="border-b border-gray-200 pb-3 last:border-0">
-                  <div className="flex justify-between items-start mb-2">
-                    <div>
-                      <p className="font-medium text-gray-900">{category.category}</p>
-                      <p className="text-sm text-gray-600">
-                        {category.count} failure codes | 
-                        {' '}Avg rework: {Math.round(parseFloat(category.avg_rework_time))} min
-                      </p>
-                    </div>
-                    <span className="text-sm font-semibold text-gray-900">
-                      {category.total_occurrences || 0} occurrences
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-xs text-gray-600">
-                    <span className="bg-red-100 text-red-800 px-2 py-1 rounded">
-                      Critical: {category.critical_count}
-                    </span>
-                    <span className="bg-yellow-100 text-yellow-800 px-2 py-1 rounded">
-                      Major: {category.major_count}
-                    </span>
-                    <span className="bg-green-100 text-green-800 px-2 py-1 rounded">
-                      Minor: {category.minor_count}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </Card>
-
-        {/* Action Type Statistics */}
-        <Card>
-          <div className="p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Action Types</h3>
-            <div className="space-y-3">
-              {stats.actions.statistics.map((stat: any) => {
-                const isPass = stat.verification_result === 'PASS';
-                return (
-                  <div key={`${stat.action_type}-${stat.verification_result}`} className="flex items-center justify-between">
-                    <div className="flex items-center">
-                      {isPass ? (
-                        <CheckCircleIcon className="h-5 w-5 text-green-600 mr-2" />
-                      ) : stat.verification_result === 'FAIL' ? (
-                        <XCircleIcon className="h-5 w-5 text-red-600 mr-2" />
-                      ) : (
-                        <ClockIcon className="h-5 w-5 text-gray-400 mr-2" />
-                      )}
-                      <div>
-                        <p className="text-sm font-medium text-gray-900">{stat.action_type}</p>
-                        <p className="text-xs text-gray-600">
-                          {stat.verification_result}
-                          {stat.avg_time_minutes && ` • ${Math.round(parseFloat(stat.avg_time_minutes))} min avg`}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-sm font-semibold text-gray-900">{stat.count}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      {/* Row 4: Current Queue Details */}
+      {/* Row 3: Current Queue Details */}
       <Card>
         <div className="p-6">
           <div className="flex items-center justify-between mb-4">
@@ -572,6 +500,78 @@ export default function ReworkDashboard() {
           )}
         </div>
       </Card>
+
+      {/* Row 4: Failure Reasons & Action Statistics */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Top Failure Reasons */}
+        <Card>
+          <div className="p-6">
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">Failure Categories</h3>
+            <div className="space-y-4">
+              {stats.failure.byCategory.map((category: any) => (
+                <div key={category.category} className="border-b border-gray-200 pb-3 last:border-0">
+                  <div className="flex justify-between items-start mb-2">
+                    <div>
+                      <p className="font-medium text-gray-900">{category.category}</p>
+                      <p className="text-sm text-gray-600">
+                        {category.count} failure codes | 
+                        {' '}Avg rework: {Math.round(parseFloat(category.avg_rework_time))} min
+                      </p>
+                    </div>
+                    <span className="text-sm font-semibold text-gray-900">
+                      {category.total_occurrences || 0} occurrences
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-xs text-gray-600">
+                    <span className="bg-red-100 text-red-800 px-2 py-1 rounded">
+                      Critical: {category.critical_count}
+                    </span>
+                    <span className="bg-yellow-100 text-yellow-800 px-2 py-1 rounded">
+                      Major: {category.major_count}
+                    </span>
+                    <span className="bg-green-100 text-green-800 px-2 py-1 rounded">
+                      Minor: {category.minor_count}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Card>
+
+        {/* Action Type Statistics */}
+        <Card>
+          <div className="p-6">
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">Action Types</h3>
+            <div className="space-y-3">
+              {stats.actions.statistics.map((stat: any) => {
+                const isPass = stat.verification_result === 'PASS';
+                return (
+                  <div key={`${stat.action_type}-${stat.verification_result}`} className="flex items-center justify-between">
+                    <div className="flex items-center">
+                      {isPass ? (
+                        <CheckCircleIcon className="h-5 w-5 text-green-600 mr-2" />
+                      ) : stat.verification_result === 'FAIL' ? (
+                        <XCircleIcon className="h-5 w-5 text-red-600 mr-2" />
+                      ) : (
+                        <ClockIcon className="h-5 w-5 text-gray-400 mr-2" />
+                      )}
+                      <div>
+                        <p className="text-sm font-medium text-gray-900">{stat.action_type}</p>
+                        <p className="text-xs text-gray-600">
+                          {stat.verification_result}
+                          {stat.avg_time_minutes && ` • ${Math.round(parseFloat(stat.avg_time_minutes))} min avg`}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-sm font-semibold text-gray-900">{stat.count}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </Card>
+      </div>
 
       {/* Row 5: Cycle Statistics */}
       {stats.cycles.statistics.length > 0 && (

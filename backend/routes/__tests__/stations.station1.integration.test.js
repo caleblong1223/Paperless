@@ -4,6 +4,9 @@ const express = require('express');
 let app;
 
 beforeAll(async () => {
+  // Force stations router into in-memory workflow mode for tests
+  process.env.TEST_STATION_WORKFLOW_MODE = 'in-memory';
+
   // Initialize station config service before importing routes
   const stationConfigService = (await import('../../services/stationConfigService.js')).default;
   if (!stationConfigService.initialized) {
@@ -61,9 +64,7 @@ describe('Station 1 - Assembly & EL Integration', () => {
     expect(names2).not.toContain('mirror_examination');
   });
 
-  test.skip('Scan -> Inspect advances workflow to next step', async () => {
-    // This test requires database access - skipping for now
-    // TODO: Set up test database or mock database queries for integration tests
+  test('Scan -> Inspect advances workflow to next step', async () => {
     // Scan to initialize workflow
     const scanRes = await request(app)
       .post('/api/v1/stations/1/scan')

@@ -12,9 +12,7 @@ import {
   BarcodeError
 } from '../barcodeProcessor.js';
 
-describe.skip('Barcode Processing System', () => {
-  // TODO(legacy-tests): Revisit once barcodeProcessor is fully synced with PRD spec and shared validator.
-  
+describe('Barcode Processing System', () => {
   describe('parseBarcode', () => {
     test('should parse valid barcode correctly', () => {
       const barcode = 'CRS24WT3600001';
@@ -24,8 +22,8 @@ describe.skip('Barcode Processing System', () => {
         raw: 'CRS24WT3600001',
         companyPrefix: 'CRS',
         year: '24',
-        factory: 'W',
-        batch: 'T',
+        frameType: 'W',
+        backsheetType: 'T',
         panelType: '36',
         sequence: '00001'
       });
@@ -47,8 +45,10 @@ describe.skip('Barcode Processing System', () => {
     });
 
     test('should throw error for invalid length', () => {
-      expect(() => parseBarcode('CRS24WT360001')).toThrow(BarcodeError);
-      expect(() => parseBarcode('CRS24WT36000001')).toThrow(BarcodeError);
+      // Too short
+      expect(() => parseBarcode('CRS24WT36')).toThrow(BarcodeError);
+      // Too long
+      expect(() => parseBarcode('CRS24WT360000000000')).toThrow(BarcodeError);
     });
 
     test('should throw error for invalid input', () => {
@@ -62,8 +62,8 @@ describe.skip('Barcode Processing System', () => {
     const validComponents = {
       companyPrefix: 'CRS',
       year: '24',
-      factory: 'W',
-      batch: 'T',
+      frameType: 'W',
+      backsheetType: 'T',
       panelType: '36',
       sequence: '00001'
     };
@@ -95,13 +95,13 @@ describe.skip('Barcode Processing System', () => {
       expect(result.errors[0].code).toBe('INVALID_YEAR');
     });
 
-    test('should reject invalid factory code', () => {
-      const components = { ...validComponents, factory: 'X' };
+    test('should reject invalid frame type', () => {
+      const components = { ...validComponents, frameType: 'X' };
       const result = validateBarcodeComponents(components);
       
       expect(result.isValid).toBe(false);
-      expect(result.errors[0].component).toBe('factory');
-      expect(result.errors[0].code).toBe('INVALID_FACTORY');
+      expect(result.errors[0].component).toBe('frameType');
+      expect(result.errors[0].code).toBe('INVALID_FRAME_TYPE');
     });
 
     test('should reject invalid panel type', () => {
@@ -126,8 +126,8 @@ describe.skip('Barcode Processing System', () => {
       const components = {
         companyPrefix: 'ABC',
         year: '15',
-        factory: 'X',
-        batch: 'T',
+        frameType: 'X',
+        backsheetType: 'T',
         panelType: '99',
         sequence: '123'
       };
@@ -171,9 +171,9 @@ describe.skip('Barcode Processing System', () => {
   });
 
   describe('processBarcodeComplete', () => {
-    test('should process valid Line 1 barcode completely', () => {
+    test('should process valid Line 1 barcode completely', async () => {
       const barcode = 'CRS24WT3600001';
-      const result = processBarcodeComplete(barcode);
+      const result = await processBarcodeComplete(barcode, { includeDBData: false });
       
       expect(result.success).toBe(true);
       expect(result.barcode).toBe(barcode);
@@ -186,9 +186,9 @@ describe.skip('Barcode Processing System', () => {
       expect(result.processedAt).toBeDefined();
     });
 
-    test('should process valid Line 2 barcode completely', () => {
+    test('should process valid Line 2 barcode completely', async () => {
       const barcode = 'CRS24WT14400001';
-      const result = processBarcodeComplete(barcode);
+      const result = await processBarcodeComplete(barcode, { includeDBData: false });
       
       expect(result.success).toBe(true);
       expect(result.lineAssignment.lineNumber).toBe(2);
@@ -197,9 +197,9 @@ describe.skip('Barcode Processing System', () => {
       expect(result.manufacturing.initialStation).toBe(5);
     });
 
-    test('should handle invalid barcode gracefully', () => {
+    test('should handle invalid barcode gracefully', async () => {
       const barcode = 'INVALID123';
-      const result = processBarcodeComplete(barcode);
+      const result = await processBarcodeComplete(barcode, { includeDBData: false });
       
       expect(result.success).toBe(false);
       expect(result.barcode).toBe(barcode);
@@ -209,9 +209,9 @@ describe.skip('Barcode Processing System', () => {
       expect(result.processedAt).toBeDefined();
     });
 
-    test('should handle validation failures', () => {
+    test('should handle validation failures', async () => {
       const barcode = 'ABC24WT3600001'; // Invalid company prefix
-      const result = processBarcodeComplete(barcode);
+      const result = await processBarcodeComplete(barcode, { includeDBData: false });
       
       expect(result.success).toBe(false);
       expect(result.validation.isValid).toBe(false);
@@ -224,7 +224,8 @@ describe.skip('Barcode Processing System', () => {
       const barcode = generateTestBarcode();
       
       expect(barcode).toMatch(/^CRS\d{2}[WBT][TWB](36|40|60|72|144)\d{5}$/);
-      expect(barcode.length).toBe(BARCODE_CONFIG.TOTAL_LENGTH);
+      expect(barcode.length).toBeGreaterThanOrEqual(BARCODE_CONFIG.MIN_LENGTH);
+      expect(barcode.length).toBeLessThanOrEqual(BARCODE_CONFIG.MAX_LENGTH);
     });
 
     test('should generate barcode with custom options', () => {
@@ -258,10 +259,11 @@ describe.skip('Barcode Processing System', () => {
       expect(info.format).toBe('CRSYYFBPP#####');
       expect(info.description).toBeDefined();
       expect(info.components).toBeDefined();
-      expect(info.totalLength).toBe(BARCODE_CONFIG.TOTAL_LENGTH);
       expect(info.validPanelTypes).toEqual(BARCODE_CONFIG.VALID_PANEL_TYPES);
       expect(info.lineAssignments).toEqual(BARCODE_CONFIG.LINE_ASSIGNMENTS);
-      expect(info.examples).toHaveLength(2);
+      expect(info.minLength).toBe(BARCODE_CONFIG.MIN_LENGTH);
+      expect(info.maxLength).toBe(BARCODE_CONFIG.MAX_LENGTH);
+      expect(info.examples).toHaveLength(3);
     });
   });
 
@@ -278,7 +280,7 @@ describe.skip('Barcode Processing System', () => {
   });
 
   describe('Real-world Manufacturing Scenarios', () => {
-    test('should handle rapid consecutive barcode processing', () => {
+    test('should handle rapid consecutive barcode processing', async () => {
       const barcodes = [
         'CRS24WT3600001',
         'CRS24WT4000002', 
@@ -287,7 +289,9 @@ describe.skip('Barcode Processing System', () => {
         'CRS24WT14400005'
       ];
 
-      const results = barcodes.map(barcode => processBarcodeComplete(barcode));
+      const results = await Promise.all(
+        barcodes.map(barcode => processBarcodeComplete(barcode, { includeDBData: false }))
+      );
       
       // All should be valid
       results.forEach(result => {
@@ -302,7 +306,7 @@ describe.skip('Barcode Processing System', () => {
       expect(results[4].lineAssignment.lineNumber).toBe(2); // 144
     });
 
-    test('should handle mixed valid and invalid barcodes', () => {
+    test('should handle mixed valid and invalid barcodes', async () => {
       const barcodes = [
         'CRS24WT3600001', // Valid
         'INVALID123',     // Invalid length
@@ -310,7 +314,9 @@ describe.skip('Barcode Processing System', () => {
         'CRS24WT14400003' // Valid
       ];
 
-      const results = barcodes.map(barcode => processBarcodeComplete(barcode));
+      const results = await Promise.all(
+        barcodes.map(barcode => processBarcodeComplete(barcode, { includeDBData: false }))
+      );
       
       expect(results[0].success).toBe(true);
       expect(results[1].success).toBe(false);
@@ -318,9 +324,9 @@ describe.skip('Barcode Processing System', () => {
       expect(results[3].success).toBe(true);
     });
 
-    test('should provide manufacturing metadata for workflow integration', () => {
+    test('should provide manufacturing metadata for workflow integration', async () => {
       const barcode = 'CRS24WT3600001';
-      const result = processBarcodeComplete(barcode);
+      const result = await processBarcodeComplete(barcode, { includeDBData: false });
       
       // Verify manufacturing metadata is suitable for database integration
       expect(result.manufacturing.panelTypeEnum).toBe('TYPE_36');

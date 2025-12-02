@@ -20,9 +20,17 @@ Object.defineProperty(window, 'localStorage', {
 global.fetch = jest.fn();
 
 describe('OfflineSyncService', () => {
+  let consoleErrorSpy: jest.SpyInstance;
+
   beforeEach(() => {
     jest.clearAllMocks();
     localStorageMock.getItem.mockReturnValue('[]');
+    // Silence expected error-path logs while still allowing assertions if needed
+    consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    consoleErrorSpy.mockRestore();
   });
 
   describe('Sync Status Management', () => {

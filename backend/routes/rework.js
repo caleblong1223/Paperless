@@ -523,17 +523,106 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
       `;
       const reworkResult = await client.query(reworkQuery, [panelId]);
 
+      let reworkEntry;
+      
       if (reworkResult.rows.length === 0) {
-        await client.query('ROLLBACK');
-        client.release();
-        return res.status(404).json({
-          success: false,
-          error: 'No rework queue entry found for this panel',
-          code: 'REWORK_ENTRY_NOT_FOUND'
-        });
-      }
+        // If no rework queue entry exists and decision is 'R', create one
+        if (decision === 'R') {
+          // Get a default failure reason code (use a generic one)
+          const defaultFailureReasonQuery = `
+            SELECT code, category, severity
+            FROM failure_reasons
+            WHERE category = 'COSMETIC'
+            LIMIT 1
+          `;
+          const failureReasonResult = await client.query(defaultFailureReasonQuery);
+          
+          if (failureReasonResult.rows.length === 0) {
+            await client.query('ROLLBACK');
+            client.release();
+            return res.status(500).json({
+              success: false,
+              error: 'No failure reasons configured in system',
+              code: 'NO_FAILURE_REASONS'
+            });
+          }
 
-      const reworkEntry = reworkResult.rows[0];
+          const defaultFailureReason = failureReasonResult.rows[0];
+          
+          // Use panel's current station as failure station, or get first station if none
+          let failureStationId = panel.current_station_id;
+          if (!failureStationId) {
+            const stationQuery = `
+              SELECT id FROM stations
+              WHERE line = $1
+              ORDER BY station_number ASC
+              LIMIT 1
+            `;
+            const stationResult = await client.query(stationQuery, [
+              panel.line_assignment === 'LINE_2' ? 2 : 1
+            ]);
+            if (stationResult.rows.length > 0) {
+              failureStationId = stationResult.rows[0].id;
+            } else {
+              await client.query('ROLLBACK');
+              client.release();
+              return res.status(404).json({
+                success: false,
+                error: 'No station found for panel line',
+                code: 'STATION_NOT_FOUND'
+              });
+            }
+          }
+
+          // Create rework queue entry
+          const createReworkQuery = `
+            INSERT INTO rework_queue (
+              panel_id,
+              failure_station_id,
+              failure_reason_code,
+              failure_category,
+              severity,
+              priority,
+              status,
+              failure_notes,
+              supervisor_notes,
+              supervisor_failure_checklist
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            RETURNING id, failure_station_id, re_entry_station_id, operator_failure_checklist
+          `;
+          
+          const createResult = await client.query(createReworkQuery, [
+            panelId,
+            failureStationId,
+            defaultFailureReason.code,
+            defaultFailureReason.category,
+            defaultFailureReason.severity,
+            5, // Default priority
+            'QUEUED',
+            supervisorNotes || notes || 'Submitted to rework by supervisor',
+            supervisorNotes || notes || 'Submitted to rework by supervisor',
+            supervisorChecklist ? JSON.stringify(supervisorChecklist) : null
+          ]);
+
+          reworkEntry = {
+            id: createResult.rows[0].id,
+            failure_station_id: createResult.rows[0].failure_station_id,
+            re_entry_station_id: createResult.rows[0].re_entry_station_id,
+            operator_failure_checklist: createResult.rows[0].operator_failure_checklist
+          };
+        } else {
+          // For other decisions, require existing entry
+          await client.query('ROLLBACK');
+          client.release();
+          return res.status(404).json({
+            success: false,
+            error: 'No rework queue entry found for this panel',
+            code: 'REWORK_ENTRY_NOT_FOUND'
+          });
+        }
+      } else {
+        reworkEntry = reworkResult.rows[0];
+      }
 
       if (decision === 'F') {
         // Mark panel as final failure

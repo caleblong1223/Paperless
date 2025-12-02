@@ -151,7 +151,7 @@ export default function ReworkDashboard() {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to process rework decision');
+        throw new Error(errorData.message || errorData.error || 'Failed to process rework decision');
       }
 
       const result = await response.json();

@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ManualEntryFields from '../ManualEntryFields';
 
@@ -156,6 +156,7 @@ describe('ManualEntryFields', () => {
   });
 
   test('handles save button click', async () => {
+    jest.useFakeTimers();
     render(<ManualEntryFields {...defaultProps} />);
     
     // Fill in valid data
@@ -172,9 +173,14 @@ describe('ManualEntryFields', () => {
     
     expect(screen.getByText('Saving...')).toBeInTheDocument();
     
-    await waitFor(() => {
-      expect(screen.getByText('Save')).toBeInTheDocument();
-    }, { timeout: 2000 });
+    // Fast-forward the simulated save delay
+    await act(async () => {
+      jest.advanceTimersByTime(1100);
+    });
+
+    expect(screen.getByText('Save')).toBeInTheDocument();
+
+    jest.useRealTimers();
   });
 
   test('handles reset button click', () => {

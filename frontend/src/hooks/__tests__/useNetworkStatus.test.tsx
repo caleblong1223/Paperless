@@ -31,9 +31,17 @@ Object.defineProperty(navigator, 'serviceWorker', {
 });
 
 describe('useNetworkStatus', () => {
+  let consoleErrorSpy: jest.SpyInstance;
+
   beforeEach(() => {
     jest.clearAllMocks();
     mockOnline = true;
+    // Suppress expected service worker / network error logs during tests
+    consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    consoleErrorSpy.mockRestore();
   });
 
   it('returns basic online status derived from navigator.onLine', async () => {

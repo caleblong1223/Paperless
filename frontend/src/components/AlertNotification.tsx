@@ -17,9 +17,9 @@ import type { SecurityAlert } from '../services/alertService';
 
 interface AlertNotificationProps {
   alert: SecurityAlert;
-  onAcknowledge: (alertId: string) => void;
-  onDismiss: (alertId: string) => void;
-  onResolve: (alertId: string) => void;
+  onAcknowledge: (id: string) => void;
+  onDismiss: (id: string) => void;
+  onResolve: (id: string) => void;
   autoHide?: boolean;
   autoHideDelay?: number;
 }

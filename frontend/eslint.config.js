@@ -6,7 +6,7 @@ import parser from '@typescript-eslint/parser'
 
 export default [
   {
-    ignores: ['dist'],
+    ignores: ['dist', 'dev-dist', 'dev-dist/**/*'],
   },
   {
     files: ['**/*.{ts,tsx}'],

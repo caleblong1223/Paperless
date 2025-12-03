@@ -90,7 +90,7 @@ if (typeof (global as any).import?.meta === 'undefined') {
 
 // Mock navigator.serviceWorker for service worker tests
 if (typeof navigator !== 'undefined' && !navigator.serviceWorker) {
-  const mockRegistration = {
+  const mockRegistration : any = {
     installing: null,
     waiting: null,
     active: null,

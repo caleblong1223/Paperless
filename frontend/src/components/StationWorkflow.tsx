@@ -19,6 +19,11 @@ import type {
 import LoadingSpinner from './ui/LoadingSpinner';
 import { StationThemeProvider } from '../contexts/StationThemeContext';
 import { useAnalytics } from '../hooks/useAnalytics';
+import BarcodeDisplay from './ui/BarcodeDisplay';
+
+// Debug logging - disabled in production
+const DEBUG = import.meta.env.DEV && false; // Set to true to enable debug logging
+const debugLog = (...args: any[]) => { if (DEBUG) console.log(...args); };
 
 interface StationWorkflowProps {
   stationId?: number;
@@ -74,7 +79,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   // Use reducer for queue status to ensure synchronous updates
   const [queueStatus, dispatchQueueUpdate] = useReducer(
     (_state: any, action: any) => {
-      console.log('🔄 [REDUCER] Updating queue state:', action);
+      debugLog('🔄 [REDUCER] Updating queue state:', action);
       return action; // Always replace with new state
     },
     null
@@ -141,7 +146,6 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         setWorkflowStatus('idle');
       }
     } catch (err) {
-      console.error('Failed to load station info:', err);
       setError(err instanceof StationWorkflowError ? err.message : 'Failed to load station information');
     } finally {
       setIsLoading(false);
@@ -193,7 +197,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         const criteria = await stationWorkflowService.getStationCriteria(currentStationId, line);
         setStationCriteria(criteria);
       } catch (err) {
-        console.error('Failed to load station criteria:', err);
+        debugLog('Failed to load station criteria:', err);
       }
     };
     loadStationCriteria();
@@ -221,7 +225,6 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       const criteria = await stationWorkflowService.getInspectionCriteria(stepId, line);
       setInspectionCriteria(criteria);
     } catch (err) {
-      console.error('Failed to load inspection criteria:', err);
       setError(err instanceof StationWorkflowError ? err.message : 'Failed to load inspection criteria');
     }
   }, [stationInfo]);
@@ -235,9 +238,9 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setIsProcessing(true);
       setError(null);
       
-      console.log('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId);
+      debugLog('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId);
       const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
-      console.log('✅ Panel scanned:', panelInfo);
+      debugLog('✅ Panel scanned:', panelInfo);
       
       // Note: Rescan detection would be handled by the backend if needed
       // The PanelInfo interface doesn't include rescan/previousInspection properties
@@ -248,9 +251,9 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       
       // Load workflow steps for this station type
       if (stationInfo) {
-        console.log('📋 Loading workflow steps for station type:', stationInfo.type);
+        debugLog('📋 Loading workflow steps for station type:', stationInfo.type);
         const steps = await stationWorkflowService.getWorkflowSteps(stationInfo.type);
-        console.log('✅ Workflow steps loaded:', steps.length, 'steps');
+        debugLog('✅ Workflow steps loaded:', steps.length, 'steps');
         const newWorkflowState: WorkflowState = {
           currentStep: 0,
           totalSteps: steps.length,
@@ -263,18 +266,17 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         
         // Start with first step
         if (steps.length > 0) {
-          console.log('🚀 Starting first step:', steps[0].name);
+          debugLog('🚀 Starting first step:', steps[0].name);
           setCurrentStep(steps[0]);
           await loadInspectionCriteria(steps[0].id);
           setWorkflowStatus('inspecting');
-          console.log('✅ Workflow started successfully');
+          debugLog('✅ Workflow started successfully');
         }
       } else {
-        console.error('❌ Station info not loaded!');
         setError('Station information not available');
       }
     } catch (err) {
-      console.error('❌ Failed to process barcode scan:', err);
+      debugLog('❌ Failed to process barcode scan:', err);
       const errorMessage = err instanceof StationWorkflowError ? err.message : 'Failed to process barcode scan';
       const errorCode = err instanceof StationWorkflowError ? err.code : '';
       const errorDetails = (err instanceof StationWorkflowError && err.details) ? err.details : (err as any)?.data?.details || {};
@@ -311,7 +313,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           setIsProcessing(true);
           setError(null);
           try {
-            console.log('🔄 Fetching existing panel:', barcode);
+            debugLog('🔄 Fetching existing panel:', barcode);
             const response = await fetch(`/api/v1/stations/${currentStationId}/scan/existing/${barcode}`, {
               method: 'GET',
               headers: {
@@ -321,7 +323,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
 
             if (response.ok) {
               const data = await response.json();
-              console.log('✅ Existing panel fetched:', data.data);
+              debugLog('✅ Existing panel fetched:', data.data);
               
               // Set panel
               setCurrentPanel(data.data);
@@ -330,9 +332,9 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               
               // Load workflow steps for this station type (same as normal scan)
               if (stationInfo) {
-                console.log('📋 Loading workflow steps for station type:', stationInfo.type);
+                debugLog('📋 Loading workflow steps for station type:', stationInfo.type);
                 const steps = await stationWorkflowService.getWorkflowSteps(stationInfo.type);
-                console.log('✅ Workflow steps loaded:', steps.length, 'steps');
+                debugLog('✅ Workflow steps loaded:', steps.length, 'steps');
                 const newWorkflowState: WorkflowState = {
                   currentStep: 0,
                   totalSteps: steps.length,
@@ -345,14 +347,13 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                 
                 // Start with first step
                 if (steps.length > 0) {
-                  console.log('🚀 Starting first step:', steps[0].name);
+                  debugLog('🚀 Starting first step:', steps[0].name);
                   setCurrentStep(steps[0]);
                   await loadInspectionCriteria(steps[0].id);
                   setWorkflowStatus('inspecting');
-                  console.log('✅ Workflow started successfully');
+                  debugLog('✅ Workflow started successfully');
                 }
               } else {
-                console.error('❌ Station info not loaded!');
                 setError('Station information not available');
               }
               
@@ -368,14 +369,12 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             }
           } catch (fetchErr) {
             alert('❌ Failed to Load Panel\n\nFailed to connect to the server.\n\nPlease contact your supervisor.');
-            console.error('Failed to fetch existing panel:', fetchErr);
             setError('Failed to fetch existing panel');
           } finally {
             setIsProcessing(false);
           }
         } else {
           // User chose to CANCEL - just clear error and return to scanning state
-          console.log('❌ User cancelled duplicate panel scan');
           setError(null);
           setIsProcessing(false);
           // Return to idle/scanning state - ready for next scan
@@ -401,27 +400,18 @@ export default function StationWorkflow({ stationId: propStationId, className = 
 
   // Complete current workflow step
   const completeCurrentStep = useCallback(async () => {
-    console.log('[SUBMIT DEBUG] completeCurrentStep called', { 
-      currentStationId, 
-      currentStep, 
-      currentPanel,
-      inspectionResult,
-      hasStep: !!currentStep 
-    });
+    debugLog('[SUBMIT] completeCurrentStep called', { currentStationId, currentStep, currentPanel, inspectionResult });
     
     if (!currentStationId) {
-      console.error('[SUBMIT ERROR] No currentStationId');
       return;
     }
     
     if (!currentPanel) {
-      console.error('[SUBMIT ERROR] No currentPanel');
       setError('No panel scanned');
       return;
     }
     
     if (!inspectionResult) {
-      console.error('[SUBMIT ERROR] No inspectionResult selected');
       setError('Please select PASS or FAIL');
       return;
     }
@@ -501,11 +491,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         notesToSubmit = inspectionNotes?.trim() || undefined;
       }
       
-      console.log('[SUBMIT DEBUG] Preparing criteria', { 
-        stationId: currentStationId, 
-        criteriaCount: inspectionCriteria.length,
-        result: inspectionResult
-      });
+      debugLog('[SUBMIT] Preparing criteria', { stationId: currentStationId, criteriaCount: inspectionCriteria.length, result: inspectionResult });
       
       // If FAIL result, add common failure checklist to the criteria array
       // Note: Station-specific fail criteria list is now display-only
@@ -553,12 +539,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         notesToSubmit = `Wattage: ${panelWattage}W${notesToSubmit ? '\n' + notesToSubmit : ''}`;
       }
 
-      console.log('[SUBMIT DEBUG] Calling submitInspectionResults', {
-        stationId: currentStationId,
-        panelId: currentPanel.id,
-        criteriaCount: criteriaToSubmit.length,
-        result: inspectionResult
-      });
+      debugLog('[SUBMIT] Calling submitInspectionResults', { stationId: currentStationId, panelId: currentPanel.id });
 
       let result;
       try {
@@ -569,9 +550,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           inspectionResult,
           notesToSubmit
         );
-        console.log('[SUBMIT DEBUG] API call successful', result);
+        debugLog('[SUBMIT] API call successful', result);
       } catch (apiError) {
-        console.error('[SUBMIT ERROR] API call failed:', apiError);
         throw apiError;
       }
 
@@ -630,12 +610,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       
       // Refresh queue status to show updated counts immediately after inspection
       // Add small delay to ensure backend has processed the inspection
-      console.log('🔄 [WORKFLOW] Refreshing queue status after inspection completion');
       setTimeout(() => {
         loadQueue();
       }, 500); // 500ms delay to allow backend to update
     } catch (err: any) {
-      console.error('Failed to complete workflow step:', err);
       const errorMessage = err instanceof StationWorkflowError 
         ? err.message 
         : (err?.message || err?.toString() || 'Failed to complete workflow step');
@@ -677,7 +655,6 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       // Reload station info
       await loadStationInfo();
     } catch (err) {
-      console.error('Failed to clear current panel:', err);
       setError(err instanceof StationWorkflowError ? err.message : 'Failed to clear current panel');
       track('clear_panel_error', { error: err instanceof StationWorkflowError ? err.message : String(err) });
     } finally {
@@ -798,7 +775,21 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       {/* Current Panel Status */}
       {currentPanel && (
         <div className="card">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Current Panel</h3>
+          <div className="flex items-start justify-between mb-4">
+            <h3 className="text-lg font-medium text-gray-900">Current Panel</h3>
+            {/* Barcode Display - Upper Right (Stations 1 and 4 only) */}
+            {(currentStationId === 1 || currentStationId === 4) && currentPanel?.barcode && (
+              <div className="flex-shrink-0 ml-4">
+                <BarcodeDisplay 
+                  value={currentPanel.barcode}
+                  width={1.5}
+                  height={50}
+                  displayValue={true}
+                  className="bg-white p-2 rounded border border-gray-200 shadow-sm"
+                />
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <p className="text-sm text-gray-600">Barcode</p>

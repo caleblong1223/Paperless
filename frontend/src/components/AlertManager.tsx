@@ -9,9 +9,9 @@ import type { SecurityAlert } from '../services/alertService';
 
 interface AlertManagerProps {
   alerts: SecurityAlert[];
-  onAcknowledge: (alertId: string) => void;
-  onResolve: (alertId: string) => void;
-  onDismiss: (alertId: string) => void;
+  onAcknowledge: (id: string) => void;
+  onResolve: (id: string) => void;
+  onDismiss: (id: string) => void;
   maxToasts?: number;
   toastDuration?: number;
   toastPosition?: 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';

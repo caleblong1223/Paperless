@@ -244,7 +244,7 @@ body.barcode-scanner-active .app-container {
 
   /* Improved sidebar positioning */
   .sidebar-desktop {
-    @apply fixed left-0 top-16 bottom-0 bg-white border-r border-gray-200 shadow-lg;
+    @apply fixed left-0 top-0 bottom-0 bg-white border-r border-gray-200 shadow-lg z-40;
     -webkit-overflow-scrolling: touch;
   }
 

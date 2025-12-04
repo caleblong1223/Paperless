@@ -119,6 +119,11 @@ const [printingCurrent, setPrintingCurrent] = useState(false);
 const [downloadingPalletId, setDownloadingPalletId] = useState<number | null>(null);
 const [printingPalletId, setPrintingPalletId] = useState<number | null>(null);
 const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null);
+const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
+  // Pallet full - create new pallet prompt
+  const [showPalletFullModal, setShowPalletFullModal] = useState(false);
+  const [palletFullInfo, setPalletFullInfo] = useState<{ palletNumber: string; moId: number; pendingBarcode: string } | null>(null);
+  const [isCreatingNewPallet, setIsCreatingNewPallet] = useState(false);
   const [availableOrders, setAvailableOrders] = useState<ManufacturingOrderOption[]>([]);
   const [selectedMoId, setSelectedMoId] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -338,6 +343,52 @@ const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null
       setPrintingPalletId(null);
     }
   }, []);
+
+  // Print all sheets for selected MO
+  const handlePrintAllSheetsForMO = useCallback(async () => {
+    if (completedPallets.length === 0) {
+      alert('No pallets to print for this manufacturing order.');
+      return;
+    }
+
+    const token = getAccessToken();
+    if (!token) {
+      alert('Authentication required to print pallet sheets.');
+      return;
+    }
+
+    setIsPrintingAllSheets(true);
+    let printedCount = 0;
+
+    try {
+      for (const pallet of completedPallets) {
+        const response = await fetch(`/api/v1/pallets/${pallet.id}/sheet`, {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
+
+        if (response.ok) {
+          const blob = await response.blob();
+          const url = window.URL.createObjectURL(blob);
+          window.open(url, '_blank', 'noopener,noreferrer');
+          printedCount++;
+          // Small delay between opening tabs to prevent browser blocking
+          await new Promise(resolve => setTimeout(resolve, 300));
+        }
+      }
+      
+      if (printedCount > 0) {
+        alert(`Opened ${printedCount} pallet sheet(s) for printing.`);
+      }
+    } catch (error: any) {
+      console.error('Failed to print all sheets:', error);
+      alert(error.message || 'Failed to print pallet sheets');
+    } finally {
+      setIsPrintingAllSheets(false);
+    }
+  }, [completedPallets]);
 
   // Create manual pallet
   const createManualPallet = useCallback(async (moId: number, capacity: number, quantity?: number) => {
@@ -670,6 +721,17 @@ const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null
         }
       } else {
         const errorData = await addResponse.json();
+        // Check if pallet is full - offer to create new pallet
+        if (errorData.code === 'PALLET_FULL') {
+          setPalletFullInfo({
+            palletNumber: palletToEdit.palletNumber,
+            moId: palletToEdit.moId,
+            pendingBarcode: barcode
+          });
+          setShowPalletFullModal(true);
+          setLastPalletAction(`⚠️ Pallet ${palletToEdit.palletNumber} is full`);
+          return;
+        }
         throw new Error(errorData.message || 'Failed to add panel to pallet');
       }
     } catch (error: any) {
@@ -722,6 +784,68 @@ const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null
       alert(`Failed to close pallet: ${error.message}`);
     }
   }, [palletToClose, closeStatus, closeNotes, loadPalletInfo, loadCompletedPallets, palletInfo]);
+
+  // Handle creating a new pallet when current one is full
+  const handleCreateNewPalletFromFull = useCallback(async () => {
+    if (!palletFullInfo) return;
+    
+    try {
+      setIsCreatingNewPallet(true);
+      const token = getAccessToken();
+      if (!token) {
+        alert('Authentication required');
+        return;
+      }
+      
+      // Create new pallet for the same MO
+      const createResponse = await fetch('/api/v1/pallets', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          moId: palletFullInfo.moId,
+          capacity: 25 // Default capacity
+        })
+      });
+      
+      if (!createResponse.ok) {
+        const errorData = await createResponse.json();
+        throw new Error(errorData.message || 'Failed to create new pallet');
+      }
+      
+      const newPalletData = await createResponse.json();
+      const newPallet = newPalletData.data;
+      
+      setLastPalletAction(`✅ New pallet ${newPallet.palletNumber || newPallet.pallet_number} created`);
+      setShowPalletFullModal(false);
+      
+      // Refresh pallet list
+      await loadPalletInfo();
+      if (palletFullInfo.moId) {
+        await loadCompletedPallets(palletFullInfo.moId);
+      }
+      
+      // Set the new pallet as the one being edited so user can add the pending panel
+      setPalletToEdit({
+        id: newPallet.id,
+        palletNumber: newPallet.palletNumber || newPallet.pallet_number,
+        moId: palletFullInfo.moId,
+        orderNumber: palletInfo?.orderNumber || '',
+        status: 'OPEN',
+        averageWattage: null
+      });
+      setShowAddPanelToClosed(true);
+      
+      setPalletFullInfo(null);
+    } catch (error: any) {
+      console.error('Failed to create new pallet:', error);
+      alert(`Failed to create new pallet: ${error.message}`);
+    } finally {
+      setIsCreatingNewPallet(false);
+    }
+  }, [palletFullInfo, loadPalletInfo, loadCompletedPallets, palletInfo]);
 
   // Load pallet info on component mount
   useEffect(() => {
@@ -1077,6 +1201,21 @@ const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null
             >
               Select Order
             </Button>
+            {selectedMoId && completedPallets.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handlePrintAllSheetsForMO}
+                disabled={isPrintingAllSheets}
+              >
+                {isPrintingAllSheets ? (
+                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-1" />
+                ) : (
+                  <PrinterIcon className="h-4 w-4 mr-1" />
+                )}
+                Print All ({completedPallets.length})
+              </Button>
+            )}
           </div>
         </div>
         {isLoadingCompletedPallets ? (
@@ -1432,41 +1571,17 @@ const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null
               </div>
             </div>
 
-            <div className="flex gap-3 pt-4 border-t">
+            <div className="pt-4 border-t">
               <Button
-                variant="outline"
+                variant="primary"
                 onClick={() => {
                   setShowPalletModal(false);
                   setPalletToEdit(null);
                 }}
-                className="flex-1"
+                className="w-full py-3 text-base"
               >
                 Close
               </Button>
-              <div className="flex flex-1 gap-2">
-                <Button
-                  variant="primary"
-                  onClick={async () => {
-                    await downloadPalletSheet(palletData.palletInfo.id, palletData.palletInfo.palletNumber);
-                    setShowPalletModal(false);
-                  }}
-                  className="flex-1"
-                >
-                  <DocumentTextIcon className="h-5 w-5 mr-2" />
-                  Download
-                </Button>
-                <Button
-                  variant="primary"
-                  onClick={async () => {
-                    await printPalletSheet(palletData.palletInfo.id);
-                    setShowPalletModal(false);
-                  }}
-                  className="flex-1"
-                >
-                  <PrinterIcon className="h-5 w-5 mr-2" />
-                  Print
-                </Button>
-              </div>
             </div>
           </div>
         ) : (
@@ -1826,6 +1941,60 @@ const [activatingPalletId, setActivatingPalletId] = useState<number | null>(null
         )}
       </Modal>
 
+      {/* Pallet Full - Create New Pallet Prompt */}
+      <Modal
+        isOpen={showPalletFullModal}
+        onClose={() => {
+          setShowPalletFullModal(false);
+          setPalletFullInfo(null);
+        }}
+        title="Pallet Full"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="text-center">
+            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-yellow-100 mb-4">
+              <CubeIcon className="h-6 w-6 text-yellow-600" />
+            </div>
+            <p className="text-gray-700">
+              Pallet <span className="font-semibold">{palletFullInfo?.palletNumber}</span> is full.
+            </p>
+            <p className="text-gray-600 mt-2">
+              Would you like to create a new pallet for this manufacturing order?
+            </p>
+          </div>
+          
+          <div className="flex gap-3 pt-4 border-t">
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={() => {
+                setShowPalletFullModal(false);
+                setPalletFullInfo(null);
+              }}
+              disabled={isCreatingNewPallet}
+            >
+              No
+            </Button>
+            <Button
+              variant="primary"
+              className="flex-1"
+              onClick={handleCreateNewPalletFromFull}
+              disabled={isCreatingNewPallet}
+            >
+              {isCreatingNewPallet ? (
+                <>
+                  <LoadingSpinner size="sm" />
+                  <span className="ml-2">Creating...</span>
+                </>
+              ) : (
+                'Yes, Create New Pallet'
+              )}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       {/* Manual Pallet Creation Modal */}
       <ManualPalletModal
         isOpen={showManualPalletModal}
@@ -2000,8 +2169,8 @@ function ManualPalletModal({ isOpen, onClose, onCreatePallet }: ManualPalletModa
             onChange={(e) => handleCapacityChange(e.target.value)}
             className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           >
-            <option value="25">25 panels (72-cell standard)</option>
-            <option value="26">26 panels (144-cell large format)</option>
+            <option value="25">25 panels</option>
+            <option value="26">26 panels</option>
           </select>
           <p className="mt-1 text-xs text-gray-600">
             Maximum panels this pallet can hold

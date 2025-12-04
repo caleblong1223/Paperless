@@ -6,6 +6,7 @@ import {
   HomeIcon,
   QrCodeIcon,
   ClipboardDocumentCheckIcon,
+  ClipboardDocumentListIcon,
   Cog6ToothIcon,
   Bars3Icon,
   XMarkIcon,
@@ -19,8 +20,12 @@ import {
   ChevronDownIcon,
   BuildingOfficeIcon,
   WrenchScrewdriverIcon,
+  WrenchIcon,
   UserGroupIcon,
-  PrinterIcon
+  PrinterIcon,
+  PuzzlePieceIcon,
+  BoltIcon,
+  RectangleStackIcon
 } from '@heroicons/react/24/outline'
 
 interface LayoutProps {
@@ -50,11 +55,11 @@ type NavigationItem = NavigationItemWithHref | NavigationItemWithSubmenu
 
 // Station Panel Navigation
 const stationNavigation: NavigationItem[] = [
-  { name: 'Station 1', href: '/station-1', icon: QrCodeIcon },
-  { name: 'Station 2', href: '/station-2', icon: CubeIcon },
-  { name: 'Station 3', href: '/station-3', icon: QrCodeIcon },
-  { name: 'Station 4', href: '/station-4', icon: QrCodeIcon },
-  { name: 'Pallet Manager', href: '/pallet-manager', icon: CubeIcon },
+  { name: 'Station 1', href: '/station-1', icon: ClipboardDocumentListIcon },
+  { name: 'Station 2', href: '/station-2', icon: PuzzlePieceIcon },
+  { name: 'Station 3', href: '/station-3', icon: WrenchIcon },
+  { name: 'Station 4', href: '/station-4', icon: BoltIcon },
+  { name: 'Pallet Manager', href: '/pallet-manager', icon: RectangleStackIcon },
   { name: 'Rework Station', href: '/rework-station', icon: WrenchScrewdriverIcon },
   { name: 'Scan Panel', href: '/scan', icon: QrCodeIcon },
 ]
@@ -189,7 +194,9 @@ export default function Layout({ children }: LayoutProps) {
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
-      <header className="bg-white shadow-sm border-b border-gray-200">
+      <header className={`bg-white shadow-sm border-b border-gray-200 transition-all duration-300 ${
+        desktopSidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64'
+      }`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-16">
             <div className="flex items-center">

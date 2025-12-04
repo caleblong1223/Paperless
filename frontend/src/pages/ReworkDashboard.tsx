@@ -14,10 +14,12 @@ import {
   QueueListIcon,
   UserGroupIcon,
   ArrowTrendingUpIcon,
-  ArrowTrendingDownIcon
+  ArrowTrendingDownIcon,
+  ArrowDownTrayIcon
 } from '@heroicons/react/24/outline';
 import { Card } from '../components/ui/Card';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
+import { Button } from '../components/ui/Button';
 import { useAuth } from '../contexts/AuthContext';
 import { useReworkEvents } from '../hooks/useReworkEvents';
 import ReworkPanelDetail from '../components/ReworkPanelDetail';
@@ -212,6 +214,11 @@ export default function ReworkDashboard() {
     ? queue.reduce((sum, item) => sum + (Number(item.hours_in_queue) || 0), 0) / queue.length
     : 0;
 
+  // Export rework data to CSV
+  const handleExportRework = () => {
+    window.open('/api/v1/exports/rework.csv', '_blank');
+  };
+
   return (
     <div className="p-6 space-y-6">
       {/* Header */}
@@ -221,6 +228,10 @@ export default function ReworkDashboard() {
           <p className="text-gray-600 mt-1">Analytics & Monitoring</p>
         </div>
         <div className="flex items-center space-x-3">
+          <Button onClick={handleExportRework} variant="secondary" size="sm">
+            <ArrowDownTrayIcon className="h-4 w-4 mr-2" />
+            Export CSV
+          </Button>
           <span className={`flex items-center ${isConnected ? 'text-green-600' : 'text-gray-400'}`}>
             <span className={`h-2 w-2 rounded-full mr-2 ${isConnected ? 'bg-green-600 animate-pulse' : 'bg-gray-400'}`}></span>
             {isConnected ? 'Live' : 'Connecting...'}

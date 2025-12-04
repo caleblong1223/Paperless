@@ -1,12 +1,161 @@
-import { ClipboardDocumentCheckIcon, CheckCircleIcon, XCircleIcon } from '@heroicons/react/24/outline'
+import { useState, useEffect, useCallback } from 'react'
+import { 
+  ClipboardDocumentCheckIcon, 
+  CheckCircleIcon, 
+  XCircleIcon,
+  ArrowDownTrayIcon,
+  ArrowPathIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon
+} from '@heroicons/react/24/outline'
+import Button from '../components/ui/Button'
+import LoadingSpinner from '../components/ui/LoadingSpinner'
+
+interface Inspection {
+  id: number
+  barcode: string
+  moNumber: string
+  stationName: string
+  result: 'PASS' | 'FAIL'
+  notes: string
+  failureReasons: string[]
+  inspector: string
+  createdAt: string
+}
+
+interface InspectionStats {
+  total: number
+  passed: number
+  failed: number
+}
+
+const PAGE_SIZE = 100
 
 export default function Inspections() {
+  const [inspections, setInspections] = useState<Inspection[]>([])
+  const [stats, setStats] = useState<InspectionStats>({ total: 0, passed: 0, failed: 0 })
+  const [totalCount, setTotalCount] = useState(0)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [isLoading, setIsLoading] = useState(true)
+  const [filterStation, setFilterStation] = useState('')
+  const [filterResult, setFilterResult] = useState('')
+  const [filterDate, setFilterDate] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+
+  const getAuthToken = () => {
+    const token = localStorage.getItem('auth_tokens')
+    const parsedTokens = token ? JSON.parse(token) : null
+    return parsedTokens?.accessToken
+  }
+
+  const loadInspections = useCallback(async (page = 1) => {
+    try {
+      setIsLoading(true)
+      const accessToken = getAuthToken()
+      
+      // Build query params
+      const params = new URLSearchParams()
+      if (filterStation) params.set('station', filterStation)
+      if (filterResult) params.set('status', filterResult)
+      if (filterDate) params.set('from', filterDate)
+      if (searchQuery) params.set('search', searchQuery)
+      params.set('limit', String(PAGE_SIZE))
+      params.set('offset', String((page - 1) * PAGE_SIZE))
+      
+      const response = await fetch(`/api/v1/inspections?${params.toString()}`, {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        }
+      })
+      
+      if (response.ok) {
+        const data = await response.json()
+        const inspectionData = (data.data || data.inspections || []).map((i: any) => ({
+          id: i.id,
+          barcode: i.barcode || i.panel_barcode || '',
+          moNumber: i.mo_number || i.order_number || '',
+          stationName: i.station_name || `Station ${i.station_id}`,
+          result: i.result || i.status,
+          notes: i.notes || '',
+          failureReasons: i.failure_reasons || [],
+          inspector: i.inspector || i.username || '',
+          createdAt: i.created_at || i.inspected_at
+        }))
+        
+        setInspections(inspectionData)
+        setTotalCount(data.pagination?.total || inspectionData.length)
+        
+        // Calculate stats from current page
+        const passed = inspectionData.filter((i: Inspection) => i.result === 'PASS').length
+        const failed = inspectionData.filter((i: Inspection) => i.result === 'FAIL').length
+        setStats({
+          total: data.pagination?.total || inspectionData.length,
+          passed,
+          failed
+        })
+      }
+    } catch (error) {
+      console.error('Failed to load inspections:', error)
+    } finally {
+      setIsLoading(false)
+    }
+  }, [filterStation, filterResult, filterDate, searchQuery])
+
+  useEffect(() => {
+    loadInspections(currentPage)
+  }, [loadInspections, currentPage])
+
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [filterStation, filterResult, filterDate, searchQuery])
+
+  const totalPages = Math.ceil(totalCount / PAGE_SIZE)
+
+  const goToPage = (page: number) => {
+    if (page >= 1 && page <= totalPages) {
+      setCurrentPage(page)
+    }
+  }
+
+  // Export all inspections
+  const handleExportAll = () => {
+    const params = new URLSearchParams()
+    if (filterStation) params.set('station', filterStation)
+    if (filterResult) params.set('status', filterResult)
+    if (filterDate) params.set('from', filterDate)
+    
+    window.open(`/api/v1/exports/inspections.csv?${params.toString()}`, '_blank')
+  }
+
+  // Export failures only
+  const handleExportFailures = () => {
+    const params = new URLSearchParams()
+    if (filterStation) params.set('station', filterStation)
+    if (filterDate) params.set('from', filterDate)
+    
+    window.open(`/api/v1/exports/failures.csv?${params.toString()}`, '_blank')
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4">
       {/* Header */}
-      <div className="lg:hidden">
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">Inspections</h1>
-        <p className="text-gray-600">View inspection history and results</p>
+      <div className="flex justify-between items-start">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">Inspections</h1>
+          <p className="text-gray-600">View inspection history and results</p>
+        </div>
+        <div className="flex space-x-2">
+          <Button onClick={handleExportFailures} variant="secondary" size="sm">
+            <ArrowDownTrayIcon className="h-4 w-4 mr-2" />
+            Export Failures
+          </Button>
+          <Button onClick={handleExportAll} variant="secondary" size="sm">
+            <ArrowDownTrayIcon className="h-4 w-4 mr-2" />
+            Export All
+          </Button>
+        </div>
       </div>
 
       {/* Stats */}
@@ -18,7 +167,7 @@ export default function Inspections() {
             </div>
             <div className="ml-4">
               <h3 className="text-lg font-medium text-gray-900">Total Inspections</h3>
-              <p className="text-2xl font-bold text-primary-600">0</p>
+              <p className="text-2xl font-bold text-primary-600">{stats.total}</p>
             </div>
           </div>
         </div>
@@ -30,7 +179,7 @@ export default function Inspections() {
             </div>
             <div className="ml-4">
               <h3 className="text-lg font-medium text-gray-900">Passed</h3>
-              <p className="text-2xl font-bold text-success-600">0</p>
+              <p className="text-2xl font-bold text-success-600">{stats.passed}</p>
             </div>
           </div>
         </div>
@@ -42,7 +191,7 @@ export default function Inspections() {
             </div>
             <div className="ml-4">
               <h3 className="text-lg font-medium text-gray-900">Failed</h3>
-              <p className="text-2xl font-bold text-error-600">0</p>
+              <p className="text-2xl font-bold text-error-600">{stats.failed}</p>
             </div>
           </div>
         </div>
@@ -51,31 +200,43 @@ export default function Inspections() {
       {/* Filters */}
       <div className="card">
         <h3 className="text-lg font-medium text-gray-900 mb-4">Filters</h3>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
           <div className="form-group">
-            <label htmlFor="date" className="label">Date</label>
+            <label htmlFor="date" className="label">From Date</label>
             <input
               type="date"
               id="date"
               className="input"
+              value={filterDate}
+              onChange={(e) => setFilterDate(e.target.value)}
             />
           </div>
           <div className="form-group">
             <label htmlFor="station" className="label">Station</label>
-            <select id="station" className="input">
+            <select 
+              id="station" 
+              className="input"
+              value={filterStation}
+              onChange={(e) => setFilterStation(e.target.value)}
+            >
               <option value="">All Stations</option>
-              <option value="1">Line 1 - Station 1</option>
-              <option value="2">Line 1 - Station 2</option>
-              <option value="3">Line 1 - Station 3</option>
-              <option value="4">Line 1 - Station 4</option>
+              <option value="1">Station 1</option>
+              <option value="2">Station 2</option>
+              <option value="3">Station 3</option>
+              <option value="4">Station 4</option>
             </select>
           </div>
           <div className="form-group">
             <label htmlFor="result" className="label">Result</label>
-            <select id="result" className="input">
+            <select 
+              id="result" 
+              className="input"
+              value={filterResult}
+              onChange={(e) => setFilterResult(e.target.value)}
+            >
               <option value="">All Results</option>
-              <option value="pass">Pass</option>
-              <option value="fail">Fail</option>
+              <option value="PASS">Pass</option>
+              <option value="FAIL">Fail</option>
             </select>
           </div>
           <div className="form-group">
@@ -85,21 +246,164 @@ export default function Inspections() {
               id="search"
               className="input"
               placeholder="Search by barcode..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
             />
+          </div>
+          <div className="form-group flex items-end">
+            <Button onClick={loadInspections} variant="secondary" size="sm" className="w-full">
+              <ArrowPathIcon className="h-4 w-4 mr-2" />
+              Refresh
+            </Button>
           </div>
         </div>
       </div>
 
       {/* Inspection List */}
       <div className="card">
-        <h3 className="text-lg font-medium text-gray-900 mb-4">Recent Inspections</h3>
-        <div className="text-center py-8">
-          <ClipboardDocumentCheckIcon className="mx-auto h-12 w-12 text-gray-400" />
-          <h3 className="mt-2 text-sm font-medium text-gray-900">No inspections</h3>
-          <p className="mt-1 text-sm text-gray-500">
-            Start scanning panels to see inspection results here.
-          </p>
+        <div className="flex justify-between items-center mb-4">
+          <h3 className="text-lg font-medium text-gray-900">Recent Inspections</h3>
+          {totalCount > 0 && (
+            <span className="text-sm text-gray-500">
+              Showing {((currentPage - 1) * PAGE_SIZE) + 1}-{Math.min(currentPage * PAGE_SIZE, totalCount)} of {totalCount}
+            </span>
+          )}
         </div>
+        
+        {isLoading ? (
+          <div className="flex justify-center py-8">
+            <LoadingSpinner size="lg" />
+          </div>
+        ) : inspections.length === 0 ? (
+          <div className="text-center py-8">
+            <ClipboardDocumentCheckIcon className="mx-auto h-12 w-12 text-gray-400" />
+            <h3 className="mt-2 text-sm font-medium text-gray-900">No inspections</h3>
+            <p className="mt-1 text-sm text-gray-500">
+              Start scanning panels to see inspection results here.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-gray-200">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Barcode</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">MO</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Station</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Result</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Notes</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Inspector</th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="bg-white divide-y divide-gray-200">
+                  {inspections.map((inspection) => (
+                    <tr key={inspection.id} className="hover:bg-gray-50">
+                      <td className="px-4 py-3 text-sm font-mono text-gray-900">{inspection.barcode}</td>
+                      <td className="px-4 py-3 text-sm text-gray-500">{inspection.moNumber}</td>
+                      <td className="px-4 py-3 text-sm text-gray-500">{inspection.stationName}</td>
+                      <td className="px-4 py-3 text-sm">
+                        {inspection.result === 'PASS' ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                            <CheckCircleIcon className="h-3 w-3 mr-1" />
+                            Pass
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                            <XCircleIcon className="h-3 w-3 mr-1" />
+                            Fail
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-500 max-w-xs truncate" title={inspection.notes}>
+                        {inspection.notes || (inspection.failureReasons?.length > 0 ? inspection.failureReasons.join(', ') : '-')}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-500">{inspection.inspector || '-'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-500">
+                        {inspection.createdAt ? new Date(inspection.createdAt).toLocaleDateString() : '-'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-gray-200 bg-white px-4 py-3 sm:px-6 mt-4">
+                <div className="flex flex-1 justify-between sm:hidden">
+                  <button
+                    onClick={() => goToPage(currentPage - 1)}
+                    disabled={currentPage === 1}
+                    className="relative inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    onClick={() => goToPage(currentPage + 1)}
+                    disabled={currentPage === totalPages}
+                    className="relative ml-3 inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Next
+                  </button>
+                </div>
+                <div className="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-sm text-gray-700">
+                      Page <span className="font-medium">{currentPage}</span> of{' '}
+                      <span className="font-medium">{totalPages}</span>
+                    </p>
+                  </div>
+                  <div>
+                    <nav className="isolate inline-flex -space-x-px rounded-md shadow-sm" aria-label="Pagination">
+                      <button
+                        onClick={() => goToPage(currentPage - 1)}
+                        disabled={currentPage === 1}
+                        className="relative inline-flex items-center rounded-l-md px-2 py-2 text-gray-400 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <ChevronLeftIcon className="h-5 w-5" />
+                      </button>
+                      {/* Page numbers */}
+                      {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                        let pageNum: number
+                        if (totalPages <= 5) {
+                          pageNum = i + 1
+                        } else if (currentPage <= 3) {
+                          pageNum = i + 1
+                        } else if (currentPage >= totalPages - 2) {
+                          pageNum = totalPages - 4 + i
+                        } else {
+                          pageNum = currentPage - 2 + i
+                        }
+                        return (
+                          <button
+                            key={pageNum}
+                            onClick={() => goToPage(pageNum)}
+                            className={`relative inline-flex items-center px-4 py-2 text-sm font-semibold ${
+                              currentPage === pageNum
+                                ? 'z-10 bg-primary-600 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600'
+                                : 'text-gray-900 ring-1 ring-inset ring-gray-300 hover:bg-gray-50'
+                            }`}
+                          >
+                            {pageNum}
+                          </button>
+                        )
+                      })}
+                      <button
+                        onClick={() => goToPage(currentPage + 1)}
+                        disabled={currentPage === totalPages}
+                        className="relative inline-flex items-center rounded-r-md px-2 py-2 text-gray-400 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <ChevronRightIcon className="h-5 w-5" />
+                      </button>
+                    </nav>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   )

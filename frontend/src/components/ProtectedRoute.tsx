@@ -4,27 +4,36 @@
  */
 
 import React from 'react';
+import { useAuth } from '../contexts/AuthContext';
 import { useRBAC } from '../hooks/useRBAC';
 
 export interface ProtectedRouteProps {
   children: React.ReactNode;
   requiredPermissions?: string[];
+  requiredPermission?: string; // Single permission (convenience)
+  requiredStationAccess?: number; // Station access check
   requiredRole?: string;
   minimumRoleLevel?: number;
   fallbackComponent?: React.ReactNode;
   redirectTo?: string;
+  fallbackPath?: string; // Alias for redirectTo
   requireAllPermissions?: boolean; // If true, user must have ALL permissions; if false, ANY permission
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requiredPermissions = [],
+  requiredPermission,
+  requiredStationAccess,
   requiredRole,
   minimumRoleLevel,
   fallbackComponent,
   redirectTo,
+  fallbackPath,
   requireAllPermissions = false
 }) => {
+  // Use AuthContext directly for authentication check (more reliable)
+  const { isAuthenticated: authIsAuthenticated, isLoading } = useAuth();
   const {
     isAuthenticated,
     hasPermission,
@@ -35,8 +44,22 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     logAccessAttempt
   } = useRBAC();
 
-  // Check authentication
-  if (!isAuthenticated) {
+  // Combine single permission with array
+  const allRequiredPermissions = requiredPermission 
+    ? [...requiredPermissions, requiredPermission]
+    : requiredPermissions;
+
+  // Show loading state during auth initialization
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
+      </div>
+    );
+  }
+
+  // Check authentication - use AuthContext directly as it's more reliable
+  if (!authIsAuthenticated && !isAuthenticated) {
     logAccessAttempt('route', 'access', false);
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -125,11 +148,11 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
-  // Check permission requirements
-  if (requiredPermissions.length > 0) {
+  // Check permission requirements (skip for station access - just require auth)
+  if (allRequiredPermissions.length > 0 && !requiredStationAccess) {
     const hasRequiredPermissions = requireAllPermissions
-      ? hasAllPermissions(requiredPermissions)
-      : hasAnyPermission(requiredPermissions);
+      ? hasAllPermissions(allRequiredPermissions)
+      : hasAnyPermission(allRequiredPermissions);
 
     if (!hasRequiredPermissions) {
       logAccessAttempt('route', 'access', false);
@@ -148,7 +171,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
               </p>
               <div className="mt-4">
                 <p className="text-xs text-gray-400">
-                  Required permissions: {requiredPermissions.join(', ')}
+                  Required permissions: {allRequiredPermissions.join(', ')}
                 </p>
               </div>
               <div className="mt-6">

@@ -11,6 +11,15 @@ import { ManufacturingOrder, manufacturingOrderModel, MO_STATUS } from '../model
 
 const logger = new ManufacturingLogger('DatabaseService');
 
+// Allowed event types for barcode history queries
+const ALLOWED_EVENT_TYPES = [
+  'GENERATED',
+  'INSPECTION_PASS',
+  'INSPECTION_FAIL',
+  'FINAL_VISUAL_INSPECTION',
+  'PALLET_ASSIGN'
+];
+
 /**
  * Database Integration Service Class
  * Handles complex database operations involving multiple models
@@ -27,14 +36,6 @@ export class DatabaseService {
    */
   async initializeDatabase() {
     try {
-      const allowedEventTypes = [
-        'GENERATED',
-        'INSPECTION_PASS',
-        'INSPECTION_FAIL',
-        'FINAL_VISUAL_INSPECTION',
-        'PALLET_ASSIGN'
-      ];
-
       const client = await databaseManager.getClient();
       
       // Create tables if they don't exist
@@ -492,8 +493,9 @@ export class DatabaseService {
    * Get barcode processing history
    */
   async getBarcodeHistory(barcode, options = {}) {
+    let client;
     try {
-      const client = await databaseManager.getClient();
+      client = await databaseManager.getClient();
       
       let query = `
         SELECT 
@@ -561,7 +563,7 @@ export class DatabaseService {
         ORDER BY be.timestamp DESC
       `;
       
-      const values = [barcode, allowedEventTypes];
+      const values = [barcode, ALLOWED_EVENT_TYPES];
       let paramCount = 3;
       let limitClause = '';
 
@@ -679,6 +681,10 @@ export class DatabaseService {
         'DATABASE_ERROR',
         { originalError: error.message }
       );
+    } finally {
+      if (client) {
+        client.release();
+      }
     }
   }
 

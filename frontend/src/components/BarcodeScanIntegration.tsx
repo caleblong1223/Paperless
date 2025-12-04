@@ -15,6 +15,7 @@ interface BarcodeScanIntegrationProps {
   onError?: (message: string) => void;
   allowBatch?: boolean;
   className?: string;
+  stationId?: number;
 }
 
 interface HistoryItem {
@@ -25,7 +26,24 @@ interface HistoryItem {
   timestamp: number;
 }
 
-export default function BarcodeScanIntegration({ onPanelResolved, onError, allowBatch = true, className = '' }: BarcodeScanIntegrationProps) {
+// Format panel type for display (e.g., "TYPE_60" -> "60 Cell", "60" -> "60 Cell")
+const formatPanelType = (panelType: string | null | undefined): string => {
+  if (!panelType) return 'Unknown';
+  // Remove TYPE_ prefix if present
+  const typeNum = panelType.replace(/^TYPE_/i, '');
+  return `${typeNum} Cell`;
+};
+
+// Format power rating for display (e.g., 300.00 -> "300W", 300 -> "300W")
+const formatPowerRating = (powerRating: string | number | null | undefined): string => {
+  if (powerRating === null || powerRating === undefined) return '';
+  const numValue = typeof powerRating === 'string' ? parseFloat(powerRating) : powerRating;
+  if (isNaN(numValue)) return '';
+  // Round to whole number and add W suffix
+  return `${Math.round(numValue)}W`;
+};
+
+export default function BarcodeScanIntegration({ onPanelResolved, onError, allowBatch = true, className = '', stationId }: BarcodeScanIntegrationProps) {
   const [mode, setMode] = useState<'single' | 'batch'>('single');
   const [lastScan, setLastScan] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -33,33 +51,49 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
   const [processing, setProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const HISTORY_KEY = 'station_scan_history_v1';
+  // Station-specific history key
+  const HISTORY_KEY = `station_scan_history_v2_${stationId || 'default'}`;
   const { track } = useAnalytics();
 
-  const addHistory = useCallback((entry: Omit<HistoryItem, 'id' | 'timestamp'>) => {
-    setHistory(prev => [
-      { id: `h_${Date.now()}_${Math.random().toString(36).slice(2)}`, timestamp: Date.now(), ...entry },
-      ...prev
-    ].slice(0, 25));
+  // Helper to check if timestamp is from today
+  const isToday = useCallback((timestamp: number) => {
+    const today = new Date();
+    const date = new Date(timestamp);
+    return date.getDate() === today.getDate() &&
+           date.getMonth() === today.getMonth() &&
+           date.getFullYear() === today.getFullYear();
   }, []);
 
-  // Load history on mount
+  const addHistory = useCallback((entry: Omit<HistoryItem, 'id' | 'timestamp'>) => {
+    setHistory(prev => {
+      const newEntry = { id: `h_${Date.now()}_${Math.random().toString(36).slice(2)}`, timestamp: Date.now(), ...entry };
+      // Filter to only today's scans, add new entry, limit to 10
+      const todayScans = prev.filter(item => isToday(item.timestamp));
+      return [newEntry, ...todayScans].slice(0, 10);
+    });
+  }, [isToday]);
+
+  // Load history on mount (filtered to today only)
   useEffect(() => {
     try {
       const raw = localStorage.getItem(HISTORY_KEY);
       if (raw) {
         const parsed: HistoryItem[] = JSON.parse(raw);
-        if (Array.isArray(parsed)) setHistory(parsed);
+        if (Array.isArray(parsed)) {
+          // Only load today's scans
+          const todayScans = parsed.filter(item => isToday(item.timestamp));
+          setHistory(todayScans.slice(0, 10));
+        }
       }
     } catch (_) {}
-  }, []);
+  }, [HISTORY_KEY, isToday]);
 
   // Persist history on change
   useEffect(() => {
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
     } catch (_) {}
-  }, [history]);
+  }, [history, HISTORY_KEY]);
 
   const handleScanSuccess = useCallback(async (barcode: string) => {
     setLastScan(barcode);
@@ -227,8 +261,8 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
               <div className="flex justify-between">
                 <span className="text-gray-600">Panel</span>
                 <span>
-                  {confirmPanel.panelType}
-                  {confirmPanel.powerRating && ` - ${confirmPanel.powerRating}W`}
+                  {formatPanelType(confirmPanel.panelType)}
+                  {confirmPanel.powerRating && ` - ${formatPowerRating(confirmPanel.powerRating)}`}
                 </span>
               </div>
               {confirmPanel.manufacturingOrder && (

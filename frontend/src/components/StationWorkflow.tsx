@@ -4,7 +4,9 @@ import { useParams } from 'react-router-dom';
 import { 
   CheckCircleIcon, 
   XCircleIcon, 
-  ExclamationTriangleIcon
+  ExclamationTriangleIcon,
+  CloudIcon,
+  WifiIcon
 } from '@heroicons/react/24/outline';
 import BarcodeScanIntegration from './BarcodeScanIntegration';
 import stationWorkflowService, { StationWorkflowError } from '../services/stationWorkflowService';
@@ -20,10 +22,28 @@ import LoadingSpinner from './ui/LoadingSpinner';
 import { StationThemeProvider } from '../contexts/StationThemeContext';
 import { useAnalytics } from '../hooks/useAnalytics';
 import BarcodeDisplay from './ui/BarcodeDisplay';
+import { offlineInspectionService } from '../services/offlineInspectionService';
 
 // Debug logging - disabled in production
 const DEBUG = import.meta.env.DEV && false; // Set to true to enable debug logging
 const debugLog = (...args: any[]) => { if (DEBUG) console.log(...args); };
+
+// Format panel type for display (e.g., "TYPE_60" -> "60 Cell", "60" -> "60 Cell")
+const formatPanelType = (panelType: string | null | undefined): string => {
+  if (!panelType) return 'Unknown';
+  // Remove TYPE_ prefix if present
+  const typeNum = panelType.replace(/^TYPE_/i, '');
+  return `${typeNum} Cell`;
+};
+
+// Format power rating for display (e.g., "300.00" -> "300W", 300 -> "300W")
+const formatPowerRating = (powerRating: string | number | null | undefined): string => {
+  if (powerRating === null || powerRating === undefined) return '';
+  const numValue = typeof powerRating === 'string' ? parseFloat(powerRating) : powerRating;
+  if (isNaN(numValue)) return '';
+  // Round to whole number and add W suffix
+  return `${Math.round(numValue)}W`;
+};
 
 interface StationWorkflowProps {
   stationId?: number;
@@ -76,6 +96,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [error, setError] = useState<string | null>(null);
   const [workflowStatus, setWorkflowStatus] = useState<'idle' | 'scanning' | 'inspecting' | 'completed'>('idle');
   
+  // Offline sync status
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  
   // Use reducer for queue status to ensure synchronous updates
   const [queueStatus, dispatchQueueUpdate] = useReducer(
     (_state: any, action: any) => {
@@ -117,6 +141,30 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   }, []);
 
   const { track } = useAnalytics(currentStationId || 1);
+
+  // Track online/offline status and pending sync count
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    
+    // Subscribe to offline inspection service status
+    const unsubscribe = offlineInspectionService.subscribe((status) => {
+      setPendingSyncCount(status.pending);
+    });
+    
+    // Initial status check
+    const initialStatus = offlineInspectionService.getStatus();
+    setPendingSyncCount(initialStatus.pending);
+    
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      unsubscribe();
+    };
+  }, []);
 
   // Load station information and workflow state
   const loadStationInfo = useCallback(async () => {
@@ -548,9 +596,17 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           currentPanel.id,
           criteriaToSubmit,
           inspectionResult,
-          notesToSubmit
+          notesToSubmit,
+          currentPanel.barcode, // Pass barcode for offline queueing
+          panelWattage ? parseFloat(panelWattage) : undefined // Pass wattage if available
         );
         debugLog('[SUBMIT] API call successful', result);
+        
+        // Check if the inspection was queued offline
+        if (result.queued) {
+          setLastActionMessage('✅ Inspection saved offline - will sync when connected');
+          playTone('success');
+        }
       } catch (apiError) {
         throw apiError;
       }
@@ -754,13 +810,30 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-xl font-bold text-gray-900">
-              {currentStationId === 3 ? 'Station 3 - Junction Box' : `Station ${stationInfo.id} - ${stationInfo.name}`}
+              {currentStationId === 1 ? 'Station 1 - Assembly and EL' : 
+               currentStationId === 2 ? 'Station 2 - Framing' :
+               currentStationId === 3 ? 'Station 3 - Junction Box' : 
+               currentStationId === 4 ? 'Station 4 - Simulation and Testing' :
+               `Station ${stationInfo.id} - ${stationInfo.name}`}
             </h2>
             <p className="text-gray-600">
               Line {stationInfo.lineNumber} • {stationInfo.type.replace(/_/g, ' ')}
             </p>
           </div>
           <div className="flex items-center space-x-2">
+            {/* Network/Sync Status Indicator */}
+            {!isOnline && (
+              <div className="flex items-center px-3 py-1 rounded-full text-sm font-medium bg-amber-100 text-amber-800">
+                <WifiIcon className="h-4 w-4 mr-1" />
+                Offline Mode
+              </div>
+            )}
+            {pendingSyncCount > 0 && (
+              <div className="flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
+                <CloudIcon className="h-4 w-4 mr-1" />
+                {pendingSyncCount} pending
+              </div>
+            )}
             <div className={`px-3 py-1 rounded-full text-sm font-medium ${
               stationInfo.isActive 
                 ? 'bg-success-100 text-success-800' 
@@ -797,7 +870,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             </div>
             <div>
               <p className="text-sm text-gray-600">Panel Type</p>
-              <p className="text-lg">{currentPanel.panelType} - {currentPanel.powerRating}</p>
+              <p className="text-lg">{formatPanelType(currentPanel.panelType)} - {formatPowerRating(currentPanel.powerRating)}</p>
             </div>
             <div>
               <p className="text-sm text-gray-600">Manufacturing Order</p>
@@ -1105,6 +1178,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             }}
             onError={(msg) => handleScanError(msg)}
             allowBatch={true}
+            stationId={currentStationId}
           />
         </div>
       )}

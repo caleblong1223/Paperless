@@ -1,7 +1,21 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon, ClockIcon, QrCodeIcon } from '@heroicons/react/24/outline'
+import { PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon, ClockIcon, QrCodeIcon, ArrowDownTrayIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline'
 // @ts-ignore - apiClient is a JavaScript file without type declarations
 import apiClient from '../services/apiClient'
+
+// Helper to get access token from localStorage
+const getAccessToken = () => {
+  try {
+    const tokens = localStorage.getItem('auth_tokens');
+    if (tokens) {
+      const parsed = JSON.parse(tokens);
+      return parsed.accessToken;
+    }
+  } catch (e) {
+    console.error('Failed to get access token:', e);
+  }
+  return null;
+}
 import { useAuth } from '../contexts/AuthContext'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
@@ -31,6 +45,40 @@ interface MOStatistics {
   totalCompletedQuantity: number
 }
 
+interface FailedPanel {
+  id: number
+  barcode: string
+  panel_type: string
+  line_assignment: string
+  status: string
+  rework_count: number
+  rework_reason: string | null
+  quality_notes: string | null
+  current_station_name: string | null
+  created_at: string
+  updated_at: string
+}
+
+interface FailedPanelsReport {
+  manufacturingOrder: {
+    id: number
+    order_number: string
+    panel_type: string
+    target_quantity: number
+    failed_quantity: number
+  }
+  failedPanels: FailedPanel[]
+  statistics: {
+    counts: {
+      totalFailed: number
+      withRework: number
+      totalReworks: number
+    }
+    stationFailures: Record<string, number>
+    reworkReasons: Record<string, number>
+  }
+}
+
 export default function ManufacturingOrders() {
   const { isAuthenticated, isLoading: authLoading } = useAuth()
   const [orders, setOrders] = useState<ManufacturingOrder[]>([])
@@ -48,6 +96,9 @@ export default function ManufacturingOrders() {
   const [selectedOrder, setSelectedOrder] = useState<ManufacturingOrder | null>(null)
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [showFailedPanelsModal, setShowFailedPanelsModal] = useState(false)
+  const [failedPanelsReport, setFailedPanelsReport] = useState<FailedPanelsReport | null>(null)
+  const [isLoadingFailedPanels, setIsLoadingFailedPanels] = useState(false)
   const isLoadingOrdersRef = useRef(false)
   const ordersRef = useRef<ManufacturingOrder[]>([])
   const filterStatusRef = useRef<string>('all')
@@ -238,6 +289,59 @@ export default function ManufacturingOrders() {
     setShowBarcodeManagement(true)
   }
 
+  const handleViewFailedPanels = async (order: ManufacturingOrder) => {
+    setSelectedOrder(order)
+    setShowFailedPanelsModal(true)
+    setIsLoadingFailedPanels(true)
+    setFailedPanelsReport(null)
+
+    try {
+      const token = getAccessToken()
+      const response = await fetch(`/api/v1/manufacturing-orders/${order.id}/failed-panels`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      })
+
+      if (!response.ok) {
+        throw new Error('Failed to load failed panels')
+      }
+
+      const data = await response.json()
+      if (data.success) {
+        setFailedPanelsReport(data.data)
+      }
+    } catch (error) {
+      console.error('Error loading failed panels:', error)
+    } finally {
+      setIsLoadingFailedPanels(false)
+    }
+  }
+
+  // Export Manufacturing Orders to CSV
+  const handleExportCSV = () => {
+    // Build query params for current filter
+    const params = new URLSearchParams()
+    if (filterStatus && filterStatus !== 'all') {
+      params.set('status', filterStatus === 'active_only' ? 'ACTIVE,DRAFT' : filterStatus)
+    }
+    
+    // Force download by navigating to the CSV URL
+    const url = `/api/v1/exports/manufacturing-orders.csv?${params.toString()}`
+    console.log('Exporting CSV from:', url)
+    
+    // Create a hidden link and click it
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', `manufacturing-orders-${new Date().toISOString().split('T')[0]}.csv`)
+    link.setAttribute('target', '_blank')
+    link.style.visibility = 'hidden'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+  }
+
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'DRAFT':
@@ -363,6 +467,10 @@ export default function ManufacturingOrders() {
             {isRefreshing ? 'Refreshing...' : 'Refresh'}
           </Button>
         </div>
+        <Button onClick={handleExportCSV} variant="secondary" size="sm">
+          <ArrowDownTrayIcon className="h-4 w-4 mr-2" />
+          Export CSV
+        </Button>
       </div>
 
       {/* Orders Table */}
@@ -457,6 +565,15 @@ export default function ManufacturingOrders() {
                     <td className="px-3 py-3 text-right text-sm font-medium">
                       <div className="flex items-center justify-end space-x-1">
                         <Button
+                          onClick={() => handleViewFailedPanels(order)}
+                          variant="ghost"
+                          size="sm"
+                          title="View Failed Panels"
+                          className="p-1 text-amber-600 hover:text-amber-800"
+                        >
+                          <ExclamationTriangleIcon className="h-3 w-3" />
+                        </Button>
+                        <Button
                           onClick={() => handleManageBarcodes(order)}
                           variant="ghost"
                           size="sm"
@@ -543,6 +660,145 @@ export default function ManufacturingOrders() {
             moOrderNumber={selectedOrder.orderNumber}
             targetQuantity={selectedOrder.targetQuantity}
           />
+        </Modal>
+      )}
+
+      {/* Failed Panels Modal */}
+      {showFailedPanelsModal && selectedOrder && (
+        <Modal
+          isOpen={showFailedPanelsModal}
+          onClose={() => {
+            setShowFailedPanelsModal(false)
+            setSelectedOrder(null)
+            setFailedPanelsReport(null)
+          }}
+          title={`Failed Panels - ${selectedOrder.orderNumber}`}
+          size="xl"
+        >
+          {isLoadingFailedPanels ? (
+            <div className="flex items-center justify-center py-12">
+              <LoadingSpinner size="lg" />
+              <span className="ml-3 text-gray-600">Loading failed panels...</span>
+            </div>
+          ) : failedPanelsReport ? (
+            <div className="space-y-6">
+              {/* Summary Stats */}
+              <div className="grid grid-cols-4 gap-4">
+                <div className="bg-red-50 rounded-lg p-4 text-center">
+                  <div className="text-2xl font-bold text-red-600">
+                    {failedPanelsReport.statistics.counts.totalFailed}
+                  </div>
+                  <div className="text-sm text-red-700">Total Failed</div>
+                </div>
+                <div className="bg-amber-50 rounded-lg p-4 text-center">
+                  <div className="text-2xl font-bold text-amber-600">
+                    {failedPanelsReport.statistics.counts.withRework}
+                  </div>
+                  <div className="text-sm text-amber-700">Sent to Rework</div>
+                </div>
+                <div className="bg-blue-50 rounded-lg p-4 text-center">
+                  <div className="text-2xl font-bold text-blue-600">
+                    {failedPanelsReport.statistics.counts.totalReworks}
+                  </div>
+                  <div className="text-sm text-blue-700">Total Rework Attempts</div>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-4 text-center">
+                  <div className="text-2xl font-bold text-gray-600">
+                    {Object.keys(failedPanelsReport.statistics.stationFailures).length}
+                  </div>
+                  <div className="text-sm text-gray-700">Stations Affected</div>
+                </div>
+              </div>
+
+              {/* Station Breakdown */}
+              {Object.keys(failedPanelsReport.statistics.stationFailures).length > 0 && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-700 mb-2">Failures by Station</h4>
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(failedPanelsReport.statistics.stationFailures).map(([station, count]) => (
+                      <span key={station} className="px-3 py-1 bg-gray-100 rounded-full text-sm">
+                        {station}: <strong>{count}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Failed Panels Table */}
+              <div>
+                <h4 className="text-sm font-semibold text-gray-700 mb-2">
+                  Failed Panels List ({failedPanelsReport.failedPanels.length})
+                </h4>
+                {failedPanelsReport.failedPanels.length > 0 ? (
+                  <div className="max-h-80 overflow-y-auto border rounded-lg">
+                    <table className="min-w-full text-sm">
+                      <thead className="bg-gray-50 sticky top-0">
+                        <tr>
+                          <th className="text-left p-3 font-medium text-gray-600">Barcode</th>
+                          <th className="text-left p-3 font-medium text-gray-600">Station</th>
+                          <th className="text-left p-3 font-medium text-gray-600">Line</th>
+                          <th className="text-center p-3 font-medium text-gray-600">Rework Count</th>
+                          <th className="text-left p-3 font-medium text-gray-600">Reason</th>
+                          <th className="text-left p-3 font-medium text-gray-600">Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {failedPanelsReport.failedPanels.map((panel) => (
+                          <tr key={panel.id} className="hover:bg-gray-50">
+                            <td className="p-3 font-mono text-xs">{panel.barcode}</td>
+                            <td className="p-3">{panel.current_station_name || 'Unknown'}</td>
+                            <td className="p-3">
+                              {panel.line_assignment?.replace('LINE_', 'Line ') || '-'}
+                            </td>
+                            <td className="p-3 text-center">
+                              {panel.rework_count > 0 ? (
+                                <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-xs font-medium">
+                                  {panel.rework_count}
+                                </span>
+                              ) : (
+                                <span className="text-gray-400">0</span>
+                              )}
+                            </td>
+                            <td className="p-3 max-w-xs truncate" title={panel.rework_reason || ''}>
+                              {panel.rework_reason || '-'}
+                            </td>
+                            <td className="p-3 max-w-xs truncate" title={panel.quality_notes || ''}>
+                              {panel.quality_notes || '-'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="text-center py-8 bg-green-50 rounded-lg">
+                    <CheckCircleIcon className="h-12 w-12 text-green-500 mx-auto mb-2" />
+                    <p className="text-green-700 font-medium">No failed panels for this order!</p>
+                    <p className="text-green-600 text-sm">All panels passed inspection.</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Close Button */}
+              <div className="pt-4 border-t">
+                <Button
+                  variant="primary"
+                  className="w-full py-3"
+                  onClick={() => {
+                    setShowFailedPanelsModal(false)
+                    setSelectedOrder(null)
+                    setFailedPanelsReport(null)
+                  }}
+                >
+                  Close
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="text-center py-12 text-gray-500">
+              Failed to load data. Please try again.
+            </div>
+          )}
         </Modal>
       )}
       </div>

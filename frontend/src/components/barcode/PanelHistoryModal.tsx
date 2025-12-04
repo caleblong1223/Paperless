@@ -86,6 +86,15 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose }: PanelHis
     }
   }
 
+  const formatEventType = (eventType?: string) => {
+    if (!eventType) return '-'
+    // Convert SNAKE_CASE to Title Case
+    return eventType
+      .split('_')
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+      .join(' ')
+  }
+
   const getDisplayStatus = () => {
     if (assignment) {
       // Panel is palletized - status should not be shown
@@ -168,7 +177,7 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose }: PanelHis
                       <tr key={ev.id}>
                         <td className="px-4 py-2 text-sm text-gray-700 whitespace-nowrap">{formatDateTime(ev.timestamp)}</td>
                         <td className="px-4 py-2 text-sm text-gray-700">{ev.stationName || '-'}</td>
-                        <td className="px-4 py-2 text-sm text-gray-700">{ev.eventType}</td>
+                        <td className="px-4 py-2 text-sm text-gray-700">{formatEventType(ev.eventType)}</td>
                         <td className="px-4 py-2 text-sm">
                           {ev.success === true && <span className="px-2 py-0.5 rounded-full text-xs bg-green-100 text-green-800">Passed</span>}
                           {ev.success === false && <span className="px-2 py-0.5 rounded-full text-xs bg-red-100 text-red-800">Failed</span>}

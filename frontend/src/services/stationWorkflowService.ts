@@ -1,7 +1,10 @@
 /**
  * Station Workflow Service
  * Handles station-specific workflow operations and barcode scanning integration
+ * Supports offline inspection submission with automatic sync
  */
+
+import { offlineInspectionService } from './offlineInspectionService';
 
 // API base URL - use empty string to leverage Vite proxy (better for mobile)
 const API_BASE_URL = '';
@@ -271,28 +274,47 @@ export class StationWorkflowService {
 
   /**
    * Submit inspection results for a panel
+   * Supports offline mode - queues inspections when network is unavailable
    */
   async submitInspectionResults(
     stationId: number, 
     panelId: string, 
     results: InspectionCriteria[],
     result: 'PASS' | 'FAIL' = 'PASS',
-    notes?: string
-  ): Promise<{ success: boolean; nextStep?: WorkflowStep }> {
+    notes?: string,
+    panelBarcode?: string,
+    wattage?: number
+  ): Promise<{ success: boolean; nextStep?: WorkflowStep; queued?: boolean }> {
     try {
-      // Backend expects: { panelId, result, criteria, notes }
-      const payload = {
+      // Use offline-aware inspection service
+      const submitResult = await offlineInspectionService.submitInspection(
+        stationId,
         panelId,
+        panelBarcode || panelId, // Fallback to panelId if barcode not provided
         result,
-        criteria: results,
+        results,
         notes,
-      };
+        wattage
+      );
 
-      return await this.request<{ success: boolean; nextStep?: WorkflowStep }>(`${this.baseUrl}/api/v1/stations/${stationId}/inspect`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, timestamp: new Date().toISOString() }),
-      });
+      if (submitResult.queued) {
+        // Inspection was queued for later sync
+        console.log('[StationWorkflow] Inspection queued for offline sync');
+        return { 
+          success: true, 
+          queued: true,
+          nextStep: {
+            id: 0,
+            name: 'Queued',
+            description: 'Inspection saved offline - will sync when connected',
+            status: 'PENDING',
+            requirements: []
+          }
+        };
+      }
+
+      // Direct submission succeeded
+      return { success: true, queued: false };
     } catch (error) {
       if (error instanceof StationWorkflowError) {
         throw error;

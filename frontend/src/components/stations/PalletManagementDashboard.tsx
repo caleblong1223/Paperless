@@ -84,6 +84,14 @@ interface ManufacturingOrder {
   completedAt?: string;
 }
 
+interface PalletPanel {
+  id: number;
+  barcode: string;
+  grade: 'A' | 'B' | 'F' | null;
+  position?: number;
+  addedAt?: string;
+}
+
 interface PalletManagementDashboardProps {
   className?: string;
 }
@@ -98,6 +106,10 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const [selectedOrderId, setSelectedOrderId] = useState<string>('all');
   const [downloadingPalletId, setDownloadingPalletId] = useState<number | null>(null);
   const [printingPalletId, setPrintingPalletId] = useState<number | null>(null);
+  const [selectedPalletIds, setSelectedPalletIds] = useState<Set<number>>(new Set());
+  const [isBatchPrinting, setIsBatchPrinting] = useState(false);
+  const [palletPanels, setPalletPanels] = useState<PalletPanel[]>([]);
+  const [isLoadingPanels, setIsLoadingPanels] = useState(false);
   const { isAuthenticated, isLoading: authLoading, tokens } = useAuth() as {
     isAuthenticated: boolean;
     isLoading: boolean;
@@ -150,7 +162,11 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
         acc.totalPallets += 1;
         if (pallet.status === 'COMPLETE') acc.completePallets += 1;
         if (pallet.status === 'OPEN') acc.openPallets += 1;
-        acc.totalPanels += pallet.panelCount;
+        // Handle undefined/null/NaN panelCount values
+        const panelCount = typeof pallet.panelCount === 'number' && Number.isFinite(pallet.panelCount) 
+          ? pallet.panelCount 
+          : 0;
+        acc.totalPanels += panelCount;
         return acc;
       },
       {
@@ -185,8 +201,21 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       setIsLoading(true);
       const data = await apiClient.get('/api/v1/pallets');
       if (data) {
-        const pallets = data.data?.pallets || [];
-        setPallets(pallets);
+        const rawPallets = data.data?.pallets || [];
+        // Map backend field names to frontend interface
+        const mappedPallets: PalletSummary[] = rawPallets.map((p: any) => ({
+          id: p.id,
+          palletNumber: p.palletNumber || p.pallet_number,
+          moId: p.moId || p.mo_id,
+          orderNumber: p.orderNumber || p.order_number,
+          panelCount: p.panelCount ?? p.currentPanelCount ?? p.current_panel_count ?? 0,
+          maxCapacity: p.maxCapacity ?? p.max_capacity,
+          capacity: p.capacity ?? p.maxCapacity ?? p.max_capacity,
+          status: p.status,
+          createdAt: p.createdAt || p.created_at,
+          completedAt: p.completedAt || p.completed_at
+        }));
+        setPallets(mappedPallets);
       }
     } catch (error) {
       console.error('Failed to load pallets:', error);
@@ -286,6 +315,188 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       setPrintingPalletId(null);
     }
   }, []);
+
+  // Load panels for a specific pallet
+  const loadPalletPanels = useCallback(async (palletId: number) => {
+    const token = getAccessToken();
+    if (!token) {
+      return;
+    }
+
+    try {
+      setIsLoadingPanels(true);
+      setPalletPanels([]);
+      
+      const response = await fetch(`/api/v1/pallets/${palletId}/data`, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to load pallet panel data');
+      }
+
+      const result = await response.json();
+      if (result.success && result.data?.panelData) {
+        // Map the panel data to our interface
+        const panels: PalletPanel[] = result.data.panelData.map((panel: any, index: number) => ({
+          id: panel.panel_id || panel.id,
+          barcode: panel.barcode || panel.panel_barcode || 'Unknown',
+          grade: panel.grade || panel.final_grade || null,
+          position: panel.position || index + 1,
+          addedAt: panel.added_at || panel.addedAt || panel.created_at
+        }));
+        setPalletPanels(panels);
+      }
+    } catch (error) {
+      console.error('Failed to load pallet panels:', error);
+      setPalletPanels([]);
+    } finally {
+      setIsLoadingPanels(false);
+    }
+  }, []);
+
+  // Handle opening pallet details modal
+  const handleViewPallet = useCallback((pallet: PalletSummary) => {
+    setSelectedPallet(pallet);
+    setShowPalletDetails(true);
+    loadPalletPanels(pallet.id);
+  }, [loadPalletPanels]);
+
+  // Toggle pallet selection for batch operations
+  const togglePalletSelection = useCallback((palletId: number) => {
+    setSelectedPalletIds(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(palletId)) {
+        newSet.delete(palletId);
+      } else {
+        newSet.add(palletId);
+      }
+      return newSet;
+    });
+  }, []);
+
+  // Select/deselect all visible pallets
+  const toggleSelectAll = useCallback(() => {
+    if (selectedPalletIds.size === displayedPallets.length) {
+      setSelectedPalletIds(new Set());
+    } else {
+      setSelectedPalletIds(new Set(displayedPallets.map(p => p.id)));
+    }
+  }, [displayedPallets, selectedPalletIds.size]);
+
+  // Batch print selected pallets
+  const batchPrintPalletSheets = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) {
+      alert('Authentication required to print pallet sheets.');
+      return;
+    }
+
+    if (selectedPalletIds.size === 0) {
+      alert('Please select at least one pallet to print.');
+      return;
+    }
+
+    try {
+      setIsBatchPrinting(true);
+      const selectedPalletsArray = displayedPallets.filter(p => selectedPalletIds.has(p.id));
+      
+      // Open each pallet sheet in a new window for printing
+      for (const pallet of selectedPalletsArray) {
+        const response = await fetch(`/api/v1/pallets/${pallet.id}/sheet`, {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
+
+        if (!response.ok) {
+          console.error(`Failed to load sheet for pallet ${pallet.palletNumber}`);
+          continue;
+        }
+
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const printWindow = window.open(url, '_blank', 'noopener,noreferrer');
+        if (printWindow) {
+          printWindow.onload = () => {
+            printWindow.focus();
+            printWindow.print();
+          };
+        }
+        
+        // Small delay between opening windows to prevent blocking
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      
+      alert(`Opened ${selectedPalletsArray.length} pallet sheet(s) for printing.`);
+      setSelectedPalletIds(new Set()); // Clear selection after printing
+    } catch (error: any) {
+      console.error('Failed to batch print pallet sheets:', error);
+      alert(error.message || 'Failed to batch print pallet sheets');
+    } finally {
+      setIsBatchPrinting(false);
+    }
+  }, [selectedPalletIds, displayedPallets]);
+
+  // Print all pallet sheets for the selected manufacturing order
+  const [isPrintingAllForMO, setIsPrintingAllForMO] = useState(false);
+  
+  const printAllPalletsForMO = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) {
+      alert('Authentication required to print pallet sheets.');
+      return;
+    }
+
+    if (selectedOrderId === 'all' || displayedPallets.length === 0) {
+      alert('Please select a specific manufacturing order with pallets.');
+      return;
+    }
+
+    try {
+      setIsPrintingAllForMO(true);
+      
+      // Print all pallets for this MO
+      for (const pallet of displayedPallets) {
+        const response = await fetch(`/api/v1/pallets/${pallet.id}/sheet`, {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
+
+        if (!response.ok) {
+          console.error(`Failed to load sheet for pallet ${pallet.palletNumber}`);
+          continue;
+        }
+
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const printWindow = window.open(url, '_blank', 'noopener,noreferrer');
+        if (printWindow) {
+          printWindow.onload = () => {
+            printWindow.focus();
+            printWindow.print();
+          };
+        }
+        
+        // Small delay between opening windows
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      
+      const selectedOrder = orderOptions.find(o => String(o.id) === selectedOrderId);
+      alert(`Opened ${displayedPallets.length} pallet sheet(s) for ${selectedOrder?.orderNumber || 'selected order'}.`);
+    } catch (error: any) {
+      console.error('Failed to print all pallet sheets:', error);
+      alert(error.message || 'Failed to print pallet sheets');
+    } finally {
+      setIsPrintingAllForMO(false);
+    }
+  }, [selectedOrderId, displayedPallets, orderOptions]);
 
   // Load manufacturing orders for manual pallet creation
   // Only load ACTIVE manufacturing orders for pallet creation
@@ -392,6 +603,22 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                   </option>
                 ))}
               </select>
+              {selectedOrderId !== 'all' && displayedPallets.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  title={`Print all ${displayedPallets.length} pallet sheets for this order`}
+                  onClick={printAllPalletsForMO}
+                  disabled={isPrintingAllForMO}
+                >
+                  {isPrintingAllForMO ? (
+                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-2" />
+                  ) : (
+                    <PrinterIcon className="h-4 w-4 mr-2" />
+                  )}
+                  Print All ({displayedPallets.length})
+                </Button>
+              )}
             </div>
             <div className="flex space-x-3">
               <Button
@@ -418,10 +645,48 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
 
       {/* Pallets Table */}
       <Card className="p-6">
+        {/* Batch Actions Bar */}
+        {selectedPalletIds.size > 0 && (
+          <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between">
+            <span className="text-sm text-blue-800 font-medium">
+              {selectedPalletIds.size} pallet(s) selected
+            </span>
+            <div className="flex space-x-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setSelectedPalletIds(new Set())}
+              >
+                Clear Selection
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={batchPrintPalletSheets}
+                disabled={isBatchPrinting}
+              >
+                {isBatchPrinting ? (
+                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2" />
+                ) : (
+                  <PrinterIcon className="h-4 w-4 mr-2" />
+                )}
+                Print {selectedPalletIds.size} Sheet(s)
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="min-w-full">
             <thead>
               <tr className="border-b border-gray-200">
+                <th className="text-left py-3 px-2 w-10">
+                  <input
+                    type="checkbox"
+                    checked={selectedPalletIds.size === displayedPallets.length && displayedPallets.length > 0}
+                    onChange={toggleSelectAll}
+                    className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                  />
+                </th>
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Pallet Number</th>
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Order</th>
                 <th className="text-left py-3 px-4 font-semibold text-gray-900">Panels</th>
@@ -431,7 +696,15 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
             </thead>
             <tbody>
               {displayedPallets.map((pallet) => (
-                <tr key={pallet.id} className="border-b border-gray-100 hover:bg-gray-50">
+                <tr key={pallet.id} className={`border-b border-gray-100 hover:bg-gray-50 ${selectedPalletIds.has(pallet.id) ? 'bg-blue-50' : ''}`}>
+                  <td className="py-3 px-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedPalletIds.has(pallet.id)}
+                      onChange={() => togglePalletSelection(pallet.id)}
+                      className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                    />
+                  </td>
                   <td className="py-3 px-4">
                     <div className="font-mono text-sm font-semibold">{pallet.palletNumber}</div>
                   </td>
@@ -459,11 +732,8 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                       <Button
                         variant="secondary"
                         size="sm"
-                        title="View pallet details and information"
-                        onClick={() => {
-                          setSelectedPallet(pallet);
-                          setShowPalletDetails(true);
-                        }}
+                        title="View pallet details and panels"
+                        onClick={() => handleViewPallet(pallet)}
                       >
                         <EyeIcon className="h-4 w-4" />
                       </Button>
@@ -519,7 +789,10 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       {/* Pallet Details Modal */}
       <Modal
         isOpen={showPalletDetails}
-        onClose={() => setShowPalletDetails(false)}
+        onClose={() => {
+          setShowPalletDetails(false);
+          setPalletPanels([]);
+        }}
         title={selectedPallet ? `Pallet ${selectedPallet.palletNumber}` : 'Pallet Details'}
         size="lg"
       >
@@ -561,32 +834,66 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
               </div>
             </div>
             
-            <div className="grid grid-cols-2 gap-3 pt-4 border-t">
-              <Button
-                variant="secondary"
-                title="Download pallet sheet PDF"
-                onClick={() => downloadPalletSheet(selectedPallet.id, selectedPallet.palletNumber)}
-                disabled={downloadingPalletId === selectedPallet.id}
-              >
-                {downloadingPalletId === selectedPallet.id ? (
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-2" />
-                ) : (
-                  <DocumentTextIcon className="h-4 w-4 mr-2" />
-                )}
-                Download PDF
-              </Button>
+            {/* Panels List */}
+            <div className="pt-4 border-t">
+              <h4 className="text-sm font-semibold text-gray-700 mb-3">
+                Panels on Pallet ({palletPanels.length})
+              </h4>
+              {isLoadingPanels ? (
+                <div className="flex items-center justify-center py-4">
+                  <LoadingSpinner />
+                  <span className="ml-2 text-sm text-gray-500">Loading panels...</span>
+                </div>
+              ) : palletPanels.length > 0 ? (
+                <div className="max-h-48 overflow-y-auto border rounded-lg">
+                  <table className="min-w-full text-sm">
+                    <thead className="bg-gray-50 sticky top-0">
+                      <tr>
+                        <th className="text-left p-2 font-medium text-gray-600">#</th>
+                        <th className="text-left p-2 font-medium text-gray-600">Barcode</th>
+                        <th className="text-left p-2 font-medium text-gray-600">Grade</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {palletPanels.map((panel, index) => (
+                        <tr key={panel.id || index} className="hover:bg-gray-50">
+                          <td className="p-2 text-gray-500">{panel.position || index + 1}</td>
+                          <td className="p-2 font-mono text-xs">{panel.barcode}</td>
+                          <td className="p-2">
+                            {panel.grade ? (
+                              <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                                panel.grade === 'A' ? 'bg-green-100 text-green-800' :
+                                panel.grade === 'B' ? 'bg-yellow-100 text-yellow-800' :
+                                'bg-red-100 text-red-800'
+                              }`}>
+                                {panel.grade}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-center py-4 text-sm text-gray-500 bg-gray-50 rounded-lg">
+                  No panels on this pallet yet
+                </div>
+              )}
+            </div>
+            
+            <div className="pt-4 border-t">
               <Button
                 variant="primary"
-                title="Open pallet sheet in a printable window"
-                onClick={() => printPalletSheet(selectedPallet.id)}
-                disabled={printingPalletId === selectedPallet.id}
+                className="w-full py-3 text-base"
+                onClick={() => {
+                  setShowPalletDetails(false);
+                  setPalletPanels([]);
+                }}
               >
-                {printingPalletId === selectedPallet.id ? (
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-2" />
-                ) : (
-                  <PrinterIcon className="h-4 w-4 mr-2" />
-                )}
-                Print Sheet
+                Close
               </Button>
             </div>
           </div>
@@ -737,8 +1044,8 @@ function ManualPalletCreationModal({
             onChange={(e) => handleCapacityChange(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            <option value="25">25 panels (72-cell)</option>
-            <option value="26">26 panels (144-cell)</option>
+            <option value="25">25 panels</option>
+            <option value="26">26 panels</option>
           </select>
           <p className="mt-1 text-xs text-gray-500">Maximum panels this pallet can hold</p>
         </div>

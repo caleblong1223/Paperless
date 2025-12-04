@@ -157,6 +157,61 @@ router.get('/criteria-configs', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * @route   GET /api/v1/stations/daily-stats
+ * @desc    Get today's panel counts for all stations
+ * @access  Private (All roles)
+ */
+router.get('/daily-stats', asyncHandler(async (req, res) => {
+  try {
+    const db = await import('../config/database.js').then(m => m.databaseManager);
+    
+    // Get today's inspection counts grouped by station
+    const query = `
+      SELECT 
+        s.id,
+        s.name as station_name,
+        s.station_number,
+        s.line,
+        COUNT(CASE WHEN i.overall_result = true THEN 1 END) as passed_today,
+        COUNT(CASE WHEN i.overall_result = false THEN 1 END) as failed_today,
+        COUNT(i.id) as total_today
+      FROM stations s
+      LEFT JOIN inspections i ON i.station_id = s.id 
+        AND DATE(i.inspection_completed_at) = CURRENT_DATE
+      WHERE s.station_number IS NOT NULL
+      GROUP BY s.id, s.name, s.station_number, s.line
+      ORDER BY s.line, s.station_number
+    `;
+    
+    const result = await db.query(query);
+    
+    const stationStats = result.rows.map(row => ({
+      id: row.id,
+      stationName: row.station_name,
+      stationNumber: row.station_number,
+      line: row.line,
+      passedToday: parseInt(row.passed_today, 10) || 0,
+      failedToday: parseInt(row.failed_today, 10) || 0,
+      totalToday: parseInt(row.total_today, 10) || 0
+    }));
+
+    return res.status(200).json({
+      success: true,
+      data: stationStats,
+      date: new Date().toISOString().split('T')[0]
+    });
+  } catch (err) {
+    console.error('[DAILY-STATS ERROR]', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get daily station statistics',
+      code: 'DAILY_STATS_ERROR',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
+  }
+}));
+
+/**
  * @route   GET /api/v1/stations/:id
  * @desc    Get specific station details and configuration
  * @access  Private (Inspector must be assigned to station)

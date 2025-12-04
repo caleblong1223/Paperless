@@ -268,7 +268,7 @@ export class PanelSpecification {
     if (BARCODE_CONFIG.LINE_ASSIGNMENTS.LINE_1.includes(this.panelType)) {
       this.lineAssignment = {
         lineNumber: 1,
-        lineName: 'LINE_1',
+        lineName: 'Line 1',
         panelType: this.panelType,
         stationRange: [1, 2, 3, 4],
         isValid: true,
@@ -277,7 +277,7 @@ export class PanelSpecification {
     } else if (BARCODE_CONFIG.LINE_ASSIGNMENTS.LINE_2.includes(this.panelType)) {
       this.lineAssignment = {
         lineNumber: 2,
-        lineName: 'LINE_2',
+        lineName: 'Line 2',
         panelType: this.panelType,
         stationRange: [5, 6, 7, 8],
         isValid: true,

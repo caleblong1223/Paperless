@@ -333,7 +333,7 @@ export class PerformanceCache {
     const lineNumber = panelType === '144' ? 2 : 1;
     
     return {
-      lineName: `LINE_${lineNumber}`,
+      lineName: `Line ${lineNumber}`,
       lineNumber,
       panelTypes: lineNumber === 1 ? ['36', '40', '60', '72'] : ['144'],
       calculatedAt: new Date().toISOString()

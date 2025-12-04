@@ -11,40 +11,107 @@ const router = express.Router();
  * @route   GET /api/v1/inspections
  * @desc    Get inspection records with filtering and pagination
  * @access  Private (All roles)
- * @query   ?stationId=1-8&result=PASS|FAIL&panelBarcode=string&dateRange=ISO&limit=50&offset=0
+ * @query   ?station=1-8&status=PASS|FAIL&search=barcode&from=date&limit=100&offset=0
  */
 router.get('/', asyncHandler(async (req, res) => {
-  // TODO: Implement in Task 5-9 - Station Implementation
-  res.status(501).json({
-    success: false,
-    error: 'Inspection routes not yet implemented',
-    code: 'NOT_IMPLEMENTED',
-    message: 'Inspection listing will be implemented in Tasks 5-9',
-    queryParams: {
-      stationId: '1-8 (optional) - Filter by station',
-      result: 'PASS | FAIL (optional)',
-      panelBarcode: 'string (optional) - Search by panel barcode',
-      inspector: 'string (optional) - Filter by inspector ID',
-      dateRange: 'ISO date range (optional)',
-      moId: 'number (optional) - Filter by Manufacturing Order',
-      limit: 'Results per page (default: 50, max: 200)',
-      offset: 'Pagination offset (default: 0)'
-    },
-    expectedResponse: {
-      inspections: ['array of inspection objects'],
-      pagination: {
-        total: 'number',
-        limit: 'number',
-        offset: 'number',
-        hasMore: 'boolean'
-      },
-      summary: {
-        totalPass: 'number',
-        totalFail: 'number',
-        passRate: 'percentage'
-      }
+  const { databaseManager } = await import('../config/database.js');
+  const { station, status, search, from, limit = 100, offset = 0 } = req.query;
+  
+  try {
+    // Build WHERE conditions
+    const conditions = [];
+    const values = [];
+    let paramIndex = 1;
+    
+    if (station) {
+      conditions.push(`i.station_id = $${paramIndex++}`);
+      values.push(parseInt(station));
     }
-  });
+    if (status) {
+      const resultBool = status.toUpperCase() === 'PASS';
+      conditions.push(`i.overall_result = $${paramIndex++}`);
+      values.push(resultBool);
+    }
+    if (search) {
+      conditions.push(`p.barcode ILIKE $${paramIndex++}`);
+      values.push(`%${search}%`);
+    }
+    if (from) {
+      conditions.push(`i.created_at >= $${paramIndex++}`);
+      values.push(from);
+    }
+    
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    
+    // Get total count
+    const countQuery = `
+      SELECT COUNT(*) as total
+      FROM inspections i
+      LEFT JOIN panels p ON i.panel_id = p.id
+      ${whereClause}
+    `;
+    const countResult = await databaseManager.query(countQuery, values);
+    const total = parseInt(countResult.rows[0]?.total || 0);
+    
+    // Get inspections with pagination
+    const query = `
+      SELECT 
+        i.id,
+        p.barcode,
+        mo.order_number as mo_number,
+        s.name as station_name,
+        i.station_id,
+        CASE WHEN i.overall_result THEN 'PASS' ELSE 'FAIL' END as result,
+        i.notes,
+        i.failure_reason,
+        u.username as inspector,
+        i.created_at
+      FROM inspections i
+      LEFT JOIN panels p ON i.panel_id = p.id
+      LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+      LEFT JOIN stations s ON i.station_id = s.id
+      LEFT JOIN users u ON i.inspector_id = u.id
+      ${whereClause}
+      ORDER BY i.created_at DESC
+      LIMIT $${paramIndex++} OFFSET $${paramIndex++}
+    `;
+    
+    values.push(parseInt(limit), parseInt(offset));
+    const result = await databaseManager.query(query, values);
+    
+    // Map to expected format
+    const inspections = result.rows.map(row => ({
+      id: row.id,
+      barcode: row.barcode || '',
+      mo_number: row.mo_number || '',
+      station_name: row.station_name || `Station ${row.station_id}`,
+      station_id: row.station_id,
+      result: row.result,
+      notes: row.notes || '',
+      failure_reason: row.failure_reason || '',
+      inspector: row.inspector || '',
+      created_at: row.created_at
+    }));
+    
+    return res.status(200).json({
+      success: true,
+      data: inspections,
+      pagination: {
+        total,
+        limit: parseInt(limit),
+        offset: parseInt(offset),
+        hasMore: parseInt(offset) + inspections.length < total
+      }
+    });
+  } catch (err) {
+    console.error('[INSPECTIONS LIST ERROR]', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to fetch inspections',
+      code: 'INSPECTIONS_FETCH_ERROR',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
+  }
 }));
 
 /**

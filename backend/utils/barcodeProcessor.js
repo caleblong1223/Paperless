@@ -229,7 +229,7 @@ export function determineLineAssignment(panelType) {
   if (BARCODE_CONFIG.LINE_ASSIGNMENTS.LINE_1.includes(panelType)) {
     return {
       lineNumber: 1,
-      lineName: 'LINE_1',
+      lineName: 'Line 1',
       panelType,
       stationRange: [1, 2, 3, 4], // Stations 1-4 for Line 1
       isValid: true
@@ -240,7 +240,7 @@ export function determineLineAssignment(panelType) {
   if (BARCODE_CONFIG.LINE_ASSIGNMENTS.LINE_2.includes(panelType)) {
     return {
       lineNumber: 2,
-      lineName: 'LINE_2', 
+      lineName: 'Line 2', 
       panelType,
       stationRange: [5, 6, 7, 8], // Stations 5-8 for Line 2
       isValid: true

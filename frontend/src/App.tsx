@@ -34,6 +34,7 @@ const Security = lazy(() => import('./pages/Security'))
 const UserManagement = lazy(() => import('./pages/UserManagement'))
 const BarcodeAuditLog = lazy(() => import('./pages/BarcodeAuditLog'))
 const LabelPrintingManagement = lazy(() => import('./pages/LabelPrintingManagement'))
+const ExportScheduleManager = lazy(() => import('./pages/ExportScheduleManager'))
 
 // Auth Pages
 const AuthStatus = lazy(() => import('./components/auth/AuthStatus'))
@@ -145,9 +146,7 @@ function App() {
                 <Route 
                   path="/pallet-manager" 
                   element={
-                    <ProtectedRoute requiredPermission="manage_production">
-                      <PalletManager />
-                    </ProtectedRoute>
+                    <PalletManager />
                   } 
                 />
 
@@ -261,6 +260,14 @@ function App() {
                   element={
                     <ProtectedRoute requiredRole="QC_MANAGER" fallbackPath="/admin/login">
                       <BarcodeAuditLog />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/exports"
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
+                      <ExportScheduleManager />
                     </ProtectedRoute>
                   }
                 />

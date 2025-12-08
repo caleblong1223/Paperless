@@ -78,6 +78,7 @@ export interface StationCriteriaResponse {
   line: 'LINE_1' | 'LINE_2';
   name: string;
   description: string;
+  notes?: string[];
   criteria: {
     pass: Array<{ id: string; label: string; required: boolean; lineSpecific?: boolean }>;
     fail: Array<{ id: string; label: string; required: boolean; notesRequired?: boolean; lineSpecific?: boolean }>;

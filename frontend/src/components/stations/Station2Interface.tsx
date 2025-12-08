@@ -1,6 +1,6 @@
 /**
- * Station 2 - Framing Interface Component
- * Specialized interface for Station 2 framing operations
+ * Framing Interface Component
+ * Specialized interface for Framing operations
  */
 
 import React from 'react';

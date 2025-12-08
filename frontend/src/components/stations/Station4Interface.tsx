@@ -1,6 +1,6 @@
 /**
- * Station 4 - Performance & Final Inspection Interface Component
- * Simplified interface for Station 4 workflow (pallet management moved to dedicated page)
+ * Simulation/Testing Interface Component
+ * Simplified interface for Simulation/Testing workflow (pallet management moved to dedicated page)
  */
 
 import React from 'react';

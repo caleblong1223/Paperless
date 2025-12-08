@@ -8,12 +8,12 @@ import PalletManagementDashboard from '../components/stations/PalletManagementDa
 
 export default function PalletManagement() {
   return (
-    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR">
+    <ProtectedRoute requiredStationAccess={99}>
       <div className="space-y-6">
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">Pallet Management</h1>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">Pallet Management/Pack Out</h1>
           <p className="text-gray-600">
-            Comprehensive pallet management system for Station 2 framing operations
+            Comprehensive pallet management and pack out operations
           </p>
         </div>
         

@@ -65,6 +65,41 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [inspectionNotes, setInspectionNotes] = useState<string>('');
   const [panelWattage, setPanelWattage] = useState<string>(''); // For Station 4 performance testing
   const [stationCriteria, setStationCriteria] = useState<StationCriteriaResponse | null>(null);
+  
+  // Default notes for each station (fallback if API doesn't return them)
+  const defaultStationNotes: Record<number, string[]> = {
+    1: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered',
+      'Barcode verified',
+      'EVA aligned and rough side towards cells',
+      'Backsheet aligned and air side up (if there\'s writing, can you "read" it)',
+      'Mirror examination (NA Line 2)',
+      'EL/Picture (look for cracks, dead cells, touching cells, loose strings, debris)'
+    ],
+    2: [
+      'Barcode verified',
+      'Panel trimmed',
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Caulk applied',
+      'Successful framing with no gaps at edges'
+    ],
+    3: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Jbox successfully caulked, placed, soldered',
+      'Potting gel applied (if applicable) and covering diodes'
+    ],
+    4: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Wattage on sunlight simulator test within range',
+      'Electrical safety testing (HiPOT, Insulation, Continuity)',
+      'EL (look for cracks, dead cells, touching cells, loose strings, debris)'
+    ]
+  };
+  
+  // Get notes to display (from API or fallback to defaults)
+  const displayNotes = stationCriteria?.notes && stationCriteria.notes.length > 0 
+    ? stationCriteria.notes 
+    : (currentStationId ? defaultStationNotes[currentStationId] || [] : []);
   const [selectedCommonFailChecklist, setSelectedCommonFailChecklist] = useState<Set<string>>(new Set());
   const [failureType, setFailureType] = useState<string>(''); // 'investigate_framed', 'investigate_unframed', 'rework'
   const [jboxOption, setJboxOption] = useState<string>(''); // 'jboxed', 'not_jboxed'
@@ -810,10 +845,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-xl font-bold text-gray-900">
-              {currentStationId === 1 ? 'Station 1 - Assembly and EL' : 
-               currentStationId === 2 ? 'Station 2 - Framing' :
-               currentStationId === 3 ? 'Station 3 - Junction Box' : 
-               currentStationId === 4 ? 'Station 4 - Simulation and Testing' :
+              {currentStationId === 1 ? 'EL/Assembly' : 
+               currentStationId === 2 ? 'Framing' :
+               currentStationId === 3 ? 'Jbox' : 
+               currentStationId === 4 ? 'Simulation/Testing' :
                `Station ${stationInfo.id} - ${stationInfo.name}`}
             </h2>
             <p className="text-gray-600">
@@ -931,6 +966,26 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       {workflowState && currentStep && (
         <div className="card">
           <div className="border rounded-lg p-4 bg-gray-50">
+              {/* Inspection Checklist - Always visible at the top */}
+              {displayNotes && displayNotes.length > 0 && (
+                <div className="mb-6">
+                  <h5 className="font-medium text-gray-900 mb-3">Inspection Checklist</h5>
+                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                    <ul className="space-y-2">
+                      {displayNotes.map((note, index) => (
+                        <li key={index} className="text-sm text-gray-700 flex items-start">
+                          <span className="text-blue-600 mr-2 mt-0.5">•</span>
+                          <span>{note}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-3 text-xs text-gray-600 italic">
+                      Review all items above before proceeding with inspection
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Station 4: Panel Wattage Input (Required) */}
               {currentStationId === 4 && (
                 <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
@@ -1000,121 +1055,96 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                 )}
               </div>
 
-              {stationCriteria && (
-                <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <h5 className="font-medium text-gray-900 mb-2">Pass Criteria</h5>
-                    <ul className="list-disc ml-5 space-y-1">
-                      {stationCriteria.criteria.pass.map(item => (
-                        <li key={item.id} className="text-sm text-gray-700">
-                          {item.label}
-                          {item.lineSpecific ? <span className="ml-2 text-xs text-gray-500">(Line-specific)</span> : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <h5 className="font-medium text-gray-900 mb-2">Fail Criteria</h5>
-                    <ul className="list-disc ml-5 space-y-1">
-                      {stationCriteria.criteria.fail.map(item => (
-                        <li key={item.id} className="text-sm text-gray-700">
-                          {item.label}
-                          {item.notesRequired ? <span className="ml-2 text-xs text-error-600">(Notes required)</span> : null}
-                          {item.lineSpecific ? <span className="ml-2 text-xs text-gray-500">(Line-specific)</span> : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              )}
-
               {/* Failure Flow - Appears when FAIL is selected */}
               {inspectionResult === 'FAIL' && (
                 <div className="mt-6 space-y-4">
-                  {/* Failure Type (Radio Buttons) */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-900 mb-2">
-                      Failure Type <span className="text-red-600">*</span>
-                    </label>
-                    <div className="flex flex-wrap gap-4">
-                      <label className="flex items-center cursor-pointer">
-                        <input
-                          type="radio"
-                          name="failureType"
-                          value="investigate_framed"
-                          checked={failureType === 'investigate_framed'}
-                          onChange={(e) => setFailureType(e.target.value)}
-                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
-                          disabled={isProcessing}
-                        />
-                        <span className="ml-2 text-sm text-gray-700">Investigate framed</span>
+                  {/* Failure Type and JBOX Options - Side by side for compact layout */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Failure Type (Radio Buttons) */}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-900 mb-1.5">
+                        Failure Type <span className="text-red-600">*</span>
                       </label>
-                      <label className="flex items-center cursor-pointer">
-                        <input
-                          type="radio"
-                          name="failureType"
-                          value="investigate_unframed"
-                          checked={failureType === 'investigate_unframed'}
-                          onChange={(e) => setFailureType(e.target.value)}
-                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
-                          disabled={isProcessing}
-                        />
-                        <span className="ml-2 text-sm text-gray-700">Investigate unframed</span>
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="failureType"
+                            value="investigate_framed"
+                            checked={failureType === 'investigate_framed'}
+                            onChange={(e) => setFailureType(e.target.value)}
+                            className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                            disabled={isProcessing}
+                          />
+                          <span className="ml-2 text-sm text-gray-700">Investigate framed</span>
+                        </label>
+                        <label className="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="failureType"
+                            value="investigate_unframed"
+                            checked={failureType === 'investigate_unframed'}
+                            onChange={(e) => setFailureType(e.target.value)}
+                            className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                            disabled={isProcessing}
+                          />
+                          <span className="ml-2 text-sm text-gray-700">Investigate unframed</span>
+                        </label>
+                        <label className="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="failureType"
+                            value="rework"
+                            checked={failureType === 'rework'}
+                            onChange={(e) => setFailureType(e.target.value)}
+                            className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                            disabled={isProcessing}
+                          />
+                          <span className="ml-2 text-sm text-gray-700">Rework</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* JBOX Options (Radio Buttons) */}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-900 mb-1.5">
+                        JBOX Options <span className="text-red-600">*</span>
                       </label>
-                      <label className="flex items-center cursor-pointer">
-                        <input
-                          type="radio"
-                          name="failureType"
-                          value="rework"
-                          checked={failureType === 'rework'}
-                          onChange={(e) => setFailureType(e.target.value)}
-                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
-                          disabled={isProcessing}
-                        />
-                        <span className="ml-2 text-sm text-gray-700">Rework</span>
-                      </label>
+                      <div className="flex flex-col gap-2">
+                        <label className="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="jboxOption"
+                            value="jboxed"
+                            checked={jboxOption === 'jboxed'}
+                            onChange={(e) => setJboxOption(e.target.value)}
+                            className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                            disabled={isProcessing}
+                          />
+                          <span className="ml-2 text-sm text-gray-700">Jboxed</span>
+                        </label>
+                        <label className="flex items-center cursor-pointer">
+                          <input
+                            type="radio"
+                            name="jboxOption"
+                            value="not_jboxed"
+                            checked={jboxOption === 'not_jboxed'}
+                            onChange={(e) => setJboxOption(e.target.value)}
+                            className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
+                            disabled={isProcessing}
+                          />
+                          <span className="ml-2 text-sm text-gray-700">Not Jboxed</span>
+                        </label>
+                      </div>
                     </div>
                   </div>
 
-                  {/* JBOX Options (Radio Buttons) */}
+                  {/* Failure Details - Optimized grid layout, no scrolling */}
                   <div>
-                    <label className="block text-sm font-medium text-gray-900 mb-2">
-                      JBOX Options <span className="text-red-600">*</span>
-                    </label>
-                    <div className="flex flex-wrap gap-4">
-                      <label className="flex items-center cursor-pointer">
-                        <input
-                          type="radio"
-                          name="jboxOption"
-                          value="jboxed"
-                          checked={jboxOption === 'jboxed'}
-                          onChange={(e) => setJboxOption(e.target.value)}
-                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
-                          disabled={isProcessing}
-                        />
-                        <span className="ml-2 text-sm text-gray-700">Jboxed</span>
-                      </label>
-                      <label className="flex items-center cursor-pointer">
-                        <input
-                          type="radio"
-                          name="jboxOption"
-                          value="not_jboxed"
-                          checked={jboxOption === 'not_jboxed'}
-                          onChange={(e) => setJboxOption(e.target.value)}
-                          className="h-4 w-4 text-red-600 border-gray-300 focus:ring-red-500"
-                          disabled={isProcessing}
-                        />
-                        <span className="ml-2 text-sm text-gray-700">Not Jboxed</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Checkbox Options */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-900 mb-2">Failure Details (Select all that apply)</label>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto border border-gray-200 rounded-lg p-3 bg-gray-50">
+                    <label className="block text-sm font-medium text-gray-900 mb-1.5">Failure Details (Select all that apply)</label>
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-1.5 border border-gray-200 rounded-lg p-2.5 bg-gray-50">
                       {COMMON_FAIL_CHECKLIST.map(item => (
-                        <label key={item} className="flex items-start space-x-2 cursor-pointer p-1.5 rounded hover:bg-white transition-colors">
+                        <label key={item} className="flex items-center space-x-1.5 cursor-pointer p-1 rounded hover:bg-white transition-colors">
                           <input
                             type="checkbox"
                             checked={selectedCommonFailChecklist.has(item)}
@@ -1127,39 +1157,42 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                               }
                               setSelectedCommonFailChecklist(newSet);
                             }}
-                            className="mt-0.5 h-4 w-4 text-red-600 border-gray-300 rounded focus:ring-red-500"
+                            className="h-3.5 w-3.5 text-red-600 border-gray-300 rounded focus:ring-red-500 flex-shrink-0"
                             disabled={isProcessing}
                           />
-                          <span className="text-sm text-gray-700">{item}</span>
+                          <span className="text-xs text-gray-700 leading-tight">{item}</span>
                         </label>
                       ))}
                     </div>
                   </div>
 
-                  {/* Grid Location (Optional) */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-900 mb-1">Grid Location (if applicable)</label>
-                    <input
-                      type="text"
-                      value={gridLocation}
-                      onChange={(e) => setGridLocation(e.target.value)}
-                      className="w-full rounded border border-gray-300 p-2 text-sm"
-                      placeholder="Enter grid location"
-                      disabled={isProcessing}
-                    />
-                  </div>
+                  {/* Grid Location and Notes - Side by side for compact layout */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Grid Location (Optional) */}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-900 mb-1">Grid Location (if applicable)</label>
+                      <input
+                        type="text"
+                        value={gridLocation}
+                        onChange={(e) => setGridLocation(e.target.value)}
+                        className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                        placeholder="Enter grid location"
+                        disabled={isProcessing}
+                      />
+                    </div>
 
-                  {/* Notes (Optional) */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-900 mb-1">Notes (optional)</label>
-                    <textarea
-                      className="w-full rounded border border-gray-300 p-2 text-sm"
-                      rows={2}
-                      value={inspectionNotes}
-                      onChange={(e) => setInspectionNotes(e.target.value)}
-                      placeholder="Add additional notes..."
-                      disabled={isProcessing}
-                    />
+                    {/* Notes (Optional) */}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-900 mb-1">Notes (optional)</label>
+                      <textarea
+                        className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                        rows={2}
+                        value={inspectionNotes}
+                        onChange={(e) => setInspectionNotes(e.target.value)}
+                        placeholder="Add additional notes..."
+                        disabled={isProcessing}
+                      />
+                    </div>
                   </div>
                 </div>
               )}

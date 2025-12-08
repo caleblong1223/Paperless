@@ -40,10 +40,11 @@ const ROLES = [
 ]
 
 const STATIONS = [
-  { id: 1, name: 'Station 1' },
-  { id: 2, name: 'Station 2' },
-  { id: 3, name: 'Station 3' },
-  { id: 4, name: 'Station 4' },
+  { id: 1, name: 'EL/Assembly' },
+  { id: 2, name: 'Framing' },
+  { id: 3, name: 'Jbox' },
+  { id: 4, name: 'Simulation/Testing' },
+  { id: 99, name: 'Pallet Management/Pack Out' },
 ]
 
 export default function UserManagement() {
@@ -448,11 +449,15 @@ export default function UserManagement() {
                     {user.role === 'STATION_INSPECTOR' ? (
                       user.stationAssignments && user.stationAssignments.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
-                          {user.stationAssignments.map((stationId: number) => (
-                            <span key={stationId} className="inline-flex px-2 py-1 text-xs bg-blue-50 text-blue-700 rounded">
-                              Station {stationId}
-                            </span>
-                          ))}
+                          {user.stationAssignments.map((stationId: number) => {
+                            const station = STATIONS.find(s => s.id === stationId);
+                            const displayName = station ? station.name : `Station ${stationId}`;
+                            return (
+                              <span key={stationId} className="inline-flex px-2 py-1 text-xs bg-blue-50 text-blue-700 rounded">
+                                {displayName}
+                              </span>
+                            );
+                          })}
                         </div>
                       ) : (
                         <span className="text-sm text-red-600">No stations assigned</span>

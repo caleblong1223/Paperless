@@ -21,7 +21,7 @@ const orderCompletedOrCreatedAt = (order: ManufacturingOrder & { createdAt?: str
 
 /**
  * Pallet Management Dashboard Component
- * Advanced pallet management interface for Station 2 operations
+ * Advanced pallet management interface for Pallet Management/Pack Out operations
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';

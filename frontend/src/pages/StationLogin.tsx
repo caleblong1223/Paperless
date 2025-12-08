@@ -7,8 +7,7 @@ import { QrCodeIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline'
 export default function StationLogin() {
   const [formData, setFormData] = useState({
     username: '',
-    password: '',
-    stationId: ''
+    password: ''
   })
   const [isLoading, setIsLoading] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -104,7 +103,7 @@ export default function StationLogin() {
     setErrors({})
 
     try {
-      const result = await login(formData.username, formData.password, formData.stationId || undefined)
+      const result = await login(formData.username, formData.password)
       console.log('[StationLogin] Login completed, result:', result);
       
       // Wait a moment for state to update
@@ -213,20 +212,6 @@ export default function StationLogin() {
               )}
             </div>
 
-            <div>
-              <label htmlFor="stationId" className="block text-sm font-medium text-gray-700 mb-1">
-                Station ID (Optional)
-              </label>
-              <input
-                id="stationId"
-                name="stationId"
-                type="text"
-                value={formData.stationId}
-                onChange={handleInputChange}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-primary-500 focus:border-primary-500 sm:text-sm"
-                placeholder="e.g., STATION-001"
-              />
-            </div>
           </div>
 
           <div>

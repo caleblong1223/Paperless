@@ -8,7 +8,7 @@ import { WorkflowError } from '../middleware/errorHandler.js';
 // Station-specific criteria definitions
 export const STATION_CRITERIA = {
   STATION_1: {
-    name: 'Assembly & EL',
+    name: 'EL/Assembly',
     criteria: {
       // Common criteria for both lines
       solderJoints: {
@@ -118,7 +118,7 @@ export const STATION_CRITERIA = {
     }
   },
   STATION_3: {
-    name: 'Junction Box',
+    name: 'Jbox',
     criteria: {
       pottingGelApplied: {
         id: 'potting_gel_applied',
@@ -179,7 +179,7 @@ export const STATION_CRITERIA = {
     }
   },
   STATION_4: {
-    name: 'Performance & Final',
+    name: 'Simulation/Testing',
     criteria: {
       wattageVerification: {
         id: 'wattage_verification',

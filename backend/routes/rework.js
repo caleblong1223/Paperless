@@ -145,7 +145,8 @@ router.get('/queue', authenticateToken, asyncHandler(async (req, res) => {
       priority,
       line,
       limit = 50,
-      offset = 0
+      offset = 0,
+      forAdmin = 'false' // 'true' for admin dashboard, 'false' for rework station
     } = req.query;
 
     // Parse status array if provided as comma-separated string
@@ -153,11 +154,16 @@ router.get('/queue', authenticateToken, asyncHandler(async (req, res) => {
       (Array.isArray(status) ? status : status.split(',')) : 
       ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'];
 
+    // Admin dashboard: show panels WITHOUT supervisor_decision='R' (waiting for admin review)
+    // Rework station: show panels WITH supervisor_decision='R' (marked for rework by admin)
+    const supervisorDecisionFilter = forAdmin === 'true' ? null : 'R';
+
     const filters = {
       status: statusArray,
       category: category || null,
       priority: priority ? parseInt(priority) : null,
       line: line || null,
+      supervisorDecisionFilter: supervisorDecisionFilter,
       limit: parseInt(limit),
       offset: parseInt(offset)
     };
@@ -353,10 +359,11 @@ router.post('/:panelId/action', authenticateToken, asyncHandler(async (req, res)
     });
   }
 
-  // Get rework queue entry
+  // Get rework queue entry - check for any status, not just ASSIGNED/IN_PROGRESS
+  // This allows logging actions even if status is QUEUED or COMPLETED
   const queue = await workflowRoutingService.getReworkQueue({
-    status: ['ASSIGNED', 'IN_PROGRESS'],
-    limit: 100
+    status: ['QUEUED', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED'],
+    limit: 1000
   });
   
   const reworkEntry = queue.find(item => item.panel_id === panelId);
@@ -364,8 +371,8 @@ router.post('/:panelId/action', authenticateToken, asyncHandler(async (req, res)
   if (!reworkEntry) {
     return res.status(400).json({
       success: false,
-      error: 'No active rework entry found',
-      code: 'NO_ACTIVE_REWORK'
+      error: 'No rework entry found for this panel',
+      code: 'NO_REWORK_ENTRY'
     });
   }
 
@@ -409,7 +416,7 @@ router.post('/:panelId/action', authenticateToken, asyncHandler(async (req, res)
 
 /**
  * POST /api/v1/rework/:panelId/complete
- * Complete rework with QC verification
+ * Complete rework with Fixed/Not Fixed verification
  */
 router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, res) => {
   const { panelId } = req.params;
@@ -421,32 +428,165 @@ router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, re
     userId: req.user?.id 
   });
 
-  // Validate outcome
-  if (!outcome || !['PASS', 'FAIL'].includes(outcome)) {
+  // Validate outcome - accept both old (PASS/FAIL) and new (FIXED/NOT_FIXED) formats for backward compatibility
+  if (!outcome || !['PASS', 'FAIL', 'FIXED', 'NOT_FIXED'].includes(outcome)) {
     return res.status(400).json({
       success: false,
-      error: 'Invalid outcome. Must be PASS or FAIL',
+      error: 'Invalid outcome. Must be FIXED or NOT_FIXED',
       code: 'INVALID_OUTCOME'
     });
   }
 
-  const result = await workflowRoutingService.completeRework(
-    panelId,
-    [], // rework actions already logged separately
-    outcome,
-    {
-      verifiedBy: req.user.id,
-      notes
-    }
-  );
+  // Map old format to new format for backward compatibility
+  const normalizedOutcome = outcome === 'PASS' ? 'FIXED' : outcome === 'FAIL' ? 'NOT_FIXED' : outcome;
 
-  res.json({
-    success: true,
-    data: result,
-    message: outcome === 'PASS' 
-      ? 'Rework completed and panel re-routed'
-      : 'Rework QC failed, additional work required'
-  });
+  const { databaseManager } = await import('../config/database.js');
+  const db = databaseManager;
+  const client = await db.getClient();
+
+  try {
+    await client.query('BEGIN');
+
+    // Get rework queue entry - check for any status that might have supervisor_decision = 'R'
+    // This includes QUEUED, ASSIGNED, IN_PROGRESS, or REWORK statuses
+    const queueQuery = `
+      SELECT rq.*, p.barcode, p.status as panel_status
+      FROM rework_queue rq
+      JOIN panels p ON rq.panel_id = p.id
+      WHERE rq.panel_id = $1 
+        AND rq.supervisor_decision = 'R'
+        AND rq.status IN ('QUEUED', 'ASSIGNED', 'IN_PROGRESS', 'REWORK')
+      ORDER BY rq.created_at DESC
+      LIMIT 1
+    `;
+    const queueResult = await client.query(queueQuery, [panelId]);
+
+    if (queueResult.rows.length === 0) {
+      await client.query('ROLLBACK');
+      client.release();
+      return res.status(404).json({
+        success: false,
+        error: 'No active rework entry found for this panel',
+        code: 'NO_ACTIVE_REWORK'
+      });
+    }
+
+    const reworkEntry = queueResult.rows[0];
+
+    if (normalizedOutcome === 'FIXED') {
+      // Panel is fixed - clear the rework restriction so it can be scanned at any station
+      // Clear supervisor_decision to remove the restriction for ALL entries for this panel
+      await client.query(`
+        UPDATE rework_queue
+        SET status = 'COMPLETED',
+            supervisor_decision = NULL,
+            rework_completed_at = CURRENT_TIMESTAMP,
+            qc_verified_by = $1,
+            qc_verified_at = CURRENT_TIMESTAMP,
+            qc_notes = $2,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE panel_id = $3
+          AND supervisor_decision = 'R'
+      `, [
+        req.user?.id || null,
+        notes || 'Panel fixed and cleared for production',
+        panelId
+      ]);
+
+      // Update panel status to allow scanning at any station
+      await client.query(`
+        UPDATE panels
+        SET status = 'IN_PROGRESS',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+      `, [panelId]);
+
+      await client.query('COMMIT');
+      client.release();
+
+      logger.info('Panel marked as fixed, restriction cleared', { 
+        panelId, 
+        reworkQueueId: reworkEntry.id 
+      });
+
+      return res.json({
+        success: true,
+        data: {
+          panelId,
+          outcome: 'FIXED',
+          message: 'Panel marked as fixed. Panel can now be scanned at any station.'
+        }
+      });
+
+    } else if (normalizedOutcome === 'NOT_FIXED') {
+      // Panel not fixed - send back to review queue in admin dashboard
+      // Update ALL entries for this panel to clear supervisor_decision restriction
+      await client.query(`
+        UPDATE rework_queue
+        SET status = 'QUEUED',
+            supervisor_decision = NULL,
+            rework_completed_at = CURRENT_TIMESTAMP,
+            qc_verified_by = $1,
+            qc_verified_at = CURRENT_TIMESTAMP,
+            qc_notes = $2,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE panel_id = $3
+          AND supervisor_decision = 'R'
+      `, [
+        req.user?.id || null,
+        notes || 'Panel not fixed, sent back to review',
+        panelId
+      ]);
+
+      // Update panel status back to failed so it appears in review queue
+      // Must include quality_notes to satisfy check_failed_panel_documentation constraint
+      await client.query(`
+        UPDATE panels
+        SET status = 'FAILED',
+            quality_notes = COALESCE(quality_notes, $2),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+      `, [
+        panelId,
+        notes || 'Panel not fixed at rework station, sent back to review queue'
+      ]);
+
+      await client.query('COMMIT');
+      client.release();
+
+      logger.info('Panel marked as not fixed, sent back to review', { 
+        panelId, 
+        reworkQueueId: reworkEntry.id 
+      });
+
+      return res.json({
+        success: true,
+        data: {
+          panelId,
+          outcome: 'NOT_FIXED',
+          message: 'Panel marked as not fixed. Panel sent back to review queue in admin dashboard.'
+        }
+      });
+    }
+
+  } catch (error) {
+    await client.query('ROLLBACK');
+    client.release();
+    
+    logger.error('Error completing rework', {
+      panelId,
+      outcome: normalizedOutcome,
+      error: error.message,
+      stack: error.stack
+    });
+
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to complete rework',
+      code: 'COMPLETION_ERROR',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
 }));
 
 /**
@@ -586,8 +726,9 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
               status,
               failure_notes,
               supervisor_notes,
-              supervisor_failure_checklist
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+              supervisor_failure_checklist,
+              line_assignment
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING id, failure_station_id, re_entry_station_id, operator_failure_checklist
           `;
           
@@ -601,7 +742,8 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
             'QUEUED',
             supervisorNotes || notes || 'Submitted to rework by supervisor',
             supervisorNotes || notes || 'Submitted to rework by supervisor',
-            supervisorChecklist ? JSON.stringify(supervisorChecklist) : null
+            supervisorChecklist ? JSON.stringify(supervisorChecklist) : null,
+            panel.line_assignment || 'LINE_1'
           ]);
 
           reworkEntry = {
@@ -714,44 +856,46 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
         });
 
       } else if (decision === 'R') {
-        // R = Rework - Route to rework station
-        // Find rework station (distinct from assembly stations)
+        // R = Rework - Mark panel for rework (do not route to any station)
+        // Panel will be scanned at rework station, which finds it via rework_queue table
+        
+        // Find rework station by name pattern for reference (since REWORK is not in station_type enum)
+        // This is stored in rework_queue but panel is NOT routed there
+        const lineValue = panel.line_assignment === 'LINE_2' ? 'LINE_2' : 'LINE_1';
         const reworkStationQuery = `
           SELECT id, station_number, name, line
           FROM stations
-          WHERE station_type = 'REWORK'
+          WHERE (UPPER(name) LIKE '%REWORK%' OR station_number = 5)
           AND line = $1
+          AND is_active = true
+          ORDER BY CASE WHEN UPPER(name) LIKE '%REWORK%' THEN 1 ELSE 2 END
           LIMIT 1
         `;
-        const reworkStationResult = await client.query(reworkStationQuery, [
-          panel.line_assignment === 'LINE_2' ? 2 : 1
-        ]);
+        const reworkStationResult = await client.query(reworkStationQuery, [lineValue]);
 
-        if (reworkStationResult.rows.length === 0) {
-          await client.query('ROLLBACK');
-          client.release();
-          return res.status(404).json({
-            success: false,
-            error: 'Rework station not found for this line',
-            code: 'REWORK_STATION_NOT_FOUND'
-          });
+        let reworkStationId = null;
+        let reworkStationName = 'Rework Station';
+        
+        if (reworkStationResult.rows.length > 0) {
+          reworkStationId = reworkStationResult.rows[0].id;
+          reworkStationName = reworkStationResult.rows[0].name;
         }
 
-        const reworkStation = reworkStationResult.rows[0];
-
-        // Update panel status
+        // Update panel status to REWORK
+        // Keep current_station_id to satisfy check_workflow_progression constraint
+        // The supervisor_decision='R' restriction will prevent scanning at non-rework stations
         await client.query(`
           UPDATE panels 
           SET status = 'REWORK',
-              current_station_id = $1,
               updated_at = CURRENT_TIMESTAMP
-          WHERE id = $2
-        `, [reworkStation.id, panelId]);
+          WHERE id = $1
+        `, [panelId]);
 
-        // Update rework queue entry
+        // Update rework queue entry - set status to QUEUED so it appears in rework queue
+        // Update ALL entries for this panel to ensure consistency
         await client.query(`
           UPDATE rework_queue
-          SET status = 'REWORK',
+          SET status = 'QUEUED',
               supervisor_decision = 'R',
               supervisor_decided_by = $1,
               supervisor_notes = $2,
@@ -759,21 +903,22 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
               rework_station_id = $4,
               supervisor_decided_at = CURRENT_TIMESTAMP,
               updated_at = CURRENT_TIMESTAMP
-          WHERE id = $5
+          WHERE panel_id = $5
+            AND (supervisor_decision IS NULL OR supervisor_decision != 'R')
         `, [
           req.user?.id || null,
-          supervisorNotes || notes || 'Sent to rework station by supervisor',
+          supervisorNotes || notes || 'Marked for rework by supervisor',
           supervisorChecklist ? JSON.stringify(supervisorChecklist) : reworkEntry.operator_failure_checklist,
-          reworkStation.id,
-          reworkEntry.id
+          reworkStationId,
+          panelId
         ]);
 
         await client.query('COMMIT');
         client.release();
 
-        logger.info('Panel routed to rework station', { 
+        logger.info('Panel marked for rework', { 
           panelId, 
-          reworkStationId: reworkStation.id,
+          reworkStationId,
           decidedBy 
         });
 
@@ -783,9 +928,9 @@ router.post('/:panelId/decision', authenticateToken, authorizeRole(['SYSTEM_ADMI
             panelId,
             decision: 'R',
             status: 'REWORK',
-            reworkStationId: reworkStation.id,
-            reworkStationName: reworkStation.name,
-            message: `Panel routed to rework station: ${reworkStation.name}`
+            reworkStationId: reworkStationId,
+            reworkStationName: reworkStationName,
+            message: 'Panel marked for rework. Panel can only be scanned at rework station.'
           }
         });
 
@@ -986,10 +1131,11 @@ router.get('/stats', authenticateToken, authorizeRole(['QC_MANAGER', 'SYSTEM_ADM
       // Get re-entry statistics
       const reEntryStats = await reEntryEngine.getReEntryStatistics();
 
-      // Get current queue metrics
+      // Get current queue metrics (admin dashboard - only panels waiting for review, not marked for rework)
       const queueMetrics = await workflowRoutingService.getReworkQueue({
         status: ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'],
         line: line || null,
+        supervisorDecisionFilter: null, // Only show panels waiting for admin review (supervisor_decision IS NULL)
         limit: 1000
       });
 

@@ -871,37 +871,59 @@ export class WorkflowRoutingService extends EventEmitter {
 
       // Status filter
       if (status && status.length > 0) {
-        whereConditions.push(`rq.status = ANY($${paramIndex})`);
+        whereConditions.push(`rq2.status = ANY($${paramIndex})`);
         params.push(status);
         paramIndex++;
       }
 
       // Category filter
       if (category) {
-        whereConditions.push(`rq.failure_category = $${paramIndex}`);
+        whereConditions.push(`rq2.failure_category = $${paramIndex}`);
         params.push(category);
         paramIndex++;
       }
 
       // Priority filter
       if (priority) {
-        whereConditions.push(`rq.priority >= $${paramIndex}`);
+        whereConditions.push(`rq2.priority >= $${paramIndex}`);
         params.push(priority);
         paramIndex++;
       }
 
       // Line filter
       if (line) {
-        whereConditions.push(`rq.line_assignment = $${paramIndex}`);
+        whereConditions.push(`rq2.line_assignment = $${paramIndex}`);
         params.push(line);
         paramIndex++;
+      }
+
+      // Supervisor decision filter (for separating admin review vs rework station)
+      // If supervisorDecisionFilter is provided, filter by it
+      // null = admin dashboard (panels waiting for review)
+      // 'R' = rework station (panels marked for rework by admin)
+      if (filters.supervisorDecisionFilter !== undefined) {
+        if (filters.supervisorDecisionFilter === null) {
+          whereConditions.push(`rq2.supervisor_decision IS NULL`);
+        } else {
+          whereConditions.push(`rq2.supervisor_decision = $${paramIndex}`);
+          params.push(filters.supervisorDecisionFilter);
+          paramIndex++;
+        }
       }
 
       const whereClause = whereConditions.length > 0 
         ? `WHERE ${whereConditions.join(' AND ')}`
         : '';
 
+      // Use CTE to get only the most recent entry per panel that matches filters
+      // This ensures we don't show duplicate panels with old entries
       const query = `
+        WITH latest_entries AS (
+          SELECT DISTINCT ON (rq2.panel_id) rq2.*
+          FROM rework_queue rq2
+          ${whereClause}
+          ORDER BY rq2.panel_id, rq2.created_at DESC
+        )
         SELECT 
           rq.*,
           p.barcode,
@@ -912,13 +934,12 @@ export class WorkflowRoutingService extends EventEmitter {
           rs.name as rework_station_name,
           u.username as assigned_operator_name,
           EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - rq.queued_at)) / 3600 as hours_in_queue
-        FROM rework_queue rq
+        FROM latest_entries rq
         JOIN panels p ON rq.panel_id = p.id
         LEFT JOIN failure_reasons fr ON rq.failure_reason_code = fr.code
         JOIN stations s ON rq.failure_station_id = s.id
         LEFT JOIN stations rs ON rq.rework_station_id = rs.id
         LEFT JOIN users u ON rq.assigned_to_operator_id = u.id
-        ${whereClause}
         ORDER BY rq.priority DESC, rq.queued_at ASC
         LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
       `;

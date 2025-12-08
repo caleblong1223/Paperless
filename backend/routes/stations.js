@@ -328,6 +328,7 @@ router.get('/:id/criteria', asyncHandler(async (req, res) => {
         line,
         name: config.name,
         description: config.description,
+        notes: config.notes || [],
         criteria: config.criteria,
         notApplicable,
         qualityThresholds: config.qualityThresholds,
@@ -439,7 +440,8 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
         SELECT supervisor_decision, status
         FROM rework_queue
         WHERE panel_id = $1
-        ORDER BY supervisor_decided_at DESC NULLS LAST, queued_at DESC
+          AND supervisor_decision IS NOT NULL
+        ORDER BY supervisor_decided_at DESC, queued_at DESC
         LIMIT 1
       `;
       const reworkStatusResult = await db.query(reworkStatusQuery, [existingPanel.id]);
@@ -448,13 +450,15 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
         const reworkEntry = reworkStatusResult.rows[0];
         const decision = reworkEntry.supervisor_decision;
         
-        // Check if station is a rework station
+        // Check if station is a rework station (by name pattern since REWORK is not in station_type enum)
         const stationTypeQuery = `
-          SELECT station_type FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1
+          SELECT name, station_number FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1
         `;
-        const stationTypeResult = await db.query(stationTypeQuery, [numericId, 'LINE_1']);
+        const lineValue = existingPanel.line_assignment === 'LINE_2' ? 'LINE_2' : 'LINE_1';
+        const stationTypeResult = await db.query(stationTypeQuery, [numericId, lineValue]);
         const isReworkStation = stationTypeResult.rows.length > 0 && 
-                                stationTypeResult.rows[0].station_type === 'REWORK';
+                                (stationTypeResult.rows[0].name.toUpperCase().includes('REWORK') ||
+                                 stationTypeResult.rows[0].station_number === 5);
         
         // Block F (Failed) and B (Buyback) panels from all stations
         if (decision === 'F' || decision === 'B') {

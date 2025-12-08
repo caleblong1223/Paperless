@@ -117,9 +117,11 @@ export default function ReworkStation() {
       const accessToken = parsedTokens?.accessToken;
 
       // Build query params
+      // Rework station should only show panels marked for rework by admin (supervisor_decision='R')
       const params = new URLSearchParams();
       params.append('status', 'QUEUED,ASSIGNED,IN_PROGRESS');
       params.append('limit', '50');
+      params.append('forAdmin', 'false'); // Rework station view
 
       if (categoryFilter !== 'all') {
         params.append('category', categoryFilter);
@@ -285,12 +287,22 @@ export default function ReworkStation() {
 
   // Log rework action
   const logAction = useCallback(async (actionData: any) => {
-    if (!selectedPanel) return;
+    if (!selectedPanel) {
+      setError('No panel selected');
+      return;
+    }
 
     try {
+      setIsLoading(true);
+      setError(null);
+
       const token = localStorage.getItem('auth_tokens');
       const parsedTokens = token ? JSON.parse(token) : null;
       const accessToken = parsedTokens?.accessToken;
+
+      if (!accessToken) {
+        throw new Error('Authentication token not found');
+      }
 
       const response = await fetch(`/api/v1/rework/${selectedPanel.panel_id}/action`, {
         method: 'POST',
@@ -301,8 +313,10 @@ export default function ReworkStation() {
         body: JSON.stringify(actionData)
       });
 
+      const responseData = await response.json();
+
       if (!response.ok) {
-        throw new Error('Failed to log action');
+        throw new Error(responseData.error || 'Failed to log action');
       }
 
       // Reload history
@@ -312,12 +326,14 @@ export default function ReworkStation() {
 
     } catch (err: any) {
       console.error('Error logging action:', err);
-      setError(err.message);
+      setError(err.message || 'Failed to log action. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
   }, [selectedPanel, loadPanelHistory]);
 
   // Complete rework
-  const completeRework = useCallback(async (outcome: 'PASS' | 'FAIL', notes: string) => {
+  const completeRework = useCallback(async (outcome: 'FIXED' | 'NOT_FIXED', notes: string) => {
     if (!selectedPanel) return;
 
     try {
@@ -341,16 +357,16 @@ export default function ReworkStation() {
         })
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to complete rework');
-      }
-
       const result = await response.json();
 
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to complete rework');
+      }
+
       // Show success message
-      alert(outcome === 'PASS' 
-        ? `Rework completed! Panel routed to ${result.data.routing?.reEntryStationName || 're-entry station'}`
-        : 'Rework QC failed. Additional work required.'
+      alert(outcome === 'FIXED' 
+        ? 'Panel marked as Fixed! Panel can now be scanned at any station.'
+        : 'Panel marked as Not Fixed. Panel sent back to review queue in admin dashboard.'
       );
 
       // Clear selected panel and reload queue
@@ -386,25 +402,123 @@ export default function ReworkStation() {
     setShowQueueModal(false);
   }, [loadPanelHistory, assignPanel]);
 
-  // Handle barcode scan
-  const handleBarcodeScan = useCallback(async (barcode: string) => {
+  // Handle barcode scan success (from camera or USB scanner)
+  const handleScanSuccess = useCallback(async (barcode: string) => {
     try {
-      // Find panel in queue by barcode
-      const panel = reworkQueue.find(item => item.barcode === barcode);
+      setIsLoading(true);
+      setError(null);
+      
+      // Normalize barcode (trim and uppercase)
+      const normalizedBarcode = barcode.trim().toUpperCase();
+      
+      // Refresh queue first to ensure we have latest data
+      await loadReworkQueue();
+      
+      // Find panel in queue by barcode (case-insensitive)
+      const panel = reworkQueue.find(item => 
+        item.barcode.trim().toUpperCase() === normalizedBarcode
+      );
 
       if (panel) {
         await handlePanelSelect(panel);
+        setShowScanner(false);
       } else {
-        setError(`Panel ${barcode} not found in rework queue`);
+        // Try fetching fresh queue data one more time
+        const token = localStorage.getItem('auth_tokens');
+        const parsedTokens = token ? JSON.parse(token) : null;
+        const accessToken = parsedTokens?.accessToken;
+        
+        const checkResponse = await fetch(`/api/v1/rework/queue?limit=1000&forAdmin=false`, {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          }
+        });
+        
+        if (checkResponse.ok) {
+          const checkData = await checkResponse.json();
+          const freshPanels = checkData.data || [];
+          const foundPanel = freshPanels.find((item: ReworkQueueItem) => 
+            item.barcode.trim().toUpperCase() === normalizedBarcode
+          );
+          
+          if (foundPanel) {
+            setReworkQueue(freshPanels);
+            await handlePanelSelect(foundPanel);
+            setShowScanner(false);
+            return;
+          }
+        }
+        
+        setError(`Panel ${normalizedBarcode} not found in rework queue. Make sure the panel is marked for rework by admin.`);
       }
-
-      setShowScanner(false);
 
     } catch (err: any) {
       console.error('Error processing barcode:', err);
-      setError(err.message);
+      setError(err.message || 'Failed to process barcode scan');
+    } finally {
+      setIsLoading(false);
     }
-  }, [reworkQueue, handlePanelSelect]);
+  }, [reworkQueue, handlePanelSelect, loadReworkQueue]);
+
+  // Handle manual barcode entry
+  const handleManualEntry = useCallback(async (barcode: string) => {
+    try {
+      setIsLoading(true);
+      setError(null);
+      
+      // Normalize barcode (trim and uppercase)
+      const normalizedBarcode = barcode.trim().toUpperCase();
+      
+      // Refresh queue first to ensure we have latest data
+      await loadReworkQueue();
+      
+      // Find panel in queue by barcode (case-insensitive)
+      const panel = reworkQueue.find(item => 
+        item.barcode.trim().toUpperCase() === normalizedBarcode
+      );
+
+      if (panel) {
+        await handlePanelSelect(panel);
+        setShowScanner(false);
+      } else {
+        // Try fetching fresh queue data one more time
+        const token = localStorage.getItem('auth_tokens');
+        const parsedTokens = token ? JSON.parse(token) : null;
+        const accessToken = parsedTokens?.accessToken;
+        
+        const checkResponse = await fetch(`/api/v1/rework/queue?limit=1000&forAdmin=false`, {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          }
+        });
+        
+        if (checkResponse.ok) {
+          const checkData = await checkResponse.json();
+          const freshPanels = checkData.data || [];
+          const foundPanel = freshPanels.find((item: ReworkQueueItem) => 
+            item.barcode.trim().toUpperCase() === normalizedBarcode
+          );
+          
+          if (foundPanel) {
+            setReworkQueue(freshPanels);
+            await handlePanelSelect(foundPanel);
+            setShowScanner(false);
+            return;
+          }
+        }
+        
+        setError(`Panel ${normalizedBarcode} not found in rework queue. Make sure the panel is marked for rework by admin.`);
+      }
+
+    } catch (err: any) {
+      console.error('Error processing barcode:', err);
+      setError(err.message || 'Failed to process barcode entry');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [reworkQueue, handlePanelSelect, loadReworkQueue]);
 
   // SSE Integration for real-time updates
   const { isConnected } = useReworkEvents({
@@ -753,7 +867,12 @@ export default function ReworkStation() {
                       </Button>
                       <Button
                         variant="secondary"
-                        onClick={() => setShowHistoryModal(true)}
+                        onClick={async () => {
+                          if (selectedPanel && !panelHistory) {
+                            await loadPanelHistory(selectedPanel.panel_id);
+                          }
+                          setShowHistoryModal(true);
+                        }}
                       >
                         <ClockIcon className="h-4 w-4 mr-2" />
                         History
@@ -866,19 +985,19 @@ export default function ReworkStation() {
         >
           <div className="p-6">
             <p className="text-gray-700 mb-6">
-              Has the rework been completed successfully and verified for quality?
+              Has the panel been fixed successfully? If fixed, it can be scanned at any station. If not fixed, it will be sent back to review queue.
             </p>
 
             <div className="space-y-4 mb-6">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                  QC Notes
+                  Notes
                 </label>
                 <textarea
                   id="qc-notes"
                   className="w-full rounded-lg border-gray-300"
                   rows={4}
-                  placeholder="Enter verification notes..."
+                  placeholder="Enter notes about the rework..."
                 />
               </div>
             </div>
@@ -889,22 +1008,22 @@ export default function ReworkStation() {
                 fullWidth
                 onClick={() => {
                   const notes = (document.getElementById('qc-notes') as HTMLTextAreaElement)?.value || '';
-                  completeRework('PASS', notes);
+                  completeRework('FIXED', notes);
                 }}
               >
                 <CheckCircleIcon className="h-5 w-5 mr-2" />
-                Pass - Route to Production
+                Fixed - Can Scan at Any Station
               </Button>
               <Button
                 variant="danger"
                 fullWidth
                 onClick={() => {
                   const notes = (document.getElementById('qc-notes') as HTMLTextAreaElement)?.value || '';
-                  completeRework('FAIL', notes);
+                  completeRework('NOT_FIXED', notes);
                 }}
               >
                 <XCircleIcon className="h-5 w-5 mr-2" />
-                Fail - Additional Work Needed
+                Not Fixed - Send to Review
               </Button>
             </div>
           </div>
@@ -917,8 +1036,20 @@ export default function ReworkStation() {
           title={`Rework History - ${selectedPanel?.barcode || ''}`}
           size="xl"
         >
-          {panelHistory && (
+          {panelHistory ? (
             <ReworkHistoryTimeline history={panelHistory} />
+          ) : (
+            <div className="p-6 text-center">
+              <p className="text-gray-600">Loading history...</p>
+              {isLoading && (
+                <div className="mt-4">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto"></div>
+                </div>
+              )}
+              {!isLoading && (
+                <p className="text-sm text-gray-500 mt-2">No history available for this panel</p>
+              )}
+            </div>
           )}
         </Modal>
 
@@ -931,8 +1062,9 @@ export default function ReworkStation() {
         >
           <div className="p-6">
             <BarcodeScanner
-              onScan={handleBarcodeScan}
-              onError={(err) => setError(err.message)}
+              onScanSuccess={handleScanSuccess}
+              onManualEntry={handleManualEntry}
+              onScanError={(err) => setError(err)}
             />
           </div>
         </Modal>

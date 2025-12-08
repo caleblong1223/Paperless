@@ -83,8 +83,8 @@ export default function ReworkDashboard() {
         setStats(statsData.data);
       }
 
-      // Load current queue
-      const queueResponse = await fetch('/api/v1/rework/queue?limit=100', {
+      // Load current queue (admin dashboard - only panels waiting for review, not marked for rework)
+      const queueResponse = await fetch('/api/v1/rework/queue?limit=100&forAdmin=true', {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Content-Type': 'application/json'
@@ -161,7 +161,7 @@ export default function ReworkDashboard() {
       const decisionMessages = {
         'F': 'Panel marked as Failed (Final)',
         'B': 'Panel marked as Buyback',
-        'R': `Panel routed to rework station: ${result.data.reworkStationName || 'rework station'}`,
+        'R': 'Panel marked for rework. Panel can only be scanned at rework station.',
         'L': `Panel sent back to line at Station ${result.data.reEntryStationNumber || 'original station'}`
       };
 

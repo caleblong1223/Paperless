@@ -9,9 +9,17 @@ import { EventEmitter } from 'events';
 export const DEFAULT_STATION_CONFIGS = {
   STATION_1: {
     id: 'STATION_1',
-    name: 'Assembly & EL',
-    description: 'Electrical testing and assembly validation',
+    name: 'EL/Assembly',
+    description: 'EL testing and assembly validation',
     line: 'BOTH', // Both lines use this station
+    notes: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered',
+      'Barcode verified',
+      'EVA aligned and rough side towards cells',
+      'Backsheet aligned and air side up (if there\'s writing, can you "read" it)',
+      'Mirror examination (NA Line 2)',
+      'EL/Picture (look for cracks, dead cells, touching cells, loose strings, debris)'
+    ],
     criteria: {
       pass: [
         { id: 'el_test_passed', label: 'EL test passed', required: true, lineSpecific: false },
@@ -58,6 +66,13 @@ export const DEFAULT_STATION_CONFIGS = {
     name: 'Framing',
     description: 'Frame assembly and structural validation',
     line: 'BOTH',
+    notes: [
+      'Barcode verified',
+      'Panel trimmed',
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Caulk applied',
+      'Successful framing with no gaps at edges'
+    ],
     criteria: {
       pass: [
         { id: 'frame_properly_assembled', label: 'Frame properly assembled', required: true, lineSpecific: false },
@@ -105,9 +120,14 @@ export const DEFAULT_STATION_CONFIGS = {
 
   STATION_3: {
     id: 'STATION_3',
-    name: 'Junction Box',
+    name: 'Jbox',
     description: 'Junction box installation and wiring validation',
     line: 'BOTH',
+    notes: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Jbox successfully caulked, placed, soldered',
+      'Potting gel applied (if applicable) and covering diodes'
+    ],
     criteria: {
       pass: [
         { id: 'junction_box_properly_installed', label: 'Junction box properly installed', required: true, lineSpecific: false },
@@ -149,9 +169,15 @@ export const DEFAULT_STATION_CONFIGS = {
 
   STATION_4: {
     id: 'STATION_4',
-    name: 'Performance & Final Inspection',
-    description: 'Final performance testing and quality validation',
+    name: 'Simulation/Testing',
+    description: 'Performance testing and final validation',
     line: 'BOTH',
+    notes: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Wattage on sunlight simulator test within range',
+      'Electrical safety testing (HiPOT, Insulation, Continuity)',
+      'EL (look for cracks, dead cells, touching cells, loose strings, debris)'
+    ],
     criteria: {
       pass: [
         { id: 'performance_within_specifications', label: 'Performance within specifications', required: true, lineSpecific: false },

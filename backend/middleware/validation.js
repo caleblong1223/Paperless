@@ -442,8 +442,8 @@ export const validateUser = createValidationMiddleware([
     .custom((stations) => {
       if (Array.isArray(stations)) {
         for (const station of stations) {
-          if (!Number.isInteger(station) || station < 1 || station > 8) {
-            throw new Error('Station assignments must be integers between 1 and 8');
+          if (!Number.isInteger(station) || ((station < 1 || station > 8) && station !== 99)) {
+            throw new Error('Station assignments must be integers between 1 and 8, or 99 for Pallet Management');
           }
         }
       }

@@ -1,6 +1,6 @@
 /**
- * Station 3 - Junction Box Interface Component
- * Specialized interface for Station 3 junction box operations with offline-first capabilities
+ * Jbox Interface Component
+ * Specialized interface for Jbox operations with offline-first capabilities
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -431,7 +431,7 @@ export default function Station3Interface({ stationId, className = '' }: Station
           <div>
             <h1 className="text-2xl font-bold text-gray-900 flex items-center">
               <WrenchScrewdriverIcon className="h-8 w-8 text-blue-600 mr-3" />
-              Station 3 - Junction Box
+              Jbox
             </h1>
             <p className="text-gray-600 mt-1">
               Frame assembly and junction box operations with offline-first capabilities
@@ -653,7 +653,7 @@ export default function Station3Interface({ stationId, className = '' }: Station
                 <p className="font-semibold">{syncStatus.pendingOperations?.total || 0}</p>
               </div>
               <div>
-                <p className="text-sm text-gray-600">Station 3 Ops</p>
+                <p className="text-sm text-gray-600">Jbox Ops</p>
                 <p className="font-semibold">{syncStatus.pendingOperations?.station3Operations || 0}</p>
               </div>
               <div>
@@ -685,7 +685,7 @@ export default function Station3Interface({ stationId, className = '' }: Station
       <Modal
         isOpen={showStatsModal}
         onClose={() => setShowStatsModal(false)}
-        title="Station 3 Statistics"
+        title="Jbox Statistics"
         size="lg"
       >
         <div className="space-y-4">

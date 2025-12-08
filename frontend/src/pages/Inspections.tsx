@@ -220,10 +220,10 @@ export default function Inspections() {
               onChange={(e) => setFilterStation(e.target.value)}
             >
               <option value="">All Stations</option>
-              <option value="1">Station 1</option>
-              <option value="2">Station 2</option>
-              <option value="3">Station 3</option>
-              <option value="4">Station 4</option>
+              <option value="1">EL/Assembly</option>
+              <option value="2">Framing</option>
+              <option value="3">Jbox</option>
+              <option value="4">Simulation/Testing</option>
             </select>
           </div>
           <div className="form-group">

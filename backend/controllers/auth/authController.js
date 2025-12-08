@@ -407,11 +407,11 @@ export const checkStationAccess = asyncHandler(async (req, res) => {
   }
 
   const stationIdNum = parseInt(stationId);
-  if (!stationIdNum || stationIdNum < 1 || stationIdNum > 8) {
+  if (!stationIdNum || ((stationIdNum < 1 || stationIdNum > 8) && stationIdNum !== 99)) {
     throw new ValidationError('Invalid station ID', {
       field: 'stationId',
       value: stationId,
-      validRange: '1-8',
+      validRange: '1-8 or 99 (Pallet Management)',
       reason: 'invalid_station_id'
     });
   }

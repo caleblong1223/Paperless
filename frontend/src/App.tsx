@@ -146,7 +146,9 @@ function App() {
                 <Route 
                   path="/pallet-manager" 
                   element={
-                    <PalletManager />
+                    <ProtectedRoute requiredStationAccess={99}>
+                      <PalletManager />
+                    </ProtectedRoute>
                   } 
                 />
 
@@ -178,7 +180,7 @@ function App() {
                 <Route 
                   path="/admin/pallet-management" 
                   element={
-                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
+                    <ProtectedRoute requiredStationAccess={99} fallbackPath="/admin/login">
                       <PalletManagement />
                     </ProtectedRoute>
                   } 

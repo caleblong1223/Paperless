@@ -9,7 +9,7 @@ export default function StationOne() {
     <ProtectedRoute requiredStationAccess={stationIdNumber}>
       <div className="space-y-6">
         <div className="lg:hidden">
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">Station 1 - Assembly & EL</h1>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">EL/Assembly</h1>
           <p className="text-gray-600">Dedicated workflow with barcode scanning and inspection steps</p>
         </div>
 

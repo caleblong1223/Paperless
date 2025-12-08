@@ -55,26 +55,27 @@ type NavigationItem = NavigationItemWithHref | NavigationItemWithSubmenu
 
 // Station Panel Navigation
 const stationNavigation: NavigationItem[] = [
-  { name: 'Station 1', href: '/station-1', icon: ClipboardDocumentListIcon },
-  { name: 'Station 2', href: '/station-2', icon: PuzzlePieceIcon },
-  { name: 'Station 3', href: '/station-3', icon: WrenchIcon },
-  { name: 'Station 4', href: '/station-4', icon: BoltIcon },
-  { name: 'Pallet Manager', href: '/pallet-manager', icon: RectangleStackIcon },
+  { name: 'EL/Assembly', href: '/station-1', icon: ClipboardDocumentListIcon },
+  { name: 'Framing', href: '/station-2', icon: PuzzlePieceIcon },
+  { name: 'Jbox', href: '/station-3', icon: WrenchIcon },
+  { name: 'Simulation/Testing', href: '/station-4', icon: BoltIcon },
+  { name: 'Pallet Management/Pack Out', href: '/pallet-manager', icon: RectangleStackIcon },
   { name: 'Rework Station', href: '/rework-station', icon: WrenchScrewdriverIcon },
   { name: 'Scan Panel', href: '/scan', icon: QrCodeIcon },
 ]
 
 // Admin Panel Navigation
 const adminNavigation: NavigationItem[] = [
-  { name: 'Dashboard', href: '/admin/dashboard', icon: HomeIcon },
-  { name: 'Rework Dashboard', href: '/admin/rework', icon: WrenchScrewdriverIcon },
-  { name: 'Finalized Panels', href: '/admin/finalized-panels', icon: XMarkIcon },
+  { name: 'Dashboard', href: '/admin/dashboard', icon: HomeIcon },  
   { name: 'Manufacturing Orders', href: '/admin/manufacturing-orders', icon: ClipboardDocumentCheckIcon },
+  { name: 'User Management', href: '/admin/users', icon: UserGroupIcon },
   { name: 'Pallet Management', href: '/admin/pallet-management', icon: Squares2X2Icon },
   { name: 'Label Printing', href: '/admin/label-printing', icon: PrinterIcon },
   { name: 'Inspections', href: '/admin/inspections', icon: ClipboardDocumentCheckIcon },
   { name: 'Barcode Audit Log', href: '/admin/barcode-audit', icon: QrCodeIcon },
-  { name: 'User Management', href: '/admin/users', icon: UserGroupIcon },
+  { name: 'Rework Dashboard', href: '/admin/rework', icon: WrenchScrewdriverIcon },
+  { name: 'Finalized Panels', href: '/admin/finalized-panels', icon: XMarkIcon },
+  
   { 
     name: 'Settings', 
     icon: Cog6ToothIcon,
@@ -121,9 +122,9 @@ export default function Layout({ children }: LayoutProps) {
           return true;
         }
         
-        // Show Pallet Manager only for supervisors and above
+        // Show Pallet Manager if user has station assignment 99 (Pallet Management)
         if (item.href === '/pallet-manager') {
-          return false;
+          return assignments.includes(99);
         }
         
         // Filter stations based on assignments

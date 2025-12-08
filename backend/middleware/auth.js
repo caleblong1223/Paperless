@@ -270,11 +270,11 @@ export const validateStationAssignment = (req, res, next) => {
     // Extract station ID from params, body, or query
     const stationId = parseInt(req.params.id || req.params.stationId || req.body.stationId || req.query.stationId);
     
-    if (!stationId || stationId < 1 || stationId > 8) {
+    if (!stationId || ((stationId < 1 || stationId > 8) && stationId !== 99)) {
       throw new ValidationError('Valid station ID required', {
         field: 'stationId',
         value: stationId,
-        validRange: '1-8',
+        validRange: '1-8 or 99 (Pallet Management)',
         reason: 'invalid_station_id'
       });
     }
@@ -335,10 +335,11 @@ export const requireStationPermission = (...permissions) => {
       // Extract station ID
       const stationId = parseInt(req.params.id || req.params.stationId || req.body.stationId || req.query.stationId);
       
-      if (!stationId || stationId < 1 || stationId > 8) {
+      if (!stationId || ((stationId < 1 || stationId > 8) && stationId !== 99)) {
         throw new ValidationError('Valid station ID required', {
           field: 'stationId',
           value: stationId,
+          validRange: '1-8 or 99 (Pallet Management)',
           reason: 'invalid_station_id'
         });
       }

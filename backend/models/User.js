@@ -606,8 +606,8 @@ export class User {
         });
       }
 
-      // Validate station IDs (1-8 for dual line system)
-      const validStationIds = stationIds.filter(id => id >= 1 && id <= 8);
+      // Validate station IDs (1-8 for dual line system, 99 for Pallet Management)
+      const validStationIds = stationIds.filter(id => (id >= 1 && id <= 8) || id === 99);
       if (validStationIds.length !== stationIds.length) {
         throw new ValidationError('Invalid station IDs provided', {
           provided: stationIds,

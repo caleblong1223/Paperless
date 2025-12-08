@@ -60,7 +60,7 @@ export const WORKFLOW_TRANSITIONS = {
  */
 export const STATION_CONFIGS = {
   STATION_1: {
-    name: 'Assembly & EL',
+    name: 'EL/Assembly',
     workflowStep: WORKFLOW_STATES.ASSEMBLY_EL,
     nextStep: WORKFLOW_STATES.FRAMING,
     criteria: {
@@ -82,7 +82,7 @@ export const STATION_CONFIGS = {
     }
   },
   STATION_3: {
-    name: 'Junction Box',
+    name: 'Jbox',
     workflowStep: WORKFLOW_STATES.JUNCTION_BOX,
     nextStep: WORKFLOW_STATES.PERFORMANCE_FINAL,
     criteria: {
@@ -93,7 +93,7 @@ export const STATION_CONFIGS = {
     }
   },
   STATION_4: {
-    name: 'Performance & Final Inspection',
+    name: 'Simulation/Testing',
     workflowStep: WORKFLOW_STATES.PERFORMANCE_FINAL,
     nextStep: WORKFLOW_STATES.COMPLETED,
     criteria: {

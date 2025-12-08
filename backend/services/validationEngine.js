@@ -16,83 +16,109 @@ export const VALIDATION_RESULTS = {
 // Station-specific validation criteria
 export const STATION_CRITERIA = {
   STATION_1: {
-    name: 'Assembly & EL',
-    description: 'Electrical testing and assembly validation',
+    name: 'EL/Assembly',
+    description: 'EL testing and assembly validation',
+    notes: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered',
+      'Barcode verified',
+      'EVA aligned and rough side towards cells',
+      'Backsheet aligned and air side up (if there\'s writing, can you "read" it)',
+      'Mirror examination (NA Line 2)',
+      'EL/Picture (look for cracks, dead cells, touching cells, loose strings, debris)'
+    ],
     passCriteria: [
+      'All visual inspections passed',
       'EL test passed',
-      'Assembly complete',
-      'No visible defects',
-      'Electrical continuity verified'
+      'Barcode verified',
+      'Assembly complete'
     ],
     failCriteria: [
+      'Visual defects found',
       'EL test failed',
       'Assembly incomplete',
-      'Visible defects found',
-      'Electrical continuity failed',
-      'Component missing',
+      'Barcode verification failed',
       'Other'
     ],
-    requiredNotes: ['EL test failed', 'Assembly incomplete', 'Visible defects found', 'Electrical continuity failed', 'Component missing'],
+    requiredNotes: ['Visual defects found', 'EL test failed', 'Assembly incomplete', 'Barcode verification failed'],
     autoPass: false
   },
   STATION_2: {
     name: 'Framing',
     description: 'Frame assembly and structural validation',
+    notes: [
+      'Barcode verified',
+      'Panel trimmed',
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Caulk applied',
+      'Successful framing with no gaps at edges'
+    ],
     passCriteria: [
-      'Frame properly assembled',
-      'No frame damage',
-      'Corner joints secure',
-      'Frame alignment correct'
+      'Barcode verified',
+      'Panel trimmed',
+      'Visual inspection passed',
+      'Caulk applied',
+      'Framing complete with no gaps'
     ],
     failCriteria: [
-      'Frame misaligned',
-      'Frame damage detected',
-      'Loose corner joints',
-      'Missing frame components',
-      'Frame warping',
+      'Barcode verification failed',
+      'Panel not trimmed',
+      'Visual defects found',
+      'Caulk not applied',
+      'Framing gaps detected',
       'Other'
     ],
-    requiredNotes: ['Frame misaligned', 'Frame damage detected', 'Loose corner joints', 'Missing frame components', 'Frame warping'],
+    requiredNotes: ['Barcode verification failed', 'Panel not trimmed', 'Visual defects found', 'Caulk not applied', 'Framing gaps detected'],
     autoPass: false
   },
   STATION_3: {
-    name: 'Junction Box',
+    name: 'Jbox',
     description: 'Junction box installation and wiring validation',
+    notes: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Jbox successfully caulked, placed, soldered',
+      'Potting gel applied (if applicable) and covering diodes'
+    ],
     passCriteria: [
-      'Junction box properly installed',
-      'Wiring correctly connected',
-      'Sealing complete',
-      'No electrical shorts'
+      'Visual inspection passed',
+      'Jbox properly installed',
+      'Caulking complete',
+      'Soldering complete',
+      'Potting gel applied (if applicable)'
     ],
     failCriteria: [
-      'Junction box misaligned',
-      'Wiring disconnected',
-      'Incomplete sealing',
-      'Electrical short detected',
-      'Missing components',
+      'Visual defects found',
+      'Jbox installation failed',
+      'Caulking incomplete',
+      'Soldering incomplete',
+      'Potting gel not applied',
       'Other'
     ],
-    requiredNotes: ['Junction box misaligned', 'Wiring disconnected', 'Incomplete sealing', 'Electrical short detected', 'Missing components'],
+    requiredNotes: ['Visual defects found', 'Jbox installation failed', 'Caulking incomplete', 'Soldering incomplete', 'Potting gel not applied'],
     autoPass: false
   },
   STATION_4: {
-    name: 'Performance & Final Inspection',
-    description: 'Final performance testing and quality validation',
+    name: 'Simulation/Testing',
+    description: 'Performance testing and final validation',
+    notes: [
+      'SCAN EYES IN GRID PATTERN: chips, cracks, debris, loose strings, cell spacing/touching, polarity, insulation, nubs trimmed, busbars soldered. Any station can fail a panel and send it to QAQC for investigation',
+      'Wattage on sunlight simulator test within range',
+      'Electrical safety testing (HiPOT, Insulation, Continuity)',
+      'EL (look for cracks, dead cells, touching cells, loose strings, debris)'
+    ],
     passCriteria: [
-      'Performance within specifications',
       'Visual inspection passed',
-      'All tests completed',
-      'Quality standards met'
+      'Wattage within range',
+      'Electrical safety tests passed',
+      'EL test passed'
     ],
     failCriteria: [
-      'Performance below specifications',
       'Visual defects found',
-      'Test failures',
-      'Quality standards not met',
-      'Calibration issues',
+      'Wattage out of range',
+      'Electrical safety test failed',
+      'EL test failed',
       'Other'
     ],
-    requiredNotes: ['Performance below specifications', 'Visual defects found', 'Test failures', 'Quality standards not met', 'Calibration issues'],
+    requiredNotes: ['Visual defects found', 'Wattage out of range', 'Electrical safety test failed', 'EL test failed'],
     autoPass: false
   }
 };

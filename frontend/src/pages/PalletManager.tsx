@@ -14,7 +14,8 @@ import {
   QrCodeIcon,
   CheckCircleIcon,
   XMarkIcon,
-  TrashIcon
+  TrashIcon,
+  RectangleStackIcon
 } from '@heroicons/react/24/outline';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -904,8 +905,8 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-gray-900 flex items-center">
-              <CubeIcon className="h-8 w-8 text-blue-600 mr-3" />
-              Pallet Manager
+              <RectangleStackIcon className="h-8 w-8 text-blue-600 mr-3" />
+              Pallet Management and Pack Out
             </h1>
             <p className="text-gray-600 mt-2">
               Create, manage, and track pallets for completed solar panels

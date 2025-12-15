@@ -1,44 +1,39 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { CheckCircleIcon, XCircleIcon, InformationCircleIcon, CloudArrowUpIcon, WifiIcon } from '@heroicons/react/24/outline'
 import BarcodeScanner from '../components/BarcodeScanner'
+import PanelHistoryModal from '../components/barcode/PanelHistoryModal'
 import barcodeScanningService from '../services/barcodeScanningService'
+import apiClient from '../services/apiClient'
 
-interface PanelData {
-  barcode: string;
-  panelType: string;
-  powerRating: string;
-  status: string;
-  manufacturingOrder?: string;
-  lineNumber?: string;
-  stationNumber?: string;
-}
 
 export default function PanelScan() {
-  const [scannedPanel, setScannedPanel] = useState<PanelData | null>(null)
+  const [scannedBarcode, setScannedBarcode] = useState<string | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const [processingStatus, setProcessingStatus] = useState<'idle' | 'processing' | 'success' | 'error'>('idle')
   const [statusMessage, setStatusMessage] = useState('')
   const [isOnline, setIsOnline] = useState(barcodeScanningService.isCurrentlyOnline())
   const [offlineScanStatus, setOfflineScanStatus] = useState({ total: 0, synced: 0, pending: 0 })
   const [isSyncing, setIsSyncing] = useState(false)
+  const [showPanelHistory, setShowPanelHistory] = useState(false)
 
   const handleScanSuccess = async (barcode: string) => {
     setIsProcessing(true)
     setProcessingStatus('processing')
-    setStatusMessage('Processing scanned barcode...')
+    setStatusMessage('Loading panel history...')
 
     try {
-      // Call backend barcode processing service
-      const panelData = await barcodeScanningService.processBarcode(barcode)
-      
-      setScannedPanel(panelData)
+      // Validate barcode exists by attempting to load panel data
+      await apiClient.get(`/api/v1/panels/${encodeURIComponent(barcode)}`)
+
+      setScannedBarcode(barcode)
+      setShowPanelHistory(true)
       setProcessingStatus('success')
-      setStatusMessage('Panel validated successfully!')
+      setStatusMessage('Panel history loaded successfully!')
     } catch (error) {
-      console.error('Panel processing error:', error)
-      
-      let errorMessage = 'Failed to process panel. Please try again.'
-      
+      console.error('Panel loading error:', error)
+
+      let errorMessage = 'Failed to load panel history. Please try again.'
+
       // Normalize known error shapes
       const anyErr: any = error
       if (anyErr && typeof anyErr === 'object') {
@@ -46,19 +41,16 @@ export default function PanelScan() {
         const message = anyErr.message as string | undefined
         switch (code) {
           case 'VALIDATION_FAILED':
-            errorMessage = 'Invalid barcode format or validation failed.'
+            errorMessage = 'Invalid barcode format.'
             break
           case 'NETWORK_ERROR':
             errorMessage = 'Unable to connect to backend. Please check your connection.'
-            break
-          case 'PROCESSING_ERROR':
-            errorMessage = message || 'Barcode processing failed.'
             break
           default:
             if (message) errorMessage = message
         }
       }
-      
+
       setProcessingStatus('error')
       setStatusMessage(errorMessage)
     } finally {
@@ -137,16 +129,9 @@ export default function PanelScan() {
 
 
 
-  const beginInspection = () => {
-    if (scannedPanel) {
-      // Navigate to inspection page or start inspection workflow
-      setStatusMessage('Starting inspection workflow...')
-      // In real implementation, this would trigger navigation or workflow
-    }
-  }
-
   const resetScan = () => {
-    setScannedPanel(null)
+    setScannedBarcode(null)
+    setShowPanelHistory(false)
     setProcessingStatus('idle')
     setStatusMessage('')
   }
@@ -156,7 +141,7 @@ export default function PanelScan() {
       {/* Header */}
       <div className="lg:hidden">
         <h1 className="text-2xl font-bold text-gray-900 mb-2">Panel Scan</h1>
-        <p className="text-gray-600">Scan panel barcode to begin inspection</p>
+        <p className="text-gray-600">Scan panel barcode to view history and pallet assignment</p>
       </div>
 
       {/* Connection Status */}
@@ -247,70 +232,15 @@ export default function PanelScan() {
         </div>
       )}
 
-      {/* Scan Result */}
-      {scannedPanel && (
-        <div className="card">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-lg font-medium text-gray-900">Panel Information</h3>
-              <p className="text-sm text-gray-600 mt-1">Barcode: {scannedPanel.barcode}</p>
-            </div>
-            <CheckCircleIcon className="h-8 w-8 text-success-600" />
-          </div>
-          
-          <div className="space-y-3 mb-6">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <span className="text-gray-600 text-sm">Panel Type</span>
-                <p className="font-medium">{scannedPanel.panelType}</p>
-              </div>
-              <div>
-                <span className="text-gray-600 text-sm">Power Rating</span>
-                <p className="font-medium">{scannedPanel.powerRating}</p>
-              </div>
-              <div>
-                <span className="text-gray-600 text-sm">Line Number</span>
-                <p className="font-medium">{scannedPanel.lineNumber}</p>
-              </div>
-              <div>
-                <span className="text-gray-600 text-sm">Station</span>
-                <p className="font-medium">{scannedPanel.stationNumber}</p>
-              </div>
-            </div>
-            
-            {scannedPanel.manufacturingOrder && (
-              <div className="bg-blue-50 p-3 rounded-lg">
-                <div className="flex items-center space-x-2">
-                  <InformationCircleIcon className="h-5 w-5 text-blue-600" />
-                  <span className="text-blue-800 font-medium">
-                    Manufacturing Order: {scannedPanel.manufacturingOrder}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <button 
-              onClick={beginInspection}
-              className="touch-button btn-success"
-            >
-              <CheckCircleIcon className="h-5 w-5 mr-2" />
-              Begin Inspection
-            </button>
-            <button 
-              onClick={resetScan}
-              className="touch-button btn-secondary"
-            >
-              <XCircleIcon className="h-5 w-5 mr-2" />
-              Scan Another
-            </button>
-            <button className="touch-button btn-outline">
-              View History
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Panel History Modal */}
+      <PanelHistoryModal
+        isOpen={showPanelHistory}
+        barcode={scannedBarcode || ''}
+        onClose={() => {
+          setShowPanelHistory(false)
+          setScannedBarcode(null)
+        }}
+      />
     </div>
   )
 }

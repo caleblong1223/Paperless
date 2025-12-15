@@ -119,7 +119,7 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose }: PanelHis
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`Scan History — ${barcode}`} size="xl">
+    <Modal isOpen={isOpen} onClose={onClose} title={`Panel History — ${barcode}`} size="xl">
       {isLoading ? (
         <div className="flex items-center justify-center py-12">
           <LoadingSpinner size="lg" />

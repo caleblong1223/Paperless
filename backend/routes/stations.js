@@ -496,6 +496,46 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
           });
         }
       }
+      
+      // STATION 1 REPAIR: Check if panel is marked for repair at Station 1
+      // FAILED panels assigned to a specific station can ONLY be scanned at that station
+      if (existingPanel.status === 'FAILED' && existingPanel.current_station_id) {
+        // Get the station number that this panel is assigned to
+        const assignedStationQuery = `
+          SELECT station_number FROM stations WHERE id = $1 LIMIT 1
+        `;
+        const assignedStationResult = await db.query(assignedStationQuery, [existingPanel.current_station_id]);
+        
+        if (assignedStationResult.rows.length > 0) {
+          const assignedStationNumber = assignedStationResult.rows[0].station_number;
+          
+          // If panel is assigned to a different station than current scan
+          if (assignedStationNumber !== numericId) {
+            logger.warn('Blocked scan of FAILED panel at wrong station', {
+              barcode: normalizedBarcode,
+              panelId: existingPanel.id,
+              assignedStation: assignedStationNumber,
+              attemptedStation: numericId
+            });
+            return res.status(403).json({
+              success: false,
+              error: `This panel is marked for ${assignedStationNumber === 1 ? 'repair' : 'rework'} at Station ${assignedStationNumber}. It can only be scanned at Station ${assignedStationNumber}.`,
+              code: 'PANEL_AT_DIFFERENT_STATION',
+              panelId: existingPanel.id,
+              assignedStation: assignedStationNumber,
+              currentStation: numericId
+            });
+          } else {
+            // Panel is at the correct station - allow scan
+            logger.info(`Allowing Station ${numericId} to scan FAILED panel assigned to it`, {
+              barcode: normalizedBarcode,
+              panelId: existingPanel.id,
+              stationNumber: numericId
+            });
+            // Allow the scan to proceed - no error returned
+          }
+        }
+      }
     }
   } catch (lookupError) {
     logger.warn('Failed to lookup existing panel', { barcode: normalizedBarcode, error: lookupError.message });
@@ -1452,8 +1492,10 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       
       // Upsert inspection per (panel_id, station_id). Always include next_station_id (nullable) to satisfy routing rules.
       // For Station 4, include wattage_pmax in the insert
-      // For FAIL results, set requires_rework = TRUE so trigger routes to rework queue
-      const requiresRework = !overallResult; // TRUE if inspection failed
+      // For FAIL results:
+      //   - Station 1: Set requires_rework = FALSE (stays at Station 1 for repair, doesn't go to rework dashboard)
+      //   - Other stations: Set requires_rework = TRUE (routes to rework queue)
+      const requiresRework = !overallResult && numericId !== 1; // TRUE if inspection failed AND not Station 1
       const inspectionQuery = numericId === 4 || stationType === 'PERFORMANCE_FINAL' ? `
         INSERT INTO inspections (
           panel_id, station_id, inspector_id, overall_result, criteria_results, notes, next_station_id, inspection_completed_at,
@@ -1766,8 +1808,16 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         console.warn('[INSPECTION] Failed to record barcode history:', auditErr.message);
       }
       
-      // Route panel to rework queue if inspection failed
-      if (result === 'FAIL') {
+      // Route panel to rework queue if inspection failed (EXCEPT Station 1 - repairs stay at Station 1)
+      console.log(`[REWORK CHECK] Checking if should route to rework:`, {
+        result,
+        numericId,
+        shouldRoute: result === 'FAIL' && numericId !== 1,
+        createdInspectionId
+      });
+      
+      if (result === 'FAIL' && numericId !== 1) {
+        console.log(`[REWORK] Starting rework routing for panel ${panelId} at station ${numericId}`);
         try {
           // Extract failure reasons from criteria
           const failureReasons = [];
@@ -1848,6 +1898,32 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
             } : 'inspectionData not available'
           });
           // Don't fail the inspection if rework routing fails - panel status is already updated by trigger
+        }
+      } else if (result === 'FAIL' && numericId === 1) {
+        // Station 1 repair flow: Keep panel at Station 1 for repair (doesn't go to rework dashboard)
+        try {
+          await db.query(
+            'UPDATE panels SET status = $1, current_station_id = $2, quality_notes = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4',
+            ['FAILED', numericStationId, notes || 'Panel marked for repair at Station 1', panelId]
+          );
+          
+          console.log(`[STATION 1 REPAIR] ✅ Panel marked for repair at Station 1:`, {
+            panelId,
+            stationId: numericStationId,
+            timestamp: new Date().toISOString()
+          });
+          
+          logger.info('Panel marked for repair at Station 1', {
+            panelId,
+            stationId: numericStationId
+          });
+        } catch (repairError) {
+          console.error('[STATION 1 REPAIR] Failed to mark panel for repair:', repairError);
+          logger.error('Failed to mark panel for Station 1 repair', {
+            error: repairError.message,
+            panelId,
+            stationId: numericStationId
+          });
         }
       }
 

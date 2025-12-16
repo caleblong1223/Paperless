@@ -105,7 +105,26 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [jboxOption, setJboxOption] = useState<string>(''); // 'jboxed', 'not_jboxed'
   const [gridLocation, setGridLocation] = useState<string>('');
   
-  // Common failure checklist - applies to all stations when FAIL is selected
+  // Station 1 specific repair checklist
+  const STATION_1_REPAIR_CHECKLIST = [
+    'Crack or chip',
+    'Dead Cell',
+    'Cells touching',
+    'Cell on Cell (try to remove)',
+    'Chip bridging cells (try to remove)',
+    'String crossing string',
+    'Strings misaligned',
+    'Insulation not isolating busbars',
+    'String/ribbon not welded to busbars',
+    'Metal debris (try to remove)',
+    'Other debris (ex, tabber belt or glove), try to remove',
+    'Scratch',
+    'EL test failure',
+    'Busbars touching cells',
+    'Other'
+  ];
+  
+  // Common failure checklist - applies to stations 2, 3, 4 when FAIL is selected
   const COMMON_FAIL_CHECKLIST = [
     'String crossing string',
     'Strings misaligned (judgement call)',
@@ -511,8 +530,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         return;
       }
 
-      // Validate required fields for FAIL results
-      if (inspectionResult === 'FAIL') {
+      // Validate required fields for FAIL results (Station 1 doesn't require Failure Type or JBOX Options)
+      if (inspectionResult === 'FAIL' && currentStationId !== 1) {
         if (!failureType) {
           setError('Failure Type is required when marking a panel as FAIL');
           setIsProcessing(false);
@@ -534,8 +553,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       if (inspectionResult === 'FAIL') {
         const notesParts: string[] = [];
         
-        // Add failure type
-        if (failureType) {
+        // Add failure type (not for Station 1)
+        if (currentStationId !== 1 && failureType) {
           const failureTypeLabels: { [key: string]: string } = {
             'investigate_framed': 'Investigate Framed',
             'investigate_unframed': 'Investigate Unframed',
@@ -544,8 +563,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           notesParts.push(`Failure Type: ${failureTypeLabels[failureType] || failureType}`);
         }
         
-        // Add JBOX option
-        if (jboxOption) {
+        // Add JBOX option (not for Station 1)
+        if (currentStationId !== 1 && jboxOption) {
           const jboxLabels: { [key: string]: string } = {
             'jboxed': 'Jboxed',
             'not_jboxed': 'Not Jboxed'
@@ -560,7 +579,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         
         // Add selected checklist items
         if (selectedCommonFailChecklist.size > 0) {
-          notesParts.push(`Failure Details: ${Array.from(selectedCommonFailChecklist).join(', ')}`);
+          const detailsLabel = currentStationId === 1 ? 'Repair Details' : 'Failure Details';
+          notesParts.push(`${detailsLabel}: ${Array.from(selectedCommonFailChecklist).join(', ')}`);
         }
         
         // Add user notes if provided
@@ -1035,7 +1055,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                     className={`px-3 py-1 rounded border text-sm ${inspectionResult === 'FAIL' ? 'bg-red-600 text-white border-red-600' : 'bg-white text-gray-700 border-gray-300'}`}
                     disabled={isProcessing}
                   >
-                    FAIL
+                    {currentStationId === 1 ? 'REPAIR' : 'FAIL'}
                   </button>
                 </div>
 
@@ -1058,7 +1078,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               {/* Failure Flow - Appears when FAIL is selected */}
               {inspectionResult === 'FAIL' && (
                 <div className="mt-6 space-y-4">
-                  {/* Failure Type and JBOX Options - Side by side for compact layout */}
+                  {/* Failure Type and JBOX Options - Side by side for compact layout (NOT shown for Station 1) */}
+                  {currentStationId !== 1 && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Failure Type (Radio Buttons) */}
                     <div>
@@ -1138,12 +1159,15 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                       </div>
                     </div>
                   </div>
+                  )}
 
                   {/* Failure Details - Optimized grid layout, no scrolling */}
                   <div>
-                    <label className="block text-sm font-medium text-gray-900 mb-1.5">Failure Details (Select all that apply)</label>
+                    <label className="block text-sm font-medium text-gray-900 mb-1.5">
+                      {currentStationId === 1 ? 'Repair Details (Select all that apply)' : 'Failure Details (Select all that apply)'}
+                    </label>
                     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-1.5 border border-gray-200 rounded-lg p-2.5 bg-gray-50">
-                      {COMMON_FAIL_CHECKLIST.map(item => (
+                      {(currentStationId === 1 ? STATION_1_REPAIR_CHECKLIST : COMMON_FAIL_CHECKLIST).map(item => (
                         <label key={item} className="flex items-center space-x-1.5 cursor-pointer p-1 rounded hover:bg-white transition-colors">
                           <input
                             type="checkbox"
@@ -1264,11 +1288,15 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             )}
             <div>
               <h3 className={`text-lg font-medium ${inspectionResult === 'FAIL' ? 'text-error-900' : 'text-success-900'}`}>
-                {inspectionResult === 'FAIL' ? 'Panel Marked as Failed' : 'Workflow Completed'}
+                {inspectionResult === 'FAIL' 
+                  ? (currentStationId === 1 ? 'Panel Marked for Repair' : 'Panel Marked as Failed')
+                  : 'Workflow Completed'}
               </h3>
               <p className={inspectionResult === 'FAIL' ? 'text-error-700' : 'text-success-700'}>
                 {inspectionResult === 'FAIL' 
-                  ? 'Panel has been marked as failed and will be routed for rework.'
+                  ? (currentStationId === 1 
+                      ? 'Panel has been marked for repair and will return to Station 1.'
+                      : 'Panel has been marked as failed and will be routed for rework.')
                   : 'Panel has been successfully processed through all workflow steps.'}
               </p>
             </div>

@@ -98,7 +98,7 @@ router.get('/finalized-panels', authenticateToken, authorizeRole(['SYSTEM_ADMIN'
       const countResult = await client.query(countQuery, countParams);
       const total = parseInt(countResult.rows[0].total);
 
-      logger.info('Fetched finalized panels', { 
+      logger.info('Fetched Decided Non-Spec Panels', { 
         count: result.rows.length, 
         total,
         decision: decision || 'all'
@@ -121,10 +121,10 @@ router.get('/finalized-panels', authenticateToken, authorizeRole(['SYSTEM_ADMIN'
     }
 
   } catch (error) {
-    logger.error('Error fetching finalized panels', { error: error.message });
+    logger.error('Error fetching Decided Non-Spec Panels', { error: error.message });
     return res.status(500).json({
       success: false,
-      error: 'Failed to fetch finalized panels',
+      error: 'Failed to fetch Decided Non-Spec Panels',
       code: 'FETCH_ERROR',
       details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });

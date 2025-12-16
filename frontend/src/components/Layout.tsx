@@ -74,7 +74,7 @@ const adminNavigation: NavigationItem[] = [
   { name: 'Inspections', href: '/admin/inspections', icon: ClipboardDocumentCheckIcon },
   { name: 'Barcode Audit Log', href: '/admin/barcode-audit', icon: QrCodeIcon },
   { name: 'Rework Dashboard', href: '/admin/rework', icon: WrenchScrewdriverIcon },
-  { name: 'Finalized Panels', href: '/admin/finalized-panels', icon: XMarkIcon },
+  { name: 'Decided Non-Spec Panels', href: '/admin/finalized-panels', icon: XMarkIcon },
   
   { 
     name: 'Settings', 

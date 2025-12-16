@@ -1,5 +1,5 @@
 /**
- * Finalized Panels Admin Page
+ * Decided Non-Spec Panels Admin Page
  * View panels marked as F (Failed) or B (Buyback)
  */
 
@@ -67,7 +67,7 @@ export default function FinalizedPanels() {
       });
 
       if (!response.ok) {
-        throw new Error('Failed to load finalized panels');
+        throw new Error('Failed to load Decided Non-Spec Panels');
       }
 
       const data = await response.json();
@@ -75,7 +75,7 @@ export default function FinalizedPanels() {
       setPagination(data.pagination || pagination);
 
     } catch (err: any) {
-      console.error('Error loading finalized panels:', err);
+      console.error('Error loading Decided Non-Spec Panels:', err);
       setError(err.message);
     } finally {
       setIsLoading(false);
@@ -130,7 +130,7 @@ export default function FinalizedPanels() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Finalized Panels</h1>
+          <h1 className="text-2xl font-bold text-gray-900">Decided Non-Spec Panels</h1>
           <p className="text-sm text-gray-600 mt-1">
             View panels marked as Failed (Final) or Buyback
           </p>
@@ -212,7 +212,7 @@ export default function FinalizedPanels() {
               {panels.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
-                    No finalized panels found
+                    No Decided Non-Spec Panels found
                   </td>
                 </tr>
               ) : (

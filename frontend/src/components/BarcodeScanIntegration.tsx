@@ -1,8 +1,8 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useEffect } from 'react';
 import BarcodeScanner from './BarcodeScanner';
 import BatchBarcodeScanner from './BatchBarcodeScanner';
-import { CheckCircleIcon, ExclamationTriangleIcon, ClockIcon, QrCodeIcon, ArrowPathIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { CheckCircleIcon, ExclamationTriangleIcon, ClockIcon, QrCodeIcon } from '@heroicons/react/24/outline';
 import barcodeScanningService, { type PanelData } from '../services/barcodeScanningService';
 import { barcodePerformanceService } from '../services/barcodePerformanceService';
 import { Button } from './ui/Button';
@@ -26,28 +26,32 @@ interface HistoryItem {
   timestamp: number;
 }
 
+// FORMAT FUNCTIONS - Commented out (only used in confirmation modal, restore if needed)
 // Format panel type for display (e.g., "TYPE_60" -> "60 Cell", "60" -> "60 Cell")
-const formatPanelType = (panelType: string | null | undefined): string => {
-  if (!panelType) return 'Unknown';
-  // Remove TYPE_ prefix if present
-  const typeNum = panelType.replace(/^TYPE_/i, '');
-  return `${typeNum} Cell`;
-};
+// const formatPanelType = (panelType: string | null | undefined): string => {
+//   if (!panelType) return 'Unknown';
+//   // Remove TYPE_ prefix if present
+//   const typeNum = panelType.replace(/^TYPE_/i, '');
+//   return `${typeNum} Cell`;
+// };
 
 // Format power rating for display (e.g., 300.00 -> "300W", 300 -> "300W")
-const formatPowerRating = (powerRating: string | number | null | undefined): string => {
-  if (powerRating === null || powerRating === undefined) return '';
-  const numValue = typeof powerRating === 'string' ? parseFloat(powerRating) : powerRating;
-  if (isNaN(numValue)) return '';
-  // Round to whole number and add W suffix
-  return `${Math.round(numValue)}W`;
-};
+// const formatPowerRating = (powerRating: string | number | null | undefined): string => {
+//   if (powerRating === null || powerRating === undefined) return '';
+//   const numValue = typeof powerRating === 'string' ? parseFloat(powerRating) : powerRating;
+//   if (isNaN(numValue)) return '';
+//   // Round to whole number and add W suffix
+//   return `${Math.round(numValue)}W`;
+// };
 
 export default function BarcodeScanIntegration({ onPanelResolved, onError, allowBatch = true, className = '', stationId }: BarcodeScanIntegrationProps) {
   const [mode, setMode] = useState<'single' | 'batch'>('single');
   const [lastScan, setLastScan] = useState<string | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirmPanel, setConfirmPanel] = useState<PanelData | null>(null);
+  
+  // CONFIRMATION POPUP STATE - Commented out (restore if needed)
+  // const [confirmOpen, setConfirmOpen] = useState(false);
+  // const [confirmPanel, setConfirmPanel] = useState<PanelData | null>(null);
+  
   const [processing, setProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -102,8 +106,14 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
     try {
       track('scan_success', { barcode });
       const panel = await barcodeScanningService.processBarcode(barcode);
-      setConfirmPanel(panel);
-      setConfirmOpen(true);
+      
+      // CONFIRMATION POPUP REMOVED - Load panel directly after scanning
+      // If you want to restore the confirmation popup, comment out the line below
+      // and uncomment the two lines after it
+      onPanelResolved(panel);
+      // setConfirmPanel(panel);
+      // setConfirmOpen(true);
+      
       addHistory({ barcode, status: 'success' });
     } catch (err: any) {
       const message = err?.message || 'Failed to process barcode';
@@ -114,7 +124,7 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
     } finally {
       setProcessing(false);
     }
-  }, [addHistory, onError]);
+  }, [addHistory, onError, onPanelResolved]);
 
   const handleScanError = useCallback((message: string) => {
     setErrorMessage(message);
@@ -125,18 +135,19 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
     await handleScanSuccess(barcode);
   }, [handleScanSuccess]);
 
-  const confirmPanelSelection = useCallback(() => {
-    if (!confirmPanel) return;
-    track('scan_confirmed', { barcode: confirmPanel.barcode });
-    onPanelResolved(confirmPanel);
-    setConfirmOpen(false);
-    setConfirmPanel(null);
-  }, [confirmPanel, onPanelResolved]);
+  // CONFIRMATION POPUP FUNCTIONS - Commented out (restore if needed)
+  // const confirmPanelSelection = useCallback(() => {
+  //   if (!confirmPanel) return;
+  //   track('scan_confirmed', { barcode: confirmPanel.barcode });
+  //   onPanelResolved(confirmPanel);
+  //   setConfirmOpen(false);
+  //   setConfirmPanel(null);
+  // }, [confirmPanel, onPanelResolved]);
 
-  const cancelConfirmation = useCallback(() => {
-    setConfirmOpen(false);
-    setConfirmPanel(null);
-  }, []);
+  // const cancelConfirmation = useCallback(() => {
+  //   setConfirmOpen(false);
+  //   setConfirmPanel(null);
+  // }, []);
 
   const header = useMemo(() => (
     <div className="flex items-center justify-between">
@@ -246,8 +257,8 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
         )}
       </Card>
 
-      {/* Confirmation Dialog */}
-      {confirmOpen && confirmPanel && (
+      {/* CONFIRMATION DIALOG - Commented out (restore if needed) */}
+      {/* {confirmOpen && confirmPanel && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
           <div className="bg-white rounded-lg shadow-lg p-6 w-full max-w-lg">
             <div className="flex items-center justify-between mb-3">
@@ -282,7 +293,7 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
             </div>
           </div>
         </div>
-      )}
+      )} */}
     </div>
   );
 }

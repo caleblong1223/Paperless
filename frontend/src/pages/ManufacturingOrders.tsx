@@ -22,9 +22,6 @@ import Modal from '../components/ui/Modal'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
 import MOBarcodeManagement from '../components/barcode/MOBarcodeManagement'
 
-// Global loading flag to prevent multiple instances from making simultaneous calls
-let globalLoadingOrders = false
-
 // Interfaces
 interface ManufacturingOrder {
   id: number
@@ -99,10 +96,8 @@ export default function ManufacturingOrders() {
   const [showFailedPanelsModal, setShowFailedPanelsModal] = useState(false)
   const [failedPanelsReport, setFailedPanelsReport] = useState<FailedPanelsReport | null>(null)
   const [isLoadingFailedPanels, setIsLoadingFailedPanels] = useState(false)
-  const isLoadingOrdersRef = useRef(false)
-  const ordersRef = useRef<ManufacturingOrder[]>([])
   const filterStatusRef = useRef<string>('all')
-  const hasLoadedInitiallyRef = useRef(false)
+  const isLoadingRef = useRef<boolean>(false)
 
   // Keep filterStatusRef in sync
   useEffect(() => {
@@ -110,22 +105,18 @@ export default function ManufacturingOrders() {
   }, [filterStatus])
 
   // Load manufacturing orders
-  const loadOrders = useCallback(async () => {
-    console.log('📞 [loadOrders] Function called', { 
-      isLoadingOrdersRef: isLoadingOrdersRef.current, 
-      globalLoadingOrders 
-    })
-    
-    // Prevent multiple simultaneous calls (both local and global)
-    if (isLoadingOrdersRef.current || globalLoadingOrders) {
-      console.log('🔴 [loadOrders] Blocked by guard')
+  const loadOrders = useCallback(async (forceRefresh: boolean = false) => {
+    console.log('📞 [loadOrders] Function called', { forceRefresh })
+
+    // Prevent concurrent loads
+    if (isLoadingRef.current) {
+      console.log('⏸️ [loadOrders] Already loading, skipping duplicate call')
       return
     }
-    
+
     try {
-      console.log('⏳ [loadOrders] Setting loading flags')
-      isLoadingOrdersRef.current = true
-      globalLoadingOrders = true
+      console.log('⏳ [loadOrders] Setting loading flag')
+      isLoadingRef.current = true
       setIsLoading(true)
       
       console.log('📊 [loadOrders] Preparing filters', { filterStatus: filterStatusRef.current })
@@ -137,8 +128,8 @@ export default function ManufacturingOrders() {
         filters = { status: filterStatusRef.current }
       }
       
-      console.log('📡 [loadOrders] Calling API with filters:', filters)
-      const response = await apiClient.getManufacturingOrders(filters)
+      console.log('📡 [loadOrders] Calling API with filters:', filters, 'forceRefresh:', forceRefresh)
+      const response = await apiClient.getManufacturingOrders(filters, forceRefresh)
       console.log('✅ [loadOrders] API response received:', response)
       
       if (response.success && response.data) {
@@ -154,17 +145,19 @@ export default function ManufacturingOrders() {
           updatedAt: order.updated_at
         }))
         
-        console.log('🔄 [loadOrders] Updating state with', ordersData.length, 'orders')
-        // Update state
+          console.log('🔄 [loadOrders] Updating state with', ordersData.length, 'orders')
+        // Update state - this will trigger a re-render
         setOrders(ordersData)
-        ordersRef.current = ordersData
         
         // Calculate statistics
         const stats = ordersData.reduce((acc: MOStatistics, order: ManufacturingOrder) => {
           acc.totalOrders++
           if (order.status === 'ACTIVE' || order.status === 'DRAFT') acc.activeOrders++
           if (order.status === 'COMPLETED') acc.completedOrders++
-          acc.totalTargetQuantity += order.targetQuantity
+          if (order.status === 'ACTIVE') {
+            acc.totalTargetQuantity += order.targetQuantity
+          }
+
           acc.totalCompletedQuantity += order.completedQuantity
           return acc
         }, {
@@ -183,10 +176,9 @@ export default function ManufacturingOrders() {
     } catch (error) {
       console.error('❌ [loadOrders] Failed to load manufacturing orders:', error)
     } finally {
-      console.log('🏁 [loadOrders] Cleaning up loading flags')
+      console.log('🏁 [loadOrders] Cleaning up loading flag')
+      isLoadingRef.current = false
       setIsLoading(false)
-      isLoadingOrdersRef.current = false
-      globalLoadingOrders = false
     }
   }, [])
 
@@ -201,46 +193,24 @@ export default function ManufacturingOrders() {
     }
   }, [loadOrders])
 
-  // Load orders on mount and when filter changes, but only after authentication is ready
+  // Load orders when filter changes and when authentication becomes ready
   useEffect(() => {
     console.log('🔍 [MO useEffect] Triggered', { isAuthenticated, authLoading, filterStatus })
-    
-    // Don't load orders until authentication is complete and user is authenticated
-    if (!isAuthenticated || authLoading) {
-      console.log('🟡 [MO useEffect] Waiting for auth...', { isAuthenticated, authLoading })
-      return
-    }
-    
-    console.log('🟢 [MO useEffect] Auth ready, checking guards...', { 
-      isLoadingOrdersRef: isLoadingOrdersRef.current, 
-      globalLoadingOrders 
-    })
-    
-    // Prevent multiple calls if already loading
-    if (isLoadingOrdersRef.current || globalLoadingOrders) {
-      console.log('🟣 [MO useEffect] Already loading, skipping...')
-      return
-    }
-    
-    // Load orders on initial mount or when filter changes
-    if (!hasLoadedInitiallyRef.current) {
-      console.log('🔵 [MO useEffect] Initial load triggered')
-      hasLoadedInitiallyRef.current = true
-      loadOrders()
-    } else {
-      console.log('🟠 [MO useEffect] Filter changed, reloading...')
-      // Filter changed, reload orders
-      loadOrders()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterStatus, isAuthenticated, authLoading])
 
-  // Keep ordersRef in sync with orders state
-  useEffect(() => {
-    if (orders.length > 0) {
-      ordersRef.current = orders
+    // Only attempt to load when user is authenticated.
+    // We intentionally do NOT gate on authLoading here so that once auth flips
+    // to authenticated, we always run at least one load without requiring a
+    // manual refresh.
+    if (!isAuthenticated) {
+      console.log('🟡 [MO useEffect] User not authenticated, skipping load')
+      return
     }
-  }, [orders])
+
+    console.log('🟢 [MO useEffect] Auth ready, calling loadOrders() for current filter')
+    loadOrders()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterStatus, isAuthenticated])
+
 
   const handleCreateOrder = () => {
     setShowCreateModal(true)
@@ -364,15 +334,14 @@ export default function ManufacturingOrders() {
     return Math.min(100, Math.round((completed / target) * 100))
   }
 
-  // Show loading while waiting for authentication
-  if (authLoading || (!isAuthenticated && !authLoading)) {
+  // ProtectedRoute already handles authentication checks and redirects
+  // Only show loading while auth is initializing
+  if (authLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
           <LoadingSpinner size="lg" />
-          <p className="mt-4 text-gray-600">
-            {authLoading ? 'Initializing authentication...' : 'Authentication required'}
-          </p>
+          <p className="mt-4 text-gray-600">Loading...</p>
         </div>
       </div>
     )
@@ -476,11 +445,11 @@ export default function ManufacturingOrders() {
       {/* Orders Table */}
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
-        {(isLoading && orders.length === 0 && ordersRef.current.length === 0) ? (
+        {(isLoading && orders.length === 0) ? (
           <div className="flex justify-center items-center py-12">
             <LoadingSpinner size="lg" />
           </div>
-        ) : (orders.length === 0 && ordersRef.current.length === 0) ? (
+        ) : orders.length === 0 ? (
           <div className="text-center py-12">
             <p className="text-gray-500">No manufacturing orders found</p>
             <Button
@@ -522,7 +491,7 @@ export default function ManufacturingOrders() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {(orders.length > 0 ? orders : ordersRef.current).map((order) => {
+              {orders.map((order) => {
                   const progress = getProgressPercentage(order.completedQuantity, order.targetQuantity)
                   return (
                     <tr key={order.id} className="hover:bg-gray-50">
@@ -620,8 +589,10 @@ export default function ManufacturingOrders() {
           onOrderCreated={async () => {
             console.log('📋 [ManufacturingOrders] onOrderCreated callback triggered')
             setShowCreateModal(false)
-            await loadOrders() // Refresh the list after creation
-            console.log('✅ [ManufacturingOrders] Order list refreshed')
+            // Small delay to ensure backend transaction is committed
+            await new Promise(resolve => setTimeout(resolve, 300))
+            // Force refresh with cache-busting to get fresh data
+            await loadOrders(true)
           }}
         />
       )}
@@ -632,12 +603,17 @@ export default function ManufacturingOrders() {
           isOpen={showEditModal}
           order={selectedOrder}
           onClose={() => setShowEditModal(false)}
-          onOrderUpdated={async () => {
+          onOrderUpdated={async (updatedOrder) => {
+            console.log('🔄 [onOrderUpdated] Received updated order:', updatedOrder)
+
+            // Close modal and clear selection
             setShowEditModal(false)
             setSelectedOrder(null)
-            
-            // Refresh the list immediately
-            await loadOrders()
+
+            // Small delay to ensure backend transaction is committed
+            await new Promise(resolve => setTimeout(resolve, 300))
+            // Force refresh with cache-busting to get fresh data
+            await loadOrders(true)
           }}
         />
       )}
@@ -659,6 +635,11 @@ export default function ManufacturingOrders() {
             moId={selectedOrder.id}
             moOrderNumber={selectedOrder.orderNumber}
             targetQuantity={selectedOrder.targetQuantity}
+            // When barcodes change for this MO, immediately refresh orders
+            // so progress/counts update without leaving the page.
+            onBarcodesChanged={async () => {
+              await loadOrders()
+            }}
           />
         </Modal>
       )}
@@ -1027,7 +1008,7 @@ interface EditOrderModalProps {
   isOpen: boolean
   order: ManufacturingOrder
   onClose: () => void
-  onOrderUpdated: () => void
+  onOrderUpdated: (updated: ManufacturingOrder) => void
 }
 
 function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderModalProps) {
@@ -1057,7 +1038,36 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
       
       if (response.success) {
         console.log('✅ Manufacturing order updated successfully:', response.data)
-        onOrderUpdated()
+        console.log('📊 [EditOrderModal] API returned status:', response.data?.status)
+        console.log('📊 [EditOrderModal] Form status value:', status)
+        
+        // Build an updated order object using the latest form values.
+        // We prefer response.data if the API returns the updated record,
+        // but fall back to our local data shape if not.
+        const updatedFromResponse = response.data && typeof response.data === 'object'
+          ? {
+              id: response.data.id ?? order.id,
+              orderNumber: response.data.order_number ?? orderNumber,
+              panelType: response.data.panel_type ?? panelType,
+              targetQuantity: response.data.target_quantity ?? quantity,
+              completedQuantity: response.data.completed_quantity ?? order.completedQuantity,
+              status: response.data.status ?? status, // Use API response status if available
+              createdAt: response.data.created_at ?? order.createdAt,
+              updatedAt: response.data.updated_at ?? new Date().toISOString()
+            }
+          : {
+              id: order.id,
+              orderNumber,
+              panelType,
+              targetQuantity: quantity,
+              completedQuantity: order.completedQuantity,
+              status, // Use form status as fallback
+              createdAt: order.createdAt,
+              updatedAt: new Date().toISOString()
+            }
+
+        console.log('📦 [EditOrderModal] Calling onOrderUpdated with:', updatedFromResponse)
+        onOrderUpdated(updatedFromResponse)
       } else {
         console.error('❌ Update failed:', response)
       }

@@ -31,6 +31,9 @@ interface InspectionStats {
 
 const PAGE_SIZE = 100
 
+// Default lookback window for inspections in days
+const DEFAULT_LOOKBACK_DAYS = 90
+
 export default function Inspections() {
   const [inspections, setInspections] = useState<Inspection[]>([])
   const [stats, setStats] = useState<InspectionStats>({ total: 0, passed: 0, failed: 0 })
@@ -101,6 +104,16 @@ export default function Inspections() {
       setIsLoading(false)
     }
   }, [filterStation, filterResult, filterDate, searchQuery])
+
+  // On initial mount, default the date filter to the last 90 days
+  useEffect(() => {
+    if (!filterDate) {
+      const now = new Date()
+      const lookback = new Date(now.getTime() - DEFAULT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000)
+      const iso = lookback.toISOString().slice(0, 10) // YYYY-MM-DD
+      setFilterDate(iso)
+    }
+  }, [filterDate])
 
   useEffect(() => {
     loadInspections(currentPage)
@@ -251,7 +264,7 @@ export default function Inspections() {
             />
           </div>
           <div className="form-group flex items-end">
-            <Button onClick={loadInspections} variant="secondary" size="sm" className="w-full">
+            <Button onClick={() => loadInspections()} variant="secondary" size="sm" className="w-full">
               <ArrowPathIcon className="h-4 w-4 mr-2" />
               Refresh
             </Button>
@@ -284,49 +297,55 @@ export default function Inspections() {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Barcode</th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">MO</th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Station</th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Result</th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Notes</th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Inspector</th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
-                  </tr>
-                </thead>
-                <tbody className="bg-white divide-y divide-gray-200">
-                  {inspections.map((inspection) => (
-                    <tr key={inspection.id} className="hover:bg-gray-50">
-                      <td className="px-4 py-3 text-sm font-mono text-gray-900">{inspection.barcode}</td>
-                      <td className="px-4 py-3 text-sm text-gray-500">{inspection.moNumber}</td>
-                      <td className="px-4 py-3 text-sm text-gray-500">{inspection.stationName}</td>
-                      <td className="px-4 py-3 text-sm">
-                        {inspection.result === 'PASS' ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                            <CheckCircleIcon className="h-3 w-3 mr-1" />
-                            Pass
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                            <XCircleIcon className="h-3 w-3 mr-1" />
-                            Fail
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-gray-500 max-w-xs truncate" title={inspection.notes}>
-                        {inspection.notes || (inspection.failureReasons?.length > 0 ? inspection.failureReasons.join(', ') : '-')}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-gray-500">{inspection.inspector || '-'}</td>
-                      <td className="px-4 py-3 text-sm text-gray-500">
-                        {inspection.createdAt ? new Date(inspection.createdAt).toLocaleDateString() : '-'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="overflow-x-auto -mx-4 sm:mx-0">
+              <div className="inline-block min-w-full align-middle">
+                <div className="overflow-hidden">
+                  <table className="min-w-full divide-y divide-gray-200">
+                    <thead className="bg-gray-50">
+                      <tr>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Barcode</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">MO</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Station</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Result</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Notes</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Inspector</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-gray-200">
+                      {inspections.map((inspection) => (
+                        <tr key={inspection.id} className="hover:bg-gray-50">
+                          <td className="px-4 py-3 text-sm font-mono text-gray-900 whitespace-nowrap">{inspection.barcode}</td>
+                          <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{inspection.moNumber}</td>
+                          <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{inspection.stationName}</td>
+                          <td className="px-4 py-3 text-sm whitespace-nowrap">
+                            {inspection.result === 'PASS' ? (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                                <CheckCircleIcon className="h-3 w-3 mr-1" />
+                                Pass
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                                <XCircleIcon className="h-3 w-3 mr-1" />
+                                Fail
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-sm text-gray-500 max-w-md">
+                            <div className="break-words" title={inspection.notes || (inspection.failureReasons?.length > 0 ? inspection.failureReasons.join(', ') : '-')}>
+                              {inspection.notes || (inspection.failureReasons?.length > 0 ? inspection.failureReasons.join(', ') : '-')}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{inspection.inspector || '-'}</td>
+                          <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">
+                            {inspection.createdAt ? new Date(inspection.createdAt).toLocaleDateString() : '-'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
 
             {/* Pagination */}

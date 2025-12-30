@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   QrCodeIcon,
   ClipboardDocumentCheckIcon,
@@ -7,8 +8,12 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   ArrowPathIcon,
-  ArrowDownTrayIcon
+  ArrowDownTrayIcon,
+  ArrowUpTrayIcon
 } from '@heroicons/react/24/outline'
+import PanelHistoryModal from '../components/barcode/PanelHistoryModal'
+import BarcodeScanner from '../components/BarcodeScanner'
+import apiClient from '../services/apiClient'
 
 interface StationDailyStats {
   id: number;
@@ -21,18 +26,22 @@ interface StationDailyStats {
 }
 
 export default function Dashboard() {
+  const navigate = useNavigate()
   const [expandedSections, setExpandedSections] = useState({
-    quickActions: true,
     productionStats: true,
     stationStatus: true,
-    dataExport: true,
     recentActivity: false,
-    quickStart: true
+    dataExport: true,
+    dataImport: true,
+    scanPanel: false
   })
   
   const [stationStats, setStationStats] = useState<StationDailyStats[]>([])
   const [isLoadingStats, setIsLoadingStats] = useState(false)
   const [isExporting, setIsExporting] = useState<string | null>(null)
+  const [scannedBarcode, setScannedBarcode] = useState<string | null>(null)
+  const [showPanelHistory, setShowPanelHistory] = useState(false)
+  const [isScanning, setIsScanning] = useState(false)
 
   const loadStationStats = useCallback(async () => {
     try {
@@ -120,79 +129,27 @@ export default function Dashboard() {
     }))
   }
 
+  const handleScanPanel = useCallback(async (barcode: string) => {
+    setIsScanning(true)
+    try {
+      // Validate barcode exists by attempting to load panel data
+      await apiClient.get(`/api/v1/panels/${encodeURIComponent(barcode)}`)
+      setScannedBarcode(barcode)
+      setShowPanelHistory(true)
+    } catch (error: any) {
+      console.error('Panel scan error:', error)
+      alert('Panel not found. Please check the barcode and try again.')
+    } finally {
+      setIsScanning(false)
+    }
+  }, [])
+
   return (
     <div className="space-y-4">
       {/* Header */}
       <div className="lg:hidden">
         <h1 className="text-2xl font-bold text-gray-900 mb-2">Dashboard</h1>
         <p className="text-gray-600">Production floor overview</p>
-      </div>
-
-      {/* Quick Actions - Collapsible */}
-      <div className="card">
-        <button
-          onClick={() => toggleSection('quickActions')}
-          className="collapsible-header"
-        >
-          <h3 className="text-lg font-medium text-gray-900">Quick Actions</h3>
-          {expandedSections.quickActions ? (
-            <ChevronUpIcon className="collapsible-icon" />
-          ) : (
-            <ChevronDownIcon className="collapsible-icon" />
-          )}
-        </button>
-        
-        {expandedSections.quickActions && (
-          <div className="collapsible-content grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="production-card">
-              <div className="flex items-center">
-                <div className="flex-shrink-0">
-                  <QrCodeIcon className="h-8 w-8 text-primary-600" />
-                </div>
-                <div className="ml-4">
-                  <h3 className="text-lg font-medium text-gray-900">Scan Panel</h3>
-                  <p className="text-sm text-gray-500">Scan barcode to begin inspection</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="production-card">
-              <div className="flex items-center">
-                <div className="flex-shrink-0">
-                  <ClipboardDocumentCheckIcon className="h-8 w-8 text-success-600" />
-                </div>
-                <div className="ml-4">
-                  <h3 className="text-lg font-medium text-gray-900">Inspections</h3>
-                  <p className="text-sm text-gray-500">View inspection history</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="production-card">
-              <div className="flex items-center">
-                <div className="flex-shrink-0">
-                  <ExclamationTriangleIcon className="h-8 w-8 text-warning-600" />
-                </div>
-                <div className="ml-4">
-                  <h3 className="text-lg font-medium text-gray-900">Alerts</h3>
-                  <p className="text-sm text-gray-500">System notifications</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="production-card">
-              <div className="flex items-center">
-                <div className="flex-shrink-0">
-                  <CheckCircleIcon className="h-8 w-8 text-success-600" />
-                </div>
-                <div className="ml-4">
-                  <h3 className="text-lg font-medium text-gray-900">Status</h3>
-                  <p className="text-sm text-gray-500">System health</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Production Stats - Collapsible */}
@@ -277,6 +234,29 @@ export default function Dashboard() {
                 </div>
               ))
             )}
+          </div>
+        )}
+      </div>
+
+      {/* Recent Activity - Collapsible */}
+      <div className="card">
+        <button
+          onClick={() => toggleSection('recentActivity')}
+          className="collapsible-header"
+        >
+          <h3 className="text-lg font-medium text-gray-900">Recent Activity</h3>
+          {expandedSections.recentActivity ? (
+            <ChevronUpIcon className="collapsible-icon" />
+          ) : (
+            <ChevronDownIcon className="collapsible-icon" />
+          )}
+        </button>
+        
+        {expandedSections.recentActivity && (
+          <div className="collapsible-content space-y-3">
+            <div className="text-sm text-gray-500">
+              No recent activity
+            </div>
           </div>
         )}
       </div>
@@ -376,56 +356,78 @@ export default function Dashboard() {
         )}
       </div>
 
-      {/* Recent Activity - Collapsible */}
+      {/* Import Data - Collapsible */}
       <div className="card">
         <button
-          onClick={() => toggleSection('recentActivity')}
+          onClick={() => toggleSection('dataImport')}
           className="collapsible-header"
         >
-          <h3 className="text-lg font-medium text-gray-900">Recent Activity</h3>
-          {expandedSections.recentActivity ? (
+          <h3 className="text-lg font-medium text-gray-900">Import Data</h3>
+          {expandedSections.dataImport ? (
             <ChevronUpIcon className="collapsible-icon" />
           ) : (
             <ChevronDownIcon className="collapsible-icon" />
           )}
         </button>
         
-        {expandedSections.recentActivity && (
-          <div className="collapsible-content space-y-3">
-            <div className="text-sm text-gray-500">
-              No recent activity
+        {expandedSections.dataImport && (
+          <div className="collapsible-content">
+            <div className="mb-4">
+              <p className="text-sm text-gray-600 mb-4">
+                Import sun simulator data (CSV files) to update panel electrical values (Wattage, Vmp, Imp).
+              </p>
+              <button
+                onClick={() => navigate('/admin/data-import')}
+                className="touch-button btn-primary w-full md:w-auto"
+              >
+                <ArrowUpTrayIcon className="h-5 w-5 mr-2" />
+                Open Import Wizard
+              </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* Quick Start - Collapsible */}
+      {/* Scan Panel - Collapsible */}
       <div className="card">
         <button
-          onClick={() => toggleSection('quickStart')}
+          onClick={() => toggleSection('scanPanel')}
           className="collapsible-header"
         >
-          <h3 className="text-lg font-medium text-gray-900">Quick Start</h3>
-          {expandedSections.quickStart ? (
+          <h3 className="text-lg font-medium text-gray-900">Scan Panel</h3>
+          {expandedSections.scanPanel ? (
             <ChevronUpIcon className="collapsible-icon" />
           ) : (
             <ChevronDownIcon className="collapsible-icon" />
           )}
         </button>
         
-        {expandedSections.quickStart && (
-          <div className="collapsible-content grid grid-cols-1 md:grid-cols-2 gap-4">
-            <button className="touch-button btn-primary">
-              <QrCodeIcon className="h-5 w-5 mr-2" />
-              Start Panel Scan
-            </button>
-            <button className="touch-button btn-secondary">
-              <ClipboardDocumentCheckIcon className="h-5 w-5 mr-2" />
-              View Inspections
-            </button>
+        {expandedSections.scanPanel && (
+          <div className="collapsible-content">
+            <p className="text-sm text-gray-500 mb-4">
+              Scan or enter a panel barcode to view its complete history.
+            </p>
+            <BarcodeScanner
+              onScanSuccess={handleScanPanel}
+              onManualEntry={handleScanPanel}
+              onScanError={(msg) => alert(msg)}
+              className=""
+            />
           </div>
         )}
       </div>
+
+      {/* Panel History Modal */}
+      {scannedBarcode && (
+        <PanelHistoryModal
+          isOpen={showPanelHistory}
+          barcode={scannedBarcode}
+          onClose={() => {
+            setShowPanelHistory(false)
+            setScannedBarcode(null)
+          }}
+        />
+      )}
     </div>
   )
 }

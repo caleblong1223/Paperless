@@ -29,12 +29,18 @@ interface MOBarcodeManagementProps {
   moId: number
   moOrderNumber: string
   targetQuantity: number
+  /**
+   * Optional callback to notify parent when barcodes for this MO change.
+   * Useful for refreshing MO-level counts/progress in the parent table.
+   */
+  onBarcodesChanged?: () => void | Promise<void>
 }
 
 export default function MOBarcodeManagement({
   moId,
   moOrderNumber,
-  targetQuantity
+  targetQuantity,
+  onBarcodesChanged
 }: MOBarcodeManagementProps) {
   const [barcodes, setBarcodes] = useState<Barcode[]>([])
   const [isLoading, setIsLoading] = useState(false)
@@ -46,11 +52,13 @@ export default function MOBarcodeManagement({
   const [totalGeneratedCount, setTotalGeneratedCount] = useState<number>(0)
 
   // Load barcodes for this MO
-  const loadBarcodes = useCallback(async () => {
+  const loadBarcodes = useCallback(async (forceRefresh = false) => {
     try {
       setIsLoading(true)
+      // Add cache-busting timestamp to ensure fresh data after generation
+      const cacheBuster = forceRefresh ? `&_t=${Date.now()}` : ''
       const response = await apiClient.get(
-        `/api/v1/manufacturing-orders/${moId}/barcodes?limit=1000`
+        `/api/v1/manufacturing-orders/${moId}/barcodes?limit=1000${cacheBuster}`
       )
 
       if (response.success && response.data) {
@@ -103,27 +111,62 @@ export default function MOBarcodeManagement({
 
   const handleBarcodeGenerated = async () => {
     console.log('🔄 [MOBarcodeManagement] Barcode generation completed, refreshing barcode list...')
-    // Refresh FIRST, then close the modal
-    await loadBarcodes()
+    // Small delay to ensure backend has committed the new barcodes
+    await new Promise(resolve => setTimeout(resolve, 300))
+    // Force refresh with cache-busting to get fresh data
+    await loadBarcodes(true)
     console.log('✅ [MOBarcodeManagement] Barcode list refreshed, closing modal')
     setShowGenerateModal(false)
+
+    // Notify parent so MO-level counts/progress can refresh immediately
+    if (onBarcodesChanged) {
+      try {
+        await onBarcodesChanged()
+      } catch (err) {
+        console.error('⚠️ [MOBarcodeManagement] onBarcodesChanged callback failed:', err)
+      }
+    }
   }
 
   const handleBarcodeAdded = async () => {
     await loadBarcodes()
     setShowAddModal(false)
+
+    if (onBarcodesChanged) {
+      try {
+        await onBarcodesChanged()
+      } catch (err) {
+        console.error('⚠️ [MOBarcodeManagement] onBarcodesChanged callback failed:', err)
+      }
+    }
   }
 
   const handleBarcodeUpdated = async () => {
     await loadBarcodes()
     setShowEditModal(false)
     setSelectedBarcode(null)
+
+    if (onBarcodesChanged) {
+      try {
+        await onBarcodesChanged()
+      } catch (err) {
+        console.error('⚠️ [MOBarcodeManagement] onBarcodesChanged callback failed:', err)
+      }
+    }
   }
 
   const handleBarcodeDeleted = async () => {
     await loadBarcodes()
     setShowDeleteModal(false)
     setSelectedBarcode(null)
+
+    if (onBarcodesChanged) {
+      try {
+        await onBarcodesChanged()
+      } catch (err) {
+        console.error('⚠️ [MOBarcodeManagement] onBarcodesChanged callback failed:', err)
+      }
+    }
   }
 
   // Calculate statistics

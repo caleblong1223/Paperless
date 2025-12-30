@@ -50,6 +50,7 @@ class ApiClient {
   private baseURL: string;
   private authToken: string | null;
   private defaultHeaders: Record<string, string>;
+  private isRedirecting: boolean = false; // Prevent multiple redirects
 
   constructor() {
     // Use empty string to leverage Vite proxy (better for mobile/network reliability)
@@ -78,9 +79,16 @@ class ApiClient {
 
   async request(endpoint: string, options: RequestOptions = {}): Promise<any> {
     const url = `${this.baseURL}${endpoint}`;
+    // Merge headers: start with defaultHeaders (includes Authorization), then merge options.headers
+    // CRITICAL: Preserve Authorization header from defaultHeaders if token is set
+    const mergedHeaders = { ...this.defaultHeaders, ...(options.headers || {}) };
+    // Ensure Authorization header is preserved if we have a token
+    if (this.authToken && !mergedHeaders['Authorization']) {
+      mergedHeaders['Authorization'] = `Bearer ${this.authToken}`;
+    }
     const config: RequestOptions = {
-      headers: { ...this.defaultHeaders, ...options.headers },
       ...options,
+      headers: mergedHeaders,
     };
 
     // Add session ID to headers if available
@@ -97,11 +105,12 @@ class ApiClient {
       }
     }
 
-    // Debug logging for authentication
-    if (endpoint.includes('barcodes/generate')) {
-      console.log('[ApiClient] Making request to:', url);
-      console.log('[ApiClient] Headers:', config.headers);
-      console.log('[ApiClient] Auth token present:', !!this.authToken);
+    // Debug logging for authentication on all requests
+    console.log('[ApiClient] Making request to:', endpoint);
+    console.log('[ApiClient] Auth token present:', !!this.authToken);
+    console.log('[ApiClient] Authorization header present:', !!config.headers?.['Authorization']);
+    if (config.headers?.['Authorization']) {
+      console.log('[ApiClient] Authorization header starts with:', config.headers['Authorization'].substring(0, 20) + '...');
     }
 
     try {
@@ -109,20 +118,59 @@ class ApiClient {
       const data = await response.json();
 
       if (!response.ok) {
-        throw {
+        const apiError = {
           status: response.status,
           statusText: response.statusText,
           data: data,
           response: response
         } as ApiError;
+        
+        console.error('[ApiClient] Request failed', {
+          endpoint,
+          status: apiError.status,
+          statusText: apiError.statusText,
+          errorData: data,
+          pathname: window.location.pathname,
+          hadToken: !!this.authToken,
+          hadAuthHeader: !!config.headers?.['Authorization']
+        });
+        
+        // Only handle 401 if we're not already on a login page
+        // Use a small delay to allow logs to be visible before redirect
+        if (apiError.status === 401 && !window.location.pathname.includes('/login')) {
+          console.error('[ApiClient] ============================================');
+          console.error('[ApiClient] 401 UNAUTHORIZED - Request Details:');
+          console.error('[ApiClient] Endpoint:', endpoint);
+          console.error('[ApiClient] Full URL:', url);
+          console.error('[ApiClient] Token was present:', !!this.authToken);
+          console.error('[ApiClient] Auth header was sent:', !!config.headers?.['Authorization']);
+          console.error('[ApiClient] Error response:', data);
+          console.error('[ApiClient] This will trigger logout and redirect in 2 seconds...');
+          console.error('[ApiClient] ============================================');
+          // Use setTimeout to allow console logs to be visible and prevent immediate redirect
+          setTimeout(() => {
+            this.handleUnauthorized();
+          }, 2000);
+        }
+        
+        throw apiError;
       }
 
       return data;
     } catch (error) {
       const apiError = error as ApiError;
-      if (apiError.status === 401) {
-        // Handle unauthorized access
-        this.handleUnauthorized();
+      // Only handle 401 if error has status and we're not on login page
+      if (apiError.status === 401 && !window.location.pathname.includes('/login')) {
+        console.error('[ApiClient] 401 error in catch block', {
+          endpoint,
+          pathname: window.location.pathname,
+          error: apiError
+        });
+        console.error('[ApiClient] This will trigger logout and redirect in 2 seconds...');
+        // Use setTimeout to allow console logs to be visible
+        setTimeout(() => {
+          this.handleUnauthorized();
+        }, 2000);
       }
       throw error;
     }
@@ -168,16 +216,45 @@ class ApiClient {
   }
 
   handleUnauthorized(): void {
+    // Prevent multiple redirects in quick succession
+    if (this.isRedirecting) {
+      console.warn('[ApiClient] Already redirecting, skipping handleUnauthorized');
+      return;
+    }
+
+    const currentPath = window.location.pathname;
+    
+    // Don't redirect if already on a login page
+    if (currentPath.includes('/login')) {
+      console.log('[ApiClient] Already on login page, skipping redirect');
+      return;
+    }
+
+    this.isRedirecting = true;
+    
+    console.error('[ApiClient] ============================================');
+    console.error('[ApiClient] UNAUTHORIZED ACCESS - Clearing auth and redirecting');
+    console.error('[ApiClient] Current path:', currentPath);
+    console.error('[ApiClient] ============================================');
+    
     // Clear authentication data
     localStorage.removeItem('auth_tokens');
     localStorage.removeItem('auth_user');
     localStorage.removeItem('auth_session');
     this.clearAuthToken();
 
-    // Redirect to login page
-    if (window.location.pathname !== '/login') {
-      window.location.href = '/login';
-    }
+    // Redirect to appropriate login page based on current route
+    const isAdminRoute = currentPath.startsWith('/admin');
+    const loginPath = isAdminRoute ? '/admin/login' : '/login';
+    
+    console.error('[ApiClient] Redirecting to:', loginPath);
+    console.error('[ApiClient] If you see this, your authentication token may have expired');
+    console.error('[ApiClient] Please log in again');
+    
+    // Use setTimeout to allow console logs to be visible
+    setTimeout(() => {
+      window.location.href = loginPath;
+    }, 2000); // Increased delay to see logs
   }
 
   // Authentication endpoints
@@ -287,9 +364,19 @@ class ApiClient {
   }
 
   // Manufacturing endpoints
-  async getManufacturingOrders(filters: Record<string, string> = {}): Promise<any> {
+  async getManufacturingOrders(filters: Record<string, string> = {}, forceRefresh: boolean = false): Promise<any> {
     const params = new URLSearchParams(filters);
-    return this.get(`/api/v1/manufacturing-orders?${params}`);
+    // Add cache-busting timestamp if forceRefresh is true
+    if (forceRefresh) {
+      params.append('_t', Date.now().toString());
+    }
+    return this.get(`/api/v1/manufacturing-orders?${params}`, {
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'Pragma': 'no-cache',
+        'Expires': '0'
+      }
+    });
   }
 
   async getManufacturingOrder(orderId: string): Promise<any> {

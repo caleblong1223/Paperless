@@ -74,7 +74,23 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
         refreshToken: parsed.refreshToken,
         expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + 15 * 60 * 1000),
       };
-      console.log('[AuthContext] Loaded auth from localStorage:', user.username, 'with station_assignments:', user.station_assignments);
+      
+      // Check if token is expired
+      const now = new Date();
+      if (tokens.expiresAt && tokens.expiresAt < now) {
+        console.warn('[AuthContext] Token expired, not loading from localStorage', {
+          expiresAt: tokens.expiresAt,
+          now: now
+        });
+        return { user: null, tokens: null, isAuthenticated: false };
+      }
+      
+      console.log('[AuthContext] Loaded auth from localStorage:', {
+        username: user.username,
+        role: user.role,
+        station_assignments: user.station_assignments,
+        expiresAt: tokens.expiresAt
+      });
       return { user, tokens, isAuthenticated: true };
     }
   } catch (error) {

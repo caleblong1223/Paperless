@@ -28,11 +28,9 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   const { isAuthenticated, isLoading, user, hasRole, hasPermission, hasStationAccess } = useAuth();
   const location = useLocation();
 
-
-  // Authentication is now required in all environments
-
-  // Show loading spinner only when not yet authenticated
-  if (!isAuthenticated && isLoading && showLoading) {
+  // Show loading spinner while auth is initializing
+  if (isLoading && showLoading) {
+    console.log('ProtectedRoute: Loading auth state...', { pathname: location.pathname });
     return (
       <div className="flex items-center justify-center min-h-screen">
         <LoadingSpinner size="lg" />
@@ -40,17 +38,28 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
-  // Redirect to login if not authenticated
+  // Redirect to login if not authenticated (only after loading is complete)
   if (!isAuthenticated || !user) {
     console.log('ProtectedRoute: Not authenticated, redirecting to login from', location.pathname, {
       isAuthenticated,
-      hasUser: !!user
+      hasUser: !!user,
+      isLoading,
+      fallbackPath
     });
     // Save only safe paths for redirect (avoid SW allowlist issues)
     const from = ['/','/dashboard','/settings','/scan','/inspections'].includes(location.pathname)
       ? location
       : { pathname: '/' } as any;
-    return <Navigate to={fallbackPath} state={{ from }} replace />;
+    // Only redirect if not already going to login
+    if (!location.pathname.includes('/login')) {
+      return <Navigate to={fallbackPath} state={{ from }} replace />;
+    }
+    // If already on login page, just return loading state
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <LoadingSpinner size="lg" />
+      </div>
+    );
   }
 
   // Grant full access to system admins
@@ -67,7 +76,8 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     console.log('ProtectedRoute: Role check failed', {
       userRole: user.role,
       requiredRole,
-      path: location.pathname
+      path: location.pathname,
+      hasRoleResult: hasRole(requiredRole)
     });
     // Redirect to unauthorized page
     return <Navigate to="/unauthorized" replace />;
@@ -86,6 +96,12 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   // All checks passed, render the protected content
+  console.log('ProtectedRoute: Access granted for', location.pathname, {
+    userRole: user.role,
+    requiredRole,
+    requiredPermission,
+    requiredStationAccess
+  });
   return <>{children}</>;
 };
 

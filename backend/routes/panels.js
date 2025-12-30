@@ -397,20 +397,14 @@ router.get('/statistics', asyncHandler(async (req, res) => {
 router.post('/final-visual/audit', asyncHandler(async (req, res) => {
   const { barcode, grade, reasons, notes } = req.body;
   
-  if (!barcode || !grade || (grade !== 'A' && grade !== 'B' && grade !== 'F')) {
+  if (!barcode || !grade || (grade !== 'A' && grade !== 'I')) {
     return res.status(400).json(errorResponse(
-      'Barcode and valid grade (A, B, or F) are required',
+      'Barcode and valid grade (A or I) are required',
       'INVALID_REQUEST'
     ));
   }
   
-  // Only B and F grades require notes and reasons
-  if ((grade === 'B' || grade === 'F') && (!notes || !reasons || reasons.length === 0)) {
-    return res.status(400).json(errorResponse(
-      'B and F grades require notes and at least one reason',
-      'MISSING_REQUIRED_FIELDS'
-    ));
-  }
+  // Grade I (Investigate) - notes are optional, reasons not used
   
   // Grade A doesn't require notes or reasons, but we'll store empty values if provided
   

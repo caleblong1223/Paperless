@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback } from 'react'
-import { MagnifyingGlassIcon, ArrowDownTrayIcon, FunnelIcon, ChevronDownIcon, ChevronRightIcon } from '@heroicons/react/24/outline'
+import React, { useState, useEffect, useCallback } from 'react'
+import { ArrowDownTrayIcon, FunnelIcon, ChevronDownIcon, ChevronRightIcon } from '@heroicons/react/24/outline'
 // @ts-ignore - apiClient is a JavaScript file
 import apiClient from '../services/apiClient'
 import Button from '../components/ui/Button'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
+import PanelHistoryModal from '../components/barcode/PanelHistoryModal'
 
 interface AuditLogEntry {
   id: number
@@ -28,6 +29,8 @@ export default function BarcodeAuditLog() {
   const [isLoading, setIsLoading] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set())
+  const [selectedBarcode, setSelectedBarcode] = useState<string | null>(null)
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false)
   
   // Filters
   const [searchBarcode, setSearchBarcode] = useState('')
@@ -183,28 +186,60 @@ export default function BarcodeAuditLog() {
   }
 
   const getActionBadgeColor = (action: string) => {
+    const normalized = action?.toUpperCase() || ''
     const colors: Record<string, string> = {
-      'GENERATED': 'bg-blue-100 text-blue-800',
-      'ADDED': 'bg-green-100 text-green-800',
-      'CREATED': 'bg-green-100 text-green-800',
-      'UPDATED': 'bg-blue-100 text-blue-800',
-      'UPDATE': 'bg-blue-100 text-blue-800',
-      'DELETED': 'bg-red-100 text-red-800',
-      'DELETE': 'bg-red-100 text-red-800',
-      'HARD_DELETED': 'bg-red-100 text-red-800',
-      'SCANNED': 'bg-purple-100 text-purple-800',
-      'SCAN': 'bg-purple-100 text-purple-800',
-      'STATUS_CHANGED': 'bg-yellow-100 text-yellow-800',
-      'STATUS_CHANGE': 'bg-yellow-100 text-yellow-800'
+      GENERATED: 'bg-blue-100 text-blue-800',
+      ADDED: 'bg-green-100 text-green-800',
+      CREATED: 'bg-green-100 text-green-800',
+      UPDATED: 'bg-blue-100 text-blue-800',
+      UPDATE: 'bg-blue-100 text-blue-800',
+      DELETED: 'bg-red-100 text-red-800',
+      DELETE: 'bg-red-100 text-red-800',
+      HARD_DELETED: 'bg-red-100 text-red-800',
+      SCANNED: 'bg-purple-100 text-purple-800',
+      SCAN: 'bg-purple-100 text-purple-800',
+      STATUS_CHANGED: 'bg-yellow-100 text-yellow-800',
+      STATUS_CHANGE: 'bg-yellow-100 text-yellow-800',
+      INSPECTION_PASS: 'bg-green-100 text-green-800',
+      INSPECTION_FAIL: 'bg-red-100 text-red-800'
     }
-    return colors[action] || 'bg-gray-100 text-gray-800'
+    return colors[normalized] || 'bg-gray-100 text-gray-800'
+  }
+
+  const formatActionLabel = (action: string) => {
+    const normalized = action?.toUpperCase() || ''
+    if (normalized === 'INSPECTION_PASS') {
+      return 'Inspection Passed'
+    }
+    if (normalized === 'INSPECTION_FAIL') {
+      return 'Inspection Failed'
+    }
+    return action || '-'
   }
 
   const totalPages = Math.ceil(total / limit)
   const currentPage = Math.floor(offset / limit) + 1
 
+  const handleBarcodeClick = (barcode: string) => {
+    setSelectedBarcode(barcode)
+    setIsHistoryModalOpen(true)
+  }
+
+  const handleCloseHistoryModal = () => {
+    setIsHistoryModalOpen(false)
+    setSelectedBarcode(null)
+  }
+
   return (
     <div className="space-y-6">
+      {/* Panel History Modal */}
+      {selectedBarcode && (
+        <PanelHistoryModal
+          isOpen={isHistoryModalOpen}
+          barcode={selectedBarcode}
+          onClose={handleCloseHistoryModal}
+        />
+      )}
       {/* Header */}
       <div className="flex justify-between items-center">
         <div>
@@ -394,8 +429,8 @@ export default function BarcodeAuditLog() {
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {logs.map((log) => (
-                    <>
-                      <tr key={log.id} className="hover:bg-gray-50">
+                    <React.Fragment key={log.id}>
+                      <tr className="hover:bg-gray-50">
                         {/* Expand/Collapse Button */}
                         <td className="px-2 py-3">
                           {log.notes && (
@@ -415,9 +450,13 @@ export default function BarcodeAuditLog() {
                           {formatDate(log.performedAt)}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          <span className="text-xs font-mono font-medium text-gray-900">
+                          <button
+                            onClick={() => handleBarcodeClick(log.barcode)}
+                            className="text-xs font-mono font-medium text-primary-600 hover:text-primary-800 hover:underline cursor-pointer"
+                            title="Click to view full barcode history"
+                          >
                             {log.barcode}
-                          </span>
+                          </button>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-xs text-gray-500">
                           {log.moOrderNumber || (log.moId ? `MO-${log.moId}` : '-')}
@@ -426,7 +465,7 @@ export default function BarcodeAuditLog() {
                           <span
                             className={`px-2 py-1 inline-flex text-xs leading-4 font-semibold rounded-full ${getActionBadgeColor(log.action)}`}
                           >
-                            {log.action}
+                            {formatActionLabel(log.action)}
                           </span>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-xs text-gray-500">
@@ -443,7 +482,7 @@ export default function BarcodeAuditLog() {
                       </tr>
                       {/* Expandable Row for Notes/Details */}
                       {expandedRows.has(log.id) && log.notes && (
-                        <tr key={`${log.id}-details`} className="bg-gray-50">
+                        <tr className="bg-gray-50">
                           <td></td>
                           <td colSpan={7} className="px-4 py-3">
                             <div className="space-y-2">
@@ -467,7 +506,7 @@ export default function BarcodeAuditLog() {
                           </td>
                         </tr>
                       )}
-                    </>
+                    </React.Fragment>
                   ))}
                 </tbody>
               </table>

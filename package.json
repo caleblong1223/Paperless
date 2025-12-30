@@ -68,6 +68,7 @@
     "demo-workflow-engine": "node backend/scripts/demo-workflow-engine.js",
     "test-barcode-scanning": "node backend/services/__tests__/barcodeScannerService.test.js",
     "demo-barcode-scanning": "node backend/scripts/demo-barcode-scanning.js",
+    "test:rework": "jest --selectProjects backend --runTestsByPath backend/test/rework-system.test.js backend/test/failureClassificationService.test.js backend/routes/__tests__/reworkFlow.test.js backend/services/__tests__/panelWorkflowEngine.test.js",
     "test:e2e": "playwright test",
     "playwright:install": "npx playwright install --with-deps"
   },

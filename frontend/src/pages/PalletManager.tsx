@@ -80,7 +80,7 @@ export default function PalletManager() {
   const [showRescanConfirm, setShowRescanConfirm] = useState(false);
   const [rescanInfo, setRescanInfo] = useState<{
     panel: { id: string; barcode: string };
-    previousGrade: 'A'|'B'|'F'|null;
+    previousGrade: 'A'|'B'|'F'|'INVESTIGATE'|null;
     previousNotes: string;
     previousReasons: string[];
     palletNumber: string;
@@ -88,22 +88,10 @@ export default function PalletManager() {
     isSamePallet: boolean;
   } | null>(null);
   const [finalPanel, setFinalPanel] = useState<{ id: string; barcode: string } | null>(null);
-  const [finalGrade, setFinalGrade] = useState<'A'|'B'|'F'|null>(null);
-  const [previousGrade, setPreviousGrade] = useState<'A'|'B'|'F'|null>(null);
+  const [finalGrade, setFinalGrade] = useState<'A'|'INVESTIGATE'|null>(null);
+  const [previousGrade, setPreviousGrade] = useState<'A'|'B'|'F'|'INVESTIGATE'|null>(null);
   const [finalNotes, setFinalNotes] = useState('');
-  const bCriteria = [
-    'Chipped or broken cells',
-    'Large gaps between cells/strings',
-    'More than 3 ribbons off-center',
-    'Missing or incorrect label'
-  ];
-  const fCriteria = [
-    'Many visual defects',
-    'Wattage outside ±3% labeled output',
-    'Frame damaged',
-    'J-box not installed correctly / potting gel leakage'
-  ];
-  const [selectedReasons, setSelectedReasons] = useState<string[]>([]);
+  const [selectedReasons, setSelectedReasons] = useState<string[]>([]); // Kept for backward compatibility, but not used
   
   // Completed pallets state
   const [completedPallets, setCompletedPallets] = useState<any[]>([]);
@@ -509,9 +497,12 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                 if (auditResponse.ok) {
                   const auditData = await auditResponse.json();
                   if (auditData.data) {
-                    previousGrade = auditData.data.grade;
+                    // Map 'I' grade from backend to 'INVESTIGATE' for frontend
+                    // Also handle old 'B' and 'F' grades from legacy data
+                    const grade = auditData.data.grade;
+                    previousGrade = grade === 'I' ? 'INVESTIGATE' : (grade === 'A' ? 'A' : null);
                     previousNotes = auditData.data.notes;
-                    previousReasons = auditData.data.reasons || [];
+                    previousReasons = []; // No longer using reasons
                   }
                 } else if (auditResponse.status === 404) {
                   // No previous audit record - that's fine
@@ -527,11 +518,21 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
             }
             
             // Show rescan confirmation modal instead of immediately opening inspection
+            // Map previousGrade to match type - convert 'B'/'F' from old data to null, 'I' to 'INVESTIGATE'
+            let mappedPreviousGrade: 'A'|'B'|'F'|'INVESTIGATE'|null = null;
+            if (previousGrade === 'A') {
+              mappedPreviousGrade = 'A';
+            } else if (previousGrade === 'I') {
+              mappedPreviousGrade = 'INVESTIGATE';
+            } else if (previousGrade === 'B' || previousGrade === 'F') {
+              mappedPreviousGrade = previousGrade; // Keep for display in rescan modal
+            }
+            
             setRescanInfo({
               panel: { id: panel.id, barcode },
-              previousGrade: previousGrade || null,
+              previousGrade: mappedPreviousGrade,
               previousNotes: previousNotes || '',
-              previousReasons: previousReasons || [],
+              previousReasons: [], // No longer using reasons
               palletNumber: existingPalletNumber || 'Unknown',
               previousPalletId: existingPalletId || null,
               isSamePallet
@@ -1703,9 +1704,14 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                     // Open final inspection modal
                     setFinalPanel(rescanInfo.panel);
                     setPreviousGrade(rescanInfo.previousGrade);
-                    setFinalGrade(rescanInfo.previousGrade);
+                    // Map previous grade to finalGrade type (only 'A' or 'INVESTIGATE' or null)
+                    const mappedGrade: 'A'|'INVESTIGATE'|null = 
+                      rescanInfo.previousGrade === 'INVESTIGATE' || rescanInfo.previousGrade === 'A' 
+                        ? rescanInfo.previousGrade 
+                        : null;
+                    setFinalGrade(mappedGrade);
                     setFinalNotes(rescanInfo.previousNotes);
-                    setSelectedReasons(rescanInfo.previousReasons);
+                    setSelectedReasons([]); // No longer using reasons
                     setShowRescanConfirm(false);
                     setShowFinalInspection(true);
                     setRescanInfo(null);
@@ -1760,55 +1766,27 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
 
             <div className="space-y-3">
               <h4 className="font-semibold text-gray-900">Grade</h4>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-row gap-4">
                 <label className="inline-flex items-center gap-2 text-sm">
                   <input type="radio" name="final-grade" value="A" checked={finalGrade==='A'} onChange={() => { setFinalGrade('A'); setSelectedReasons([]); }} />
-                  <span>A — Acceptable, add to pallet</span>
+                  <span>A — Acceptable</span>
                 </label>
                 <label className="inline-flex items-center gap-2 text-sm">
-                  <input type="radio" name="final-grade" value="B" checked={finalGrade==='B'} onChange={() => { setFinalGrade('B'); setSelectedReasons([]); }} />
-                  <span>B — Minor visual flaws; works</span>
-                </label>
-                <label className="inline-flex items-center gap-2 text-sm">
-                  <input type="radio" name="final-grade" value="F" checked={finalGrade==='F'} onChange={() => { setFinalGrade('F'); setSelectedReasons([]); }} />
-                  <span>F — Not acceptable for sale</span>
+                  <input type="radio" name="final-grade" value="INVESTIGATE" checked={finalGrade==='INVESTIGATE'} onChange={() => { setFinalGrade('INVESTIGATE'); setSelectedReasons([]); }} />
+                  <span>Send to be Investigated</span>
                 </label>
               </div>
             </div>
 
-            {(finalGrade==='B' || finalGrade==='F') && (
-              <div className="space-y-2">
-                <h4 className="font-semibold text-gray-900">Select reason(s)</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {(finalGrade==='B' ? bCriteria : fCriteria).map((label) => (
-                    <label key={label} className="inline-flex items-center gap-2 text-sm bg-gray-50 border rounded px-3 py-2">
-                      <input
-                        type="checkbox"
-                        checked={selectedReasons.includes(label)}
-                        onChange={(e)=>{
-                          if (e.target.checked) setSelectedReasons([...selectedReasons, label]);
-                          else setSelectedReasons(selectedReasons.filter(r => r !== label));
-                        }}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-                {selectedReasons.length === 0 && (
-                  <p className="text-xs text-red-600">Select at least one reason.</p>
-                )}
-              </div>
-            )}
-
-            {(finalGrade==='B' || finalGrade==='F') && (
+            {finalGrade==='INVESTIGATE' && (
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Notes</label>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Notes (Optional)</label>
                 <textarea
                   value={finalNotes}
                   onChange={(e)=>setFinalNotes(e.target.value)}
                   rows={4}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="Describe the visual defect(s) or reason for downgrade"
+                  placeholder="Optional notes about why this panel needs investigation"
                 />
               </div>
             )}
@@ -1824,7 +1802,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
               <Button
                 variant="primary"
                 className="flex-1"
-                disabled={!finalGrade || ((finalGrade==='B'||finalGrade==='F') && (finalNotes.trim().length===0 || selectedReasons.length===0))}
+                disabled={!finalGrade}
                 onClick={async ()=>{
                   if (!palletInfo || !finalPanel) return;
                   const token = getAccessToken();
@@ -1877,17 +1855,17 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                       console.warn('Failed to check panel assignment:', checkErr);
                     }
                     
-                    // Always log the grade to audit table (for all grades: A, B, F)
-                    // This ensures the latest grade is always available when rescann
+                    // Always log the grade to audit table
+                    // This ensures the latest grade is always available when rescanning
                     try {
                       await fetch('/api/v1/panels/final-visual/audit', {
                         method: 'POST',
                         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
                         body: JSON.stringify({ 
                           barcode: finalPanel.barcode, 
-                          grade: finalGrade, 
-                          reasons: finalGrade === 'A' ? [] : selectedReasons, 
-                          notes: finalGrade === 'A' ? '' : finalNotes 
+                          grade: finalGrade === 'INVESTIGATE' ? 'I' : finalGrade, // Backend expects 'I' for investigate
+                          reasons: [], 
+                          notes: finalGrade === 'INVESTIGATE' ? finalNotes : '' 
                         })
                       });
                     } catch (auditErr) {
@@ -1914,13 +1892,13 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                         : `✅ Panel ${finalPanel.barcode} added to pallet ${palletInfo.palletNumber}`
                       );
                       await loadPalletInfo();
-                    } else {
-                      // B or F: do not add to pallet
+                    } else if (finalGrade === 'INVESTIGATE') {
+                      // Send to be Investigated: do not add to pallet, send to investigation workflow
                       // Panel was already removed above if it was on a pallet
-                      // Audit was already logged above
+                      // Audit has already been logged above with grade 'I'
                       setLastPalletAction(wasOnPallet
-                        ? `ℹ️ Panel ${finalPanel.barcode} graded ${finalGrade}${previousGrade ? ` (was ${previousGrade})` : ''} and removed from pallet`
-                        : `ℹ️ Panel ${finalPanel.barcode} graded ${finalGrade}; not added to pallet`
+                        ? `ℹ️ Panel ${finalPanel.barcode} sent to investigation${previousGrade ? ` (was ${previousGrade})` : ''} and removed from pallet`
+                        : `ℹ️ Panel ${finalPanel.barcode} sent to investigation workflow`
                       );
                       // Refresh pallet info to reflect removal
                       await loadPalletInfo();

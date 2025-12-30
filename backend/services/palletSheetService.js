@@ -395,13 +395,23 @@ export class PalletSheetService {
     
     yPosition += 30;
     
-    // Table headers
+    // Table headers - adjusted column positions for 6 columns, all centered
     doc.fontSize(this.config.pdf.fontSize.body)
-       .fillColor(this.config.pdf.colors.accent)
-       .text('Position', 50, yPosition)
-       .text('Barcode', 110, yPosition)
-       .text('Grade', 320, yPosition, { width: 60, align: 'left' })
-       .text('Tested Wattage (W)', 380, yPosition);
+       .fillColor(this.config.pdf.colors.accent);
+    
+    // Define column positions and widths for centering
+    const colPositions = [
+      { x: 50, width: 45, text: 'Position' },
+      { x: 100, width: 100, text: 'Barcode' },
+      { x: 205, width: 40, text: 'Grade' },
+      { x: 250, width: 75, text: 'Wattage (Pmax)' },
+      { x: 330, width: 65, text: 'Vmp (V)' },
+      { x: 400, width: 65, text: 'Imp (A)' }
+    ];
+    
+    colPositions.forEach(col => {
+      doc.text(col.text, col.x, yPosition, { width: col.width, align: 'center' });
+    });
     
     yPosition += 20;
     
@@ -421,8 +431,31 @@ export class PalletSheetService {
           : null;
       const formattedWattage =
         typeof wattage === 'number' && !Number.isNaN(wattage)
-          ? wattage.toFixed(3)
+          ? Math.round(wattage).toString()
           : 'N/A';
+      
+      const vmp =
+        panel.panel_vmp != null
+          ? (typeof panel.panel_vmp === 'number'
+              ? panel.panel_vmp
+              : parseFloat(panel.panel_vmp))
+          : null;
+      const formattedVmp =
+        typeof vmp === 'number' && !Number.isNaN(vmp)
+          ? vmp.toFixed(2)
+          : 'N/A';
+      
+      const imp =
+        panel.panel_imp != null
+          ? (typeof panel.panel_imp === 'number'
+              ? panel.panel_imp
+              : parseFloat(panel.panel_imp))
+          : null;
+      const formattedImp =
+        typeof imp === 'number' && !Number.isNaN(imp)
+          ? imp.toFixed(2)
+          : 'N/A';
+      
       const grade =
         panel.final_grade ||
         panel.quality_status ||
@@ -430,10 +463,12 @@ export class PalletSheetService {
       
       doc.fontSize(this.config.pdf.fontSize.small)
          .fillColor(this.config.pdf.colors.primary)
-         .text(panel.position?.toString() ?? String(i + 1), 50, yPosition)
-         .text(panel.panel_barcode || 'N/A', 110, yPosition)
-         .text(grade, 320, yPosition, { width: 60 })
-         .text(formattedWattage, 380, yPosition);
+         .text(panel.position?.toString() ?? String(i + 1), 50, yPosition, { width: 45, align: 'center' })
+         .text(panel.panel_barcode || 'N/A', 100, yPosition, { width: 100, align: 'center' })
+         .text(grade, 205, yPosition, { width: 40, align: 'center' })
+         .text(formattedWattage, 250, yPosition, { width: 75, align: 'center' })
+         .text(formattedVmp, 330, yPosition, { width: 65, align: 'center' })
+         .text(formattedImp, 400, yPosition, { width: 65, align: 'center' });
       
       rowsRendered += 1;
       yPosition += rowHeight;

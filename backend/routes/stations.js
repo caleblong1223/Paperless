@@ -1907,6 +1907,37 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
             ['FAILED', numericStationId, notes || 'Panel marked for repair at Station 1', panelId]
           );
           
+          // Record repair event in history tables (barcode_events preferred)
+          try {
+            // Get panel barcode and mo_id for logging
+            const pRes = await db.query('SELECT barcode, mo_id FROM panels WHERE id = $1', [panelId]);
+            const panelBarcode = pRes.rows[0]?.barcode || null;
+            const panelMoId = pRes.rows[0]?.mo_id || null;
+            if (panelBarcode) {
+              try {
+                await db.query(
+                  `INSERT INTO barcode_events (barcode, event_type, station_id, success, error_message, timestamp, mo_id, event_data)
+                   VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6, $7)`,
+                  [panelBarcode, 'INSPECTION_FAIL_REPAIR', numericStationId, false, notes || 'Panel marked for repair at Station 1', panelMoId, null]
+                );
+              } catch (e1) {
+                // Fallback to barcode_audit_log with correct column names
+                await db.query(
+                  `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, notes, performed_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)`,
+                  [panelBarcode, 'INSPECTION_FAIL_REPAIR', 'STATION_SCAN', numericStationId, panelMoId, notes || 'Panel marked for repair at Station 1']
+                );
+              }
+            }
+          } catch (auditErr) {
+            console.warn('[STATION 1 REPAIR] Failed to record barcode history:', auditErr.message);
+            logger.warn('Failed to record barcode history for Station 1 repair', {
+              error: auditErr.message,
+              panelId,
+              stationId: numericStationId
+            });
+          }
+          
           console.log(`[STATION 1 REPAIR] ✅ Panel marked for repair at Station 1:`, {
             panelId,
             stationId: numericStationId,
@@ -3535,6 +3566,212 @@ router.post('/validate-batch', asyncHandler(async (req, res) => {
       code: 'BATCH_VALIDATION_ERROR',
       details: process.env.NODE_ENV === 'development' ? err.message : undefined
     });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/stations/:id/panel-history/:barcode
+ * @desc    Get relevant panel history for station inspector (failures, comments, repairs)
+ * @access  Private
+ * @param   id - Station ID
+ * @param   barcode - Panel barcode
+ */
+router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
+  const { barcode } = req.params;
+  const stationId = req.params.id;
+  
+  logger.info('Fetching panel history', { barcode, stationId });
+  
+  try {
+    // Get panel ID from barcode
+    const panelResult = await db.query('SELECT id FROM panels WHERE barcode = $1', [barcode]);
+    if (panelResult.rows.length === 0) {
+      logger.warn('Panel not found for history', { barcode });
+      return res.status(404).json({
+        success: false,
+        error: 'Panel not found',
+        code: 'PANEL_NOT_FOUND'
+      });
+    }
+    const panelId = panelResult.rows[0].id;
+    logger.debug('Panel found', { panelId, barcode });
+
+    // Query for relevant history: failures, repairs, comments, and inspection notes
+    // Using UNION ALL to combine results from different sources
+    // Note: barcode_events table doesn't exist, using barcode_audit_log instead
+    // Ensure all columns have compatible types across UNION
+    const historyQuery = `
+      (
+        SELECT 
+          i.id::text as id,
+          'INSPECTION'::text as event_type,
+          i.inspection_completed_at as timestamp,
+          s.station_number::integer as station_number,
+          s.name::text as station_name,
+          i.overall_result::boolean as success,
+          i.notes::text as notes,
+          CASE WHEN i.overall_result = false THEN i.notes::text ELSE NULL::text END as error_message,
+          NULL::text as quality_notes
+        FROM inspections i
+        LEFT JOIN stations s ON i.station_id = s.id
+        WHERE i.panel_id = $1
+          AND (i.overall_result = false OR i.notes IS NOT NULL)
+      )
+      UNION ALL
+      (
+        SELECT 
+          bal.id::text as id,
+          COALESCE(bal.action, 'UNKNOWN')::text as event_type,
+          bal.performed_at as timestamp,
+          s.station_number::integer as station_number,
+          s.name::text as station_name,
+          CASE 
+            WHEN bal.action = 'INSPECTION_PASS' THEN true::boolean
+            WHEN bal.action IN ('INSPECTION_FAIL', 'INSPECTION_FAIL_REPAIR') THEN false::boolean
+            ELSE NULL::boolean
+          END as success,
+          COALESCE(bal.notes, '')::text as notes,
+          CASE 
+            WHEN bal.action IN ('INSPECTION_FAIL', 'INSPECTION_FAIL_REPAIR') THEN bal.notes::text
+            ELSE NULL::text
+          END as error_message,
+          NULL::text as quality_notes
+        FROM barcode_audit_log bal
+        LEFT JOIN stations s ON bal.station_id = s.id
+        WHERE bal.barcode = $2
+          AND (
+            bal.action IN ('INSPECTION_FAIL', 'INSPECTION_FAIL_REPAIR', 'SCANNED', 'RESCAN')
+            OR bal.notes IS NOT NULL
+            OR bal.action_category = 'STATION_SCAN'
+          )
+      )
+      UNION ALL
+      (
+        SELECT 
+          p.id::text as id,
+          'QUALITY_NOTE'::text as event_type,
+          p.updated_at as timestamp,
+          s.station_number::integer as station_number,
+          s.name::text as station_name,
+          NULL::boolean as success,
+          p.quality_notes::text as notes,
+          NULL::text as error_message,
+          p.quality_notes::text as quality_notes
+        FROM panels p
+        LEFT JOIN stations s ON p.current_station_id = s.id
+        WHERE p.id = $1
+          AND p.quality_notes IS NOT NULL
+          AND p.quality_notes != ''
+      )
+      ORDER BY timestamp DESC NULLS LAST
+      LIMIT 50
+    `;
+
+    let historyResult;
+    try {
+      historyResult = await db.query(historyQuery, [panelId, barcode]);
+    } catch (queryError) {
+      logger.error('SQL query failed for panel history', {
+        error: queryError.message,
+        barcode,
+        panelId,
+        stack: queryError.stack,
+        query: historyQuery.substring(0, 200) + '...'
+      });
+      throw queryError;
+    }
+    
+    // Filter out rows where all relevant fields are null
+    const filteredHistory = historyResult.rows.filter(row => 
+      row.success === false || 
+      row.notes || 
+      row.quality_notes ||
+      row.error_message
+    );
+    
+    logger.debug('History query results', { 
+      totalRows: historyResult.rows.length, 
+      filteredRows: filteredHistory.length,
+      barcode,
+      sampleRows: historyResult.rows.slice(0, 3).map(r => ({
+        event_type: r.event_type,
+        success: r.success,
+        has_notes: !!r.notes,
+        has_error: !!r.error_message,
+        has_quality_notes: !!r.quality_notes
+      }))
+    });
+    
+    console.log('[PANEL HISTORY] Query results:', {
+      totalRows: historyResult.rows.length,
+      filteredRows: filteredHistory.length,
+      barcode,
+      firstFewRows: historyResult.rows.slice(0, 3)
+    });
+    
+    // Check if there's any relevant history
+    const hasRelevantHistory = filteredHistory.length > 0;
+    
+    console.log('[PANEL HISTORY] hasRelevantHistory:', hasRelevantHistory, 'filteredCount:', filteredHistory.length);
+
+    const response = {
+      success: true,
+      data: {
+        barcode,
+        panelId: String(panelId),
+        hasRelevantHistory,
+        history: filteredHistory.map(row => ({
+          id: String(row.id || ''),
+          eventType: row.event_type || 'UNKNOWN',
+          timestamp: row.timestamp ? new Date(row.timestamp).toISOString() : null,
+          stationNumber: row.station_number,
+          stationName: row.station_name || null,
+          success: row.success,
+          notes: row.notes || row.quality_notes || null,
+          errorMessage: row.error_message || row.notes || null,
+          qualityNotes: row.quality_notes || null
+        }))
+      }
+    };
+
+    logger.info('Panel history fetched successfully', { 
+      barcode, 
+      historyCount: filteredHistory.length,
+      hasRelevantHistory 
+    });
+
+    return res.json(response);
+  } catch (error) {
+    logger.error('Failed to fetch panel history', {
+      error: error.message,
+      barcode,
+      stationId,
+      stack: error.stack,
+      details: error.details,
+      code: error.code
+    });
+    console.error('[PANEL HISTORY] Error details:', {
+      message: error.message,
+      code: error.code,
+      stack: error.stack,
+      barcode,
+      stationId
+    });
+    
+    // Return a more detailed error response
+    const errorResponse = {
+      success: false,
+      error: 'Failed to fetch panel history',
+      code: 'HISTORY_FETCH_ERROR',
+      message: error.message
+    };
+    
+    if (process.env.NODE_ENV === 'development') {
+      errorResponse.details = error.message;
+      errorResponse.stack = error.stack;
+    }
+    
+    return res.status(500).json(errorResponse);
   }
 }));
 

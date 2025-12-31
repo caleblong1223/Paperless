@@ -23,9 +23,11 @@ import { StationThemeProvider } from '../contexts/StationThemeContext';
 import { useAnalytics } from '../hooks/useAnalytics';
 import BarcodeDisplay from './ui/BarcodeDisplay';
 import { offlineInspectionService } from '../services/offlineInspectionService';
+import PanelHistoryModal from './barcode/PanelHistoryModal';
+import { ClockIcon } from '@heroicons/react/24/outline';
 
-// Debug logging - disabled in production
-const DEBUG = import.meta.env.DEV && false; // Set to true to enable debug logging
+// Debug logging - enabled for history debugging
+const DEBUG = import.meta.env.DEV || true; // Enable debug logging for history feature
 const debugLog = (...args: any[]) => { if (DEBUG) console.log(...args); };
 
 // Format panel type for display (e.g., "TYPE_60" -> "60 Cell", "60" -> "60 Cell")
@@ -148,6 +150,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [isLoading, setIsLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showHistoryPopup, setShowHistoryPopup] = useState(false);
+  const [panelHasRelevantHistory, setPanelHasRelevantHistory] = useState(false);
   const [workflowStatus, setWorkflowStatus] = useState<'idle' | 'scanning' | 'inspecting' | 'completed'>('idle');
   
   // Offline sync status
@@ -350,6 +354,73 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setCurrentPanel(panelInfo);
       setPanelWattage(''); // Clear previous wattage
       setWorkflowStatus('scanning');
+      
+      // Check for relevant panel history (failures, comments, repairs)
+      // Do this check AFTER setting currentPanel so the modal has the barcode
+      try {
+        const token = localStorage.getItem('auth_tokens');
+        const authTokens = token ? JSON.parse(token) : null;
+        const accessToken = authTokens?.accessToken || localStorage.getItem('token');
+        
+        debugLog('🔍 Checking panel history for:', barcode, 'at station:', currentStationId);
+        const historyResponse = await fetch(`/api/v1/stations/${currentStationId}/panel-history/${encodeURIComponent(barcode)}`, {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          }
+        });
+        
+        if (historyResponse.ok) {
+          const historyData = await historyResponse.json();
+          console.log('[HISTORY CHECK] Response:', {
+            success: historyData.success,
+            hasRelevantHistory: historyData.data?.hasRelevantHistory,
+            historyCount: historyData.data?.history?.length || 0,
+            history: historyData.data?.history
+          });
+          debugLog('📜 History check response:', {
+            success: historyData.success,
+            hasRelevantHistory: historyData.data?.hasRelevantHistory,
+            historyCount: historyData.data?.history?.length || 0,
+            fullData: historyData.data
+          });
+          
+          if (historyData.success && historyData.data?.hasRelevantHistory === true) {
+            console.log('[HISTORY CHECK] ✅ Panel has relevant history, showing popup');
+            debugLog('✅ Panel has relevant history, showing popup');
+            setPanelHasRelevantHistory(true);
+            // Use setTimeout to ensure currentPanel is set before showing modal
+            setTimeout(() => {
+              console.log('[HISTORY CHECK] Setting showHistoryPopup to true');
+              setShowHistoryPopup(true);
+              debugLog('📋 History popup state set to true');
+            }, 100);
+          } else {
+            console.log('[HISTORY CHECK] ℹ️ No relevant history found', {
+              success: historyData.success,
+              hasRelevantHistory: historyData.data?.hasRelevantHistory,
+              historyCount: historyData.data?.history?.length || 0
+            });
+            debugLog('ℹ️ No relevant history found', {
+              success: historyData.success,
+              hasRelevantHistory: historyData.data?.hasRelevantHistory,
+              historyCount: historyData.data?.history?.length || 0
+            });
+            setPanelHasRelevantHistory(false);
+          }
+        } else {
+          // Log non-OK responses but don't block
+          const errorData = await historyResponse.json().catch(() => ({}));
+          console.warn('Failed to check panel history:', historyResponse.status, errorData);
+          debugLog('❌ History check failed:', historyResponse.status, errorData);
+          setPanelHasRelevantHistory(false);
+        }
+      } catch (historyError: any) {
+        console.warn('Failed to check panel history:', historyError);
+        debugLog('❌ History check error:', historyError);
+        // Don't block the scan if history check fails
+        setPanelHasRelevantHistory(false);
+      }
       
       // Load workflow steps for this station type
       if (stationInfo) {
@@ -856,6 +927,14 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   return (
     <StationThemeProvider stationType={stationInfo?.type}>
     <div className={`space-y-6 ${className}`}>
+      {/* Panel History Modal */}
+      {currentPanel && (
+        <PanelHistoryModal
+          isOpen={showHistoryPopup}
+          barcode={currentPanel.barcode}
+          onClose={() => setShowHistoryPopup(false)}
+        />
+      )}
       {/* Live region for audio/visual feedback */}
       <div ref={liveRegionRef} aria-live="polite" aria-atomic="true" className="sr-only">
         {lastActionMessage}
@@ -904,7 +983,25 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       {currentPanel && (
         <div className="card">
           <div className="flex items-start justify-between mb-4">
-            <h3 className="text-lg font-medium text-gray-900">Current Panel</h3>
+            <div className="flex items-center gap-3">
+              <h3 className="text-lg font-medium text-gray-900">Current Panel</h3>
+              {/* View History Button */}
+              {currentStationId && (
+                <button
+                  onClick={() => setShowHistoryPopup(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors"
+                  title="View panel history"
+                >
+                  <ClockIcon className="h-4 w-4" />
+                  View History
+                  {panelHasRelevantHistory && (
+                    <span className="ml-1 px-1.5 py-0.5 text-xs font-bold text-red-700 bg-red-100 rounded-full">
+                      !
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
             {/* Barcode Display - Upper Right (Stations 1 and 4 only) */}
             {(currentStationId === 1 || currentStationId === 4) && currentPanel?.barcode && (
               <div className="flex-shrink-0 ml-4">

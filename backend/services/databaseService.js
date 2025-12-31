@@ -14,8 +14,11 @@ const logger = new ManufacturingLogger('DatabaseService');
 // Allowed event types for barcode history queries
 const ALLOWED_EVENT_TYPES = [
   'GENERATED',
+  'SCANNED',
+  'RESCAN',
   'INSPECTION_PASS',
   'INSPECTION_FAIL',
+  'INSPECTION_FAIL_REPAIR',
   'FINAL_VISUAL_INSPECTION',
   'PALLET_ASSIGN'
 ];
@@ -589,14 +592,14 @@ export class DatabaseService {
             -- Only set success for inspection events, NULL for scans
             CASE 
               WHEN bal.action IN ('INSPECTION_PASS') THEN true
-              WHEN bal.action IN ('INSPECTION_FAIL') THEN false
+              WHEN bal.action IN ('INSPECTION_FAIL', 'INSPECTION_FAIL_REPAIR') THEN false
               WHEN bal.action LIKE 'INSPECTION%' AND insp.overall_result = true THEN true
               WHEN bal.action LIKE 'INSPECTION%' AND insp.overall_result = false THEN false
               ELSE NULL 
             END as success,
             -- Only set error_message for failed inspections
             CASE 
-              WHEN bal.action = 'INSPECTION_FAIL' THEN COALESCE(bal.notes, insp.notes, 'Failed inspection')
+              WHEN bal.action IN ('INSPECTION_FAIL', 'INSPECTION_FAIL_REPAIR') THEN COALESCE(bal.notes, insp.notes, 'Failed inspection')
               WHEN bal.action LIKE 'INSPECTION%' AND insp.overall_result = false THEN COALESCE(bal.notes, insp.notes, 'Failed inspection')
               ELSE NULL
             END as error_message,

@@ -871,12 +871,33 @@ export class PalletGenerationService {
       };
       
     } catch (error) {
-      await client.query('ROLLBACK');
-      console.error('[PALLET SERVICE DEBUG] Error in createManualPallet:', error.message, error.stack);
+      await client.query('ROLLBACK').catch(() => {
+        // Ignore rollback errors
+      });
+      
+      // If it's already a PalletGenerationError, re-throw it
+      if (error instanceof PalletGenerationError) {
+        throw error;
+      }
+      
+      // Log the full error for debugging
+      console.error('[PALLET SERVICE DEBUG] Error in createManualPallet:', {
+        message: error.message,
+        stack: error.stack,
+        moId,
+        capacity: options.capacity,
+        quantity: options.quantity
+      });
+      
+      // Wrap other errors with more context
       throw new PalletGenerationError(
-        'Failed to create manual pallet',
+        `Failed to create manual pallet: ${error.message}`,
         'MANUAL_GENERATION_FAILED',
-        { moId, error: error.message }
+        { 
+          moId, 
+          originalError: error.message,
+          errorStack: process.env.NODE_ENV === 'development' ? error.stack : undefined
+        }
       );
     } finally {
       client.release();

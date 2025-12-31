@@ -428,11 +428,27 @@ class PalletController {
     } catch (error) {
       logger.error('Failed to create pallet via API', {
         error: error.message,
+        errorCode: error.code,
+        errorDetails: error.details,
         userId: req.user?.id,
         body: req.body,
         stack: error.stack
       });
 
+      // Handle PalletGenerationError specifically
+      if (error instanceof PalletGenerationError) {
+        const statusCode = error.code === 'MO_NOT_FOUND' ? 404 : 
+                          error.code === 'PALLET_NUMBER_GENERATION_FAILED' ? 500 : 400;
+        return res.status(statusCode).json({
+          success: false,
+          message: error.message || 'Failed to create pallet',
+          code: error.code,
+          details: error.details,
+          error: process.env.NODE_ENV === 'development' ? error.stack : undefined
+        });
+      }
+
+      // Handle other errors
       const statusCode = error.message && error.message.includes('not found') ? 404 : 500;
       res.status(statusCode).json({
         success: false,

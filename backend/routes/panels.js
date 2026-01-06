@@ -579,4 +579,148 @@ router.get('/final-visual/audit/:barcode', asyncHandler(async (req, res) => {
   }
 }));
 
+/**
+ * @route   POST /api/v1/panels/:panelId/route-to-investigation
+ * @desc    Route panel to rework dashboard for investigation (from pallet manager)
+ * @access  Private (All roles)
+ * @param   panelId - Panel UUID
+ * @body    { notes: string, failureType: string, jboxOption: string, gridLocation?: string, failureChecklist: string[] }
+ */
+router.post('/:panelId/route-to-investigation', asyncHandler(async (req, res) => {
+  const { panelId } = req.params;
+  const { notes, failureType, jboxOption, gridLocation, failureChecklist } = req.body;
+  
+  try {
+    // Get panel details
+    const panelQuery = `
+      SELECT id, barcode, panel_type, status, mo_id, line_assignment, current_station_id
+      FROM panels
+      WHERE id = $1
+    `;
+    const panelResult = await databaseManager.query(panelQuery, [panelId]);
+    
+    if (panelResult.rows.length === 0) {
+      return res.status(404).json(errorResponse(
+        'Panel not found',
+        'PANEL_NOT_FOUND',
+        { panelId }
+      ));
+    }
+    
+    const panel = panelResult.rows[0];
+    
+    // Get Station 4 ID (final inspection station) for failure station
+    const stationQuery = `
+      SELECT id FROM stations 
+      WHERE station_number = 4 AND line = $1 
+      LIMIT 1
+    `;
+    const lineAssignment = panel.line_assignment || 'LINE_1';
+    const stationResult = await databaseManager.query(stationQuery, [lineAssignment]);
+    
+    if (stationResult.rows.length === 0) {
+      return res.status(404).json(errorResponse(
+        'Station 4 not found for line',
+        'STATION_NOT_FOUND',
+        { line: lineAssignment }
+      ));
+    }
+    
+    const failureStationId = stationResult.rows[0].id;
+    
+    // Build failure reasons from checklist
+    const failureReasons = failureChecklist && failureChecklist.length > 0
+      ? failureChecklist.map(item => ({
+          code: item.toUpperCase().replace(/\s+/g, '_').replace(/[^A-Z0-9_]/g, ''),
+          description: item,
+          category: 'COSMETIC',
+          severity: 'MINOR'
+        }))
+      : [{
+          code: 'INVESTIGATION_REQUIRED',
+          description: 'Panel requires investigation',
+          category: 'COSMETIC',
+          severity: 'MINOR'
+        }];
+    
+    // Build failed criteria array
+    const failedCriteria = failureChecklist && failureChecklist.length > 0
+      ? failureChecklist.map(item => ({
+          id: `common_fail_${item.toLowerCase().replace(/\s+/g, '_')}`,
+          name: item,
+          description: item,
+          category: 'COSMETIC',
+          severity: 'MINOR'
+        }))
+      : [];
+    
+    // Import workflow routing service
+    const workflowRoutingServiceModule = await import('../services/workflowRoutingService.js');
+    const workflowRoutingService = workflowRoutingServiceModule.default || workflowRoutingServiceModule.workflowRoutingService;
+    
+    // Build inspection data
+    const inspectionData = {
+      notes: notes || 'Panel sent to investigation from pallet manager',
+      failureReasons,
+      criteria: {},
+      failedCriteria,
+      overallResult: false
+    };
+    
+    // Route to rework queue (will appear in admin dashboard)
+    await workflowRoutingService.routeToRework(
+      panelId,
+      failureStationId,
+      inspectionData
+    );
+    
+    // Update rework_queue entry to set status for investigation (appears in admin dashboard)
+    // Admin dashboard shows entries where supervisor_decision is null
+    const updateQuery = `
+      UPDATE rework_queue
+      SET status = 'QUEUED',
+          supervisor_decision = NULL,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE panel_id = $1
+        AND id = (
+          SELECT id FROM rework_queue 
+          WHERE panel_id = $1 
+          ORDER BY queued_at DESC 
+          LIMIT 1
+        )
+      RETURNING id, status
+    `;
+    await databaseManager.query(updateQuery, [panelId]);
+    
+    logger.info('Panel routed to investigation dashboard', {
+      panelId,
+      barcode: panel.barcode,
+      failureStationId,
+      failureReasonsCount: failureReasons.length,
+      userId: req.user?.id || null
+    });
+    
+    res.json(successResponse({
+      panelId,
+      barcode: panel.barcode,
+      routed: true,
+      message: 'Panel routed to investigation dashboard'
+    }, 'Panel successfully routed to investigation'));
+    
+  } catch (error) {
+    logger.error('Failed to route panel to investigation', {
+      panelId,
+      error: error.message,
+      errorStack: error.stack,
+      userId: req.user?.id || null
+    });
+    
+    return res.status(500).json(errorResponse(
+      'Failed to route panel to investigation',
+      'ROUTE_TO_INVESTIGATION_FAILED',
+      { panelId, error: error.message }
+    ));
+  }
+}));
+
 export default router;

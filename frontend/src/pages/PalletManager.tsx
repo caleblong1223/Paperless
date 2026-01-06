@@ -15,7 +15,8 @@ import {
   CheckCircleIcon,
   XMarkIcon,
   TrashIcon,
-  RectangleStackIcon
+  RectangleStackIcon,
+  ClockIcon
 } from '@heroicons/react/24/outline';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -25,6 +26,7 @@ import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 import { useAuth } from '../contexts/AuthContext';
 import BarcodeScanner from '../components/BarcodeScanner';
 import { apiClient } from '../services/apiClient';
+import PanelHistoryModal from '../components/barcode/PanelHistoryModal';
 
 // Helper to get access token from localStorage
 const getAccessToken = () => {
@@ -78,6 +80,8 @@ export default function PalletManager() {
   const [scanError, setScanError] = useState<string | null>(null);
   const [showFinalInspection, setShowFinalInspection] = useState(false);
   const [showRescanConfirm, setShowRescanConfirm] = useState(false);
+  const [showHistoryPopup, setShowHistoryPopup] = useState(false);
+  const [panelHasRelevantHistory, setPanelHasRelevantHistory] = useState(false);
   const [rescanInfo, setRescanInfo] = useState<{
     panel: { id: string; barcode: string };
     previousGrade: 'A'|'B'|'F'|'INVESTIGATE'|null;
@@ -92,6 +96,31 @@ export default function PalletManager() {
   const [previousGrade, setPreviousGrade] = useState<'A'|'B'|'F'|'INVESTIGATE'|null>(null);
   const [finalNotes, setFinalNotes] = useState('');
   const [selectedReasons, setSelectedReasons] = useState<string[]>([]); // Kept for backward compatibility, but not used
+  const [selectedCommonFailChecklist, setSelectedCommonFailChecklist] = useState<Set<string>>(new Set());
+  const [failureType, setFailureType] = useState<string>(''); // 'investigate_framed', 'investigate_unframed'
+  const [jboxOption, setJboxOption] = useState<string>(''); // 'jboxed', 'not_jboxed'
+  const [gridLocation, setGridLocation] = useState<string>('');
+  
+  // Common failure checklist - same as Station 4
+  const COMMON_FAIL_CHECKLIST = [
+    'String crossing string',
+    'Strings misaligned (judgement call)',
+    'Cells touching',
+    'Cell on Cell',
+    'Insulation not isolating busbars',
+    'String/ribbon not welded to busbars',
+    'Metal debris',
+    'Other debris (ex, tabber belt or glove)',
+    'Crack or chip',
+    'Chip bridging cells',
+    'Scratch',
+    'Testing failures (EL/HiPOT/Sim)',
+    'Broken panel',
+    'Bubbles',
+    'Busbars touching cells',
+    'Frame or Jbox rework',
+    'Other'
+  ];
   
   // Completed pallets state
   const [completedPallets, setCompletedPallets] = useState<any[]>([]);
@@ -560,6 +589,41 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       setFinalGrade(null);
       setFinalNotes('');
       setSelectedReasons([]);
+      
+      // Check for relevant panel history (failures, repairs)
+      try {
+        const historyResponse = await fetch(`/api/v1/barcode/history/${encodeURIComponent(barcode)}`, {
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          }
+        });
+        
+        if (historyResponse.ok) {
+          const historyData = await historyResponse.json();
+          const history = Array.isArray(historyData.data) ? historyData.data : historyData.data?.history || [];
+          
+          // Check if panel has any failures or repairs
+          const hasRelevantHistory = history.some((event: any) => {
+            const eventType = event.eventType || event.event_type || '';
+            const success = event.success;
+            return (
+              eventType.includes('FAIL') ||
+              eventType.includes('REPAIR') ||
+              success === false ||
+              (event.errorMessage || event.error_message)
+            );
+          });
+          
+          setPanelHasRelevantHistory(hasRelevantHistory);
+        } else {
+          setPanelHasRelevantHistory(false);
+        }
+      } catch (historyError) {
+        console.warn('Failed to check panel history:', historyError);
+        setPanelHasRelevantHistory(false);
+      }
+      
       setShowFinalInspection(true);
     } catch (error: any) {
       console.error('Failed to add panel to pallet:', error);
@@ -1713,6 +1777,43 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                     setFinalNotes(rescanInfo.previousNotes);
                     setSelectedReasons([]); // No longer using reasons
                     setShowRescanConfirm(false);
+                    
+                    // Check for relevant panel history (failures, repairs) before opening inspection
+                    const panelBarcode = rescanInfo.panel.barcode;
+                    try {
+                      const token = getAccessToken();
+                      const historyResponse = await fetch(`/api/v1/barcode/history/${encodeURIComponent(panelBarcode)}`, {
+                        headers: {
+                          'Authorization': `Bearer ${token}`,
+                          'Content-Type': 'application/json'
+                        }
+                      });
+                      
+                      if (historyResponse.ok) {
+                        const historyData = await historyResponse.json();
+                        const history = Array.isArray(historyData.data) ? historyData.data : historyData.data?.history || [];
+                        
+                        // Check if panel has any failures or repairs
+                        const hasRelevantHistory = history.some((event: any) => {
+                          const eventType = event.eventType || event.event_type || '';
+                          const success = event.success;
+                          return (
+                            eventType.includes('FAIL') ||
+                            eventType.includes('REPAIR') ||
+                            success === false ||
+                            (event.errorMessage || event.error_message)
+                          );
+                        });
+                        
+                        setPanelHasRelevantHistory(hasRelevantHistory);
+                      } else {
+                        setPanelHasRelevantHistory(false);
+                      }
+                    } catch (historyError) {
+                      console.warn('Failed to check panel history:', historyError);
+                      setPanelHasRelevantHistory(false);
+                    }
+                    
                     setShowFinalInspection(true);
                     setRescanInfo(null);
                   } catch (error: any) {
@@ -1736,17 +1837,41 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       {/* Final Visual Inspection / Grading Modal */}
       <Modal
         isOpen={showFinalInspection}
-        onClose={() => setShowFinalInspection(false)}
+        onClose={() => {
+          setShowFinalInspection(false);
+          setSelectedCommonFailChecklist(new Set());
+          setFailureType('investigate_framed'); // Default value
+          setJboxOption('jboxed'); // Default value
+          setGridLocation('');
+          setPanelHasRelevantHistory(false); // Reset history indicator
+        }}
         title="Final Visual Inspection & Grading"
-        size="md"
+        size={finalGrade === 'INVESTIGATE' ? 'xl' : 'md'}
       >
         {finalPanel ? (
           <div className="space-y-5">
             <div className="p-3 bg-blue-50 border border-blue-200 rounded">
-              <p className="text-sm text-blue-900">
-                Panel <span className="font-mono font-semibold">{finalPanel.barcode}</span>
-              </p>
-              <p className="text-xs text-blue-800">Verify panel ID and labeling match the unit in hand.</p>
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-blue-900">
+                    Panel <span className="font-mono font-semibold">{finalPanel.barcode}</span>
+                  </p>
+                  <p className="text-xs text-blue-800">Verify panel ID and labeling match the unit in hand.</p>
+                </div>
+                <button
+                  onClick={() => setShowHistoryPopup(true)}
+                  className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 bg-blue-100 hover:bg-blue-200 border border-blue-300 rounded transition-colors"
+                  title="View panel history"
+                >
+                  <ClockIcon className="h-3.5 w-3.5" />
+                  History
+                  {panelHasRelevantHistory && (
+                    <span className="ml-1 px-1 py-0.5 text-xs font-bold text-red-700 bg-red-100 rounded-full">
+                      !
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -1772,22 +1897,78 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                   <span>A — Acceptable</span>
                 </label>
                 <label className="inline-flex items-center gap-2 text-sm">
-                  <input type="radio" name="final-grade" value="INVESTIGATE" checked={finalGrade==='INVESTIGATE'} onChange={() => { setFinalGrade('INVESTIGATE'); setSelectedReasons([]); }} />
+                  <input 
+                    type="radio" 
+                    name="final-grade" 
+                    value="INVESTIGATE" 
+                    checked={finalGrade==='INVESTIGATE'} 
+                    onChange={() => { 
+                      setFinalGrade('INVESTIGATE'); 
+                      setSelectedReasons([]);
+                      // Reset failure fields when switching to INVESTIGATE
+                      // Default values: investigate_framed and jboxed (implied)
+                      setFailureType('investigate_framed');
+                      setJboxOption('jboxed');
+                      setGridLocation('');
+                      setSelectedCommonFailChecklist(new Set());
+                    }} 
+                  />
                   <span>Send to be Investigated</span>
                 </label>
               </div>
             </div>
 
             {finalGrade==='INVESTIGATE' && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Notes (Optional)</label>
-                <textarea
-                  value={finalNotes}
-                  onChange={(e)=>setFinalNotes(e.target.value)}
-                  rows={4}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="Optional notes about why this panel needs investigation"
-                />
+              <div className="space-y-4">
+                {/* Checkbox Options */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 mb-2">Failure Details (Select all that apply)</label>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 border border-gray-200 rounded-lg p-3 bg-gray-50">
+                    {COMMON_FAIL_CHECKLIST.map(item => (
+                      <label key={item} className="flex items-start space-x-2 cursor-pointer p-1.5 rounded hover:bg-white transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={selectedCommonFailChecklist.has(item)}
+                          onChange={(e) => {
+                            const newSet = new Set(selectedCommonFailChecklist);
+                            if (e.target.checked) {
+                              newSet.add(item);
+                            } else {
+                              newSet.delete(item);
+                            }
+                            setSelectedCommonFailChecklist(newSet);
+                          }}
+                          className="mt-0.5 h-4 w-4 text-yellow-600 border-gray-300 rounded focus:ring-yellow-500"
+                        />
+                        <span className="text-sm text-gray-700">{item}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Grid Location (Optional) */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 mb-1">Grid Location (if applicable)</label>
+                  <input
+                    type="text"
+                    value={gridLocation}
+                    onChange={(e) => setGridLocation(e.target.value)}
+                    className="w-full rounded border border-gray-300 p-2 text-sm"
+                    placeholder="Enter grid location"
+                  />
+                </div>
+
+                {/* Notes (Optional) */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 mb-1">Notes (optional)</label>
+                  <textarea
+                    value={finalNotes}
+                    onChange={(e)=>setFinalNotes(e.target.value)}
+                    rows={3}
+                    className="w-full rounded border border-gray-300 p-2 text-sm"
+                    placeholder="Add additional notes..."
+                  />
+                </div>
               </div>
             )}
 
@@ -1893,9 +2074,56 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                       );
                       await loadPalletInfo();
                     } else if (finalGrade === 'INVESTIGATE') {
-                      // Send to be Investigated: do not add to pallet, send to investigation workflow
+                      // Send to be Investigated: do not add to pallet, send to investigation workflow (rework dashboard)
                       // Panel was already removed above if it was on a pallet
                       // Audit has already been logged above with grade 'I'
+                      
+                      // Default values: investigate_framed and jboxed (implied for pallet manager)
+                      const defaultFailureType = 'investigate_framed';
+                      const defaultJboxOption = 'jboxed';
+                      
+                      // Build structured notes with failure details
+                      const notesParts = [];
+                      notesParts.push(`Failure Type: Investigate Framed`);
+                      notesParts.push(`JBOX: Jboxed`);
+                      if (gridLocation) {
+                        notesParts.push(`Grid Location: ${gridLocation}`);
+                      }
+                      if (selectedCommonFailChecklist.size > 0) {
+                        notesParts.push(`Failure Details: ${Array.from(selectedCommonFailChecklist).join(', ')}`);
+                      }
+                      if (finalNotes?.trim()) {
+                        notesParts.push(`Notes: ${finalNotes.trim()}`);
+                      }
+                      const structuredNotes = notesParts.join('\n');
+                      
+                      // Route panel to rework dashboard for investigation
+                      try {
+                        const routeResponse = await fetch(`/api/v1/panels/${finalPanel.id}/route-to-investigation`, {
+                          method: 'POST',
+                          headers: {
+                            'Authorization': `Bearer ${token}`,
+                            'Content-Type': 'application/json'
+                          },
+                          body: JSON.stringify({
+                            notes: structuredNotes,
+                            failureType: defaultFailureType,
+                            jboxOption: defaultJboxOption,
+                            gridLocation,
+                            failureChecklist: Array.from(selectedCommonFailChecklist)
+                          })
+                        });
+                        
+                        if (!routeResponse.ok) {
+                          const errorData = await routeResponse.json().catch(() => ({}));
+                          console.warn('Failed to route panel to investigation:', errorData);
+                          // Don't throw - still show success message as audit was logged
+                        }
+                      } catch (routeErr) {
+                        console.warn('Error routing panel to investigation:', routeErr);
+                        // Don't throw - still show success message as audit was logged
+                      }
+                      
                       setLastPalletAction(wasOnPallet
                         ? `ℹ️ Panel ${finalPanel.barcode} sent to investigation${previousGrade ? ` (was ${previousGrade})` : ''} and removed from pallet`
                         : `ℹ️ Panel ${finalPanel.barcode} sent to investigation workflow`
@@ -1919,6 +2147,15 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
           </div>
         )}
       </Modal>
+
+      {/* Panel History Modal */}
+      {finalPanel && (
+        <PanelHistoryModal
+          isOpen={showHistoryPopup}
+          barcode={finalPanel.barcode}
+          onClose={() => setShowHistoryPopup(false)}
+        />
+      )}
 
       {/* Pallet Full - Create New Pallet Prompt */}
       <Modal

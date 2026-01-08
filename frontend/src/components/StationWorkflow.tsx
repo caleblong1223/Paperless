@@ -648,7 +648,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           notesParts.push(`Grid Location: ${gridLocation}`);
         }
         
-        // Add selected checklist items
+        // Add selected checklist items - CRITICAL: Always include repair details for Station 1
         if (selectedCommonFailChecklist.size > 0) {
           const detailsLabel = currentStationId === 1 ? 'Repair Details' : 'Failure Details';
           notesParts.push(`${detailsLabel}: ${Array.from(selectedCommonFailChecklist).join(', ')}`);
@@ -659,8 +659,24 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           notesParts.push(`Notes: ${inspectionNotes.trim()}`);
         }
         
+        // For Station 1 repairs, ensure repair details are always included in notes
+        // If no checklist items selected but it's Station 1 FAIL, still include a note
+        if (currentStationId === 1 && selectedCommonFailChecklist.size === 0 && notesParts.length === 0) {
+          notesParts.push('Repair Details: (No specific details provided)');
+        }
+        
         // Combine all parts or use default
-        notesToSubmit = notesParts.length > 0 ? notesParts.join('\n') : 'Panel failed';
+        notesToSubmit = notesParts.length > 0 ? notesParts.join('\n') : (currentStationId === 1 ? 'Panel marked for repair at Station 1' : 'Panel failed');
+        
+        // Debug log to verify notes are being built correctly
+        debugLog('[SUBMIT] Notes built for Station 1 repair:', {
+          stationId: currentStationId,
+          notesToSubmit,
+          checklistSize: selectedCommonFailChecklist.size,
+          checklistItems: Array.from(selectedCommonFailChecklist),
+          gridLocation,
+          inspectionNotes
+        });
       } else {
         notesToSubmit = inspectionNotes?.trim() || undefined;
       }
@@ -1332,7 +1348,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             }}
             onError={(msg) => handleScanError(msg)}
             allowBatch={true}
-            stationId={currentStationId}
+            stationId={currentStationId ?? undefined}
           />
         </div>
       )}

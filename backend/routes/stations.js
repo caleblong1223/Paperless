@@ -1901,10 +1901,22 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         }
       } else if (result === 'FAIL' && numericId === 1) {
         // Station 1 repair flow: Keep panel at Station 1 for repair (doesn't go to rework dashboard)
+        // Ensure notes always include repair details - use notes if provided, otherwise use default
+        const repairNotes = (notes && notes.trim()) ? notes.trim() : 'Panel marked for repair at Station 1';
+        
+        console.log('[STATION 1 REPAIR] Processing repair with notes:', {
+          panelId,
+          stationId: numericStationId,
+          notesProvided: !!notes,
+          notesLength: notes ? notes.length : 0,
+          notesContent: notes,
+          finalNotes: repairNotes
+        });
+        
         try {
           await db.query(
             'UPDATE panels SET status = $1, current_station_id = $2, quality_notes = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4',
-            ['FAILED', numericStationId, notes || 'Panel marked for repair at Station 1', panelId]
+            ['FAILED', numericStationId, repairNotes, panelId]
           );
           
           // Record repair event in history tables (barcode_events preferred)
@@ -1918,15 +1930,17 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
                 await db.query(
                   `INSERT INTO barcode_events (barcode, event_type, station_id, success, error_message, timestamp, mo_id, event_data)
                    VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6, $7)`,
-                  [panelBarcode, 'INSPECTION_FAIL_REPAIR', numericStationId, false, notes || 'Panel marked for repair at Station 1', panelMoId, null]
+                  [panelBarcode, 'INSPECTION_FAIL_REPAIR', numericStationId, false, repairNotes, panelMoId, null]
                 );
+                console.log('[STATION 1 REPAIR] ✅ History recorded in barcode_events with notes:', repairNotes);
               } catch (e1) {
                 // Fallback to barcode_audit_log with correct column names
                 await db.query(
                   `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, notes, performed_at)
                    VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)`,
-                  [panelBarcode, 'INSPECTION_FAIL_REPAIR', 'STATION_SCAN', numericStationId, panelMoId, notes || 'Panel marked for repair at Station 1']
+                  [panelBarcode, 'INSPECTION_FAIL_REPAIR', 'STATION_SCAN', numericStationId, panelMoId, repairNotes]
                 );
+                console.log('[STATION 1 REPAIR] ✅ History recorded in barcode_audit_log with notes:', repairNotes);
               }
             }
           } catch (auditErr) {
@@ -1934,7 +1948,8 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
             logger.warn('Failed to record barcode history for Station 1 repair', {
               error: auditErr.message,
               panelId,
-              stationId: numericStationId
+              stationId: numericStationId,
+              notes: repairNotes
             });
           }
           

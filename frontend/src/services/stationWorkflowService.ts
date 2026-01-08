@@ -253,12 +253,12 @@ export class StationWorkflowService {
   /**
    * Process barcode scan at a specific station
    */
-  async processBarcodeScan(stationId: number, barcode: string): Promise<PanelInfo> {
+  async processBarcodeScan(stationId: number, barcode: string, line?: 'LINE_1' | 'LINE_2'): Promise<PanelInfo> {
     try {
       return await this.request<PanelInfo>(`${this.baseUrl}/api/v1/stations/${stationId}/scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ barcode, timestamp: new Date().toISOString() }),
+        body: JSON.stringify({ barcode, timestamp: new Date().toISOString(), line }),
       });
     } catch (error) {
       if (error instanceof StationWorkflowError) {
@@ -284,7 +284,8 @@ export class StationWorkflowService {
     result: 'PASS' | 'FAIL' = 'PASS',
     notes?: string,
     panelBarcode?: string,
-    wattage?: number
+    wattage?: number,
+    line?: 'LINE_1' | 'LINE_2'
   ): Promise<{ success: boolean; nextStep?: WorkflowStep; queued?: boolean }> {
     try {
       // Use offline-aware inspection service
@@ -295,7 +296,8 @@ export class StationWorkflowService {
         result,
         results,
         notes,
-        wattage
+        wattage,
+        line
       );
 
       if (submitResult.queued) {

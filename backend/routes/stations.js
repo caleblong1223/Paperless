@@ -354,9 +354,23 @@ router.get('/:id/criteria', asyncHandler(async (req, res) => {
  */
 router.post('/:id/scan', asyncHandler(async (req, res) => {
   const stationId = String(req.params.id).trim();
-  const { barcode } = req.body || {};
+  const { barcode, line } = req.body || {};
   if (!barcode) {
     return res.status(400).json({ success: false, error: 'Missing barcode', code: 'MISSING_BARCODE' });
+  }
+  
+  // Validate line selection if provided (only for stations 1-4)
+  const numericId = parseInt(stationId);
+  let inspectorLineSelection = null;
+  if (numericId >= 1 && numericId <= 4 && line) {
+    if (line !== 'LINE_1' && line !== 'LINE_2') {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Invalid line selection. Must be LINE_1 or LINE_2', 
+        code: 'INVALID_LINE' 
+      });
+    }
+    inspectorLineSelection = line;
   }
 
   // Normalize barcode (trim whitespace, uppercase for consistency)
@@ -364,7 +378,6 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
 
   // Get station configuration
   let station = null;
-  const numericId = parseInt(stationId);
   if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
     station = stationConfigService.getStationById(`STATION_${numericId}_LINE_1`);
   } else {
@@ -550,9 +563,11 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     
     if (existingPanel) {
       // Panel exists - check if it's been scanned at this station before
+      // Use inspector's line selection if provided, otherwise default to LINE_1
+      const lineForStation = inspectorLineSelection || 'LINE_1';
       const numericStationIdResult = await db.query(
         'SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1',
-        [numericId, 'LINE_1']
+        [numericId, lineForStation]
       );
       
       if (numericStationIdResult.rows.length > 0) {
@@ -572,56 +587,57 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
         const previousInspection = wasAlreadyInspected ? existingInspectionResult.rows[0] : null;
         
         // VALIDATION: Check if panel was inspected at previous station (for Stations 2-4)
+        // Check for inspection at previous station on ANY line (panels can move between lines)
         if (numericId > 1) {
           const previousStationNumber = numericId - 1;
-          const previousStationQuery = `
-            SELECT id FROM stations 
-            WHERE station_number = $1 AND line = $2 
+          
+          // First, try to find what line the previous station inspection was done on
+          // by checking the most recent inspection at the previous station
+          const previousStationInspectionQuery = `
+            SELECT i.id, i.overall_result, i.inspection_completed_at, i.inspector_line_selection, s.line
+            FROM inspections i
+            JOIN stations s ON i.station_id = s.id
+            WHERE i.panel_id = $1 AND s.station_number = $2
+            ORDER BY i.inspection_completed_at DESC
             LIMIT 1
           `;
-          const previousStationResult = await db.query(previousStationQuery, [previousStationNumber, 'LINE_1']);
+          const previousStationInspectionResult = await db.query(previousStationInspectionQuery, [existingPanel.id, previousStationNumber]);
           
-          if (previousStationResult.rows.length > 0) {
-            const previousStationId = previousStationResult.rows[0].id;
-            
-            // Check if panel was inspected at previous station
-            const previousStationInspectionQuery = `
-              SELECT id, overall_result, inspection_completed_at
-              FROM inspections
-              WHERE panel_id = $1 AND station_id = $2
-              LIMIT 1
-            `;
-            const previousStationInspectionResult = await db.query(previousStationInspectionQuery, [existingPanel.id, previousStationId]);
-            
-            if (previousStationInspectionResult.rows.length === 0) {
-              // Fallback: check barcode history tables for a PASS at the previous station
-              let hasHistoryPass = false;
+          if (previousStationInspectionResult.rows.length === 0) {
+            // No inspection found at previous station - check barcode history tables
+            let hasHistoryPass = false;
+            try {
+              // Check both lines for previous station inspection
+              const histPass = await db.query(
+                `SELECT 1 FROM barcode_events be
+                 JOIN stations s ON be.station_id = s.id
+                 WHERE UPPER(TRIM(be.barcode)) = $1 
+                   AND s.station_number = $2
+                   AND be.success = true 
+                   AND be.event_type IN ('INSPECTION_PASS','INSPECTION') 
+                 LIMIT 1`,
+                [normalizedBarcode, previousStationNumber]
+              );
+              hasHistoryPass = histPass.rows.length > 0;
+            } catch (e1) {
+              // Try audit log
               try {
-                const histPass = await db.query(
-                  `SELECT 1 FROM barcode_events 
-                   WHERE UPPER(TRIM(barcode)) = $1 AND station_id = $2 
-                   AND success = true AND event_type IN ('INSPECTION_PASS','INSPECTION') 
+                const histPass2 = await db.query(
+                  `SELECT 1 FROM barcode_audit_log bal
+                   JOIN stations s ON bal.station_id = s.id
+                   WHERE UPPER(TRIM(bal.barcode)) = $1 
+                     AND s.station_number = $2
+                     AND bal.action IN ('INSPECTION_PASS', 'INSPECTION')
                    LIMIT 1`,
-                  [normalizedBarcode, previousStationId]
+                  [normalizedBarcode, previousStationNumber]
                 );
-                hasHistoryPass = histPass.rows.length > 0;
-              } catch (e1) {
-                // Try audit log
-                try {
-                  const histPass2 = await db.query(
-                    `SELECT 1 FROM barcode_audit_log 
-                     WHERE UPPER(TRIM(barcode)) = $1 AND station_id = $2 
-                     AND success = true AND event_type IN ('INSPECTION','INSPECTION_PASS') 
-                     LIMIT 1`,
-                    [normalizedBarcode, previousStationId]
-                  );
-                  hasHistoryPass = histPass2.rows.length > 0;
-                } catch (e2) {
-                  hasHistoryPass = false;
-                }
+                hasHistoryPass = histPass2.rows.length > 0;
+              } catch (e2) {
+                hasHistoryPass = false;
               }
+            }
 
-              if (!hasHistoryPass) {
+            if (!hasHistoryPass) {
               // Panel was NOT inspected at previous station
               logger.warn('Panel scanned at station without previous station inspection', {
                 panelId: existingPanel.id,
@@ -641,17 +657,31 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
                   message: `This panel must be inspected at Station ${previousStationNumber} before proceeding to Station ${numericId}.`
                 }
               });
-              }
             }
-            
-            // If we get here, panel was inspected at previous station - proceed normally
-            logger.info('Panel has valid inspection from previous station', {
-              panelId: existingPanel.id,
-              barcode: normalizedBarcode,
-              currentStation: numericId,
-              previousStation: previousStationNumber
-            });
+          } else {
+            // Found inspection at previous station - verify it passed
+            const prevInspection = previousStationInspectionResult.rows[0];
+            if (!prevInspection.overall_result) {
+              return res.status(400).json({
+                success: false,
+                error: 'Panel failed inspection at previous station',
+                code: 'PREVIOUS_STATION_FAILED',
+                details: {
+                  currentStation: numericId,
+                  previousStation: previousStationNumber,
+                  message: `This panel failed inspection at Station ${previousStationNumber} and cannot proceed to Station ${numericId}.`
+                }
+              });
+            }
           }
+          
+          // If we get here, panel was inspected at previous station - proceed normally
+          logger.info('Panel has valid inspection from previous station', {
+            panelId: existingPanel.id,
+            barcode: normalizedBarcode,
+            currentStation: numericId,
+            previousStation: previousStationNumber
+          });
         }
         
         // Before updating panel, fix any MO constraint violations by temporarily disabling the constraint
@@ -855,25 +885,32 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
 
         // Record scan event in history tables (barcode_events if available, else barcode_audit_log)
         try {
+          // Use inspector's line selection if provided, otherwise use panel's line_assignment
+          const lineForStation = inspectorLineSelection || result.panel.line_assignment || 'LINE_1';
           const stationIdRow = await db.query(
             'SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1',
-            [Number(stationId) || 1, 'LINE_1']
+            [Number(stationId) || 1, lineForStation]
           );
           const dbStationId = stationIdRow.rows[0]?.id || null;
           const moId = result.panel.mo_id || null;
           const barcodeForHistory = result.panel.barcode || normalizedBarcode;
+          
+          // Include inspector line selection in event_data/metadata
+          const eventData = inspectorLineSelection ? JSON.stringify({ inspector_line_selection: inspectorLineSelection }) : null;
+          const metadata = inspectorLineSelection ? JSON.stringify({ inspector_line_selection: inspectorLineSelection }) : null;
+          
           try {
             await db.query(
               `INSERT INTO barcode_events (barcode, event_type, station_id, success, error_message, timestamp, mo_id, event_data)
                VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6, $7)`,
-              [barcodeForHistory, result.rescan ? 'RESCAN' : 'SCAN', dbStationId, true, null, moId, null]
+              [barcodeForHistory, result.rescan ? 'RESCAN' : 'SCAN', dbStationId, true, null, moId, eventData]
             );
           } catch (e1) {
             // Fallback to barcode_audit_log with correct column names
             await db.query(
-              `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, performed_at)
-               VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)`,
-              [barcodeForHistory, result.rescan ? 'RESCAN' : 'SCANNED', 'STATION_SCAN', dbStationId, moId]
+              `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, metadata, performed_at)
+               VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)`,
+              [barcodeForHistory, result.rescan ? 'RESCAN' : 'SCANNED', 'STATION_SCAN', dbStationId, moId, metadata]
             );
           }
         } catch (auditErr) {
@@ -925,7 +962,8 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
     );
 
     // Add panel to current station's queue
-    const line = panelData.lineNumber === 2 ? 'LINE_2' : 'LINE_1';
+    // Use inspector's line selection if provided, otherwise use panel's line_assignment
+    const line = inspectorLineSelection || (panelData.lineNumber === 2 ? 'LINE_2' : 'LINE_1');
     workflowRoutingService.routeToStation(
       panelData.id,
       station.id,
@@ -935,9 +973,10 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
 
     // Update panel status to IN_PROGRESS to reflect it's in the queue
     // Use numeric station ID from database, not the string station.id
+    // Use inspector's line selection if provided, otherwise use panel's line_assignment
     const stationIdRow = await db.query(
       'SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1',
-      [Number(stationId) || 1, line === 'LINE_2' ? 2 : 1]
+      [Number(stationId) || 1, line]
     );
     const numericStationDbId = stationIdRow.rows[0]?.id || null;
     
@@ -1108,13 +1147,26 @@ router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
  */
 router.post('/:id/inspect', asyncHandler(async (req, res) => {
   const stationId = String(req.params.id).trim();
-  const { panelId, result, criteria = {}, notes, wattage, vmp, imp, measurements } = req.body || {};
+  const { panelId, result, criteria = {}, notes, wattage, vmp, imp, measurements, line } = req.body || {};
   if (!panelId || !result) {
     return res.status(400).json({ success: false, error: 'Missing panelId or result', code: 'MISSING_FIELDS' });
   }
-
+  
   // Parse numericId early so it's available in catch blocks
   const numericId = parseInt(stationId);
+  
+  // Validate line selection if provided (only for stations 1-4)
+  let inspectorLineSelection = null;
+  if (numericId >= 1 && numericId <= 4 && line) {
+    if (line !== 'LINE_1' && line !== 'LINE_2') {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Invalid line selection. Must be LINE_1 or LINE_2', 
+        code: 'INVALID_LINE' 
+      });
+    }
+    inspectorLineSelection = line;
+  }
   
   // Progress in in-memory workflow state (optional - allow inspection even if workflow state is missing)
   const state = inMemoryWorkflows.get(stationId);
@@ -1218,8 +1270,9 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
     }
     
     if (station) {
-      const lineName = station?.line || station?.line_name || station?.lineId || 'LINE_1';
-      // Get numeric station ID from database
+      // Use inspector's line selection if provided, otherwise use station's default line
+      const lineName = inspectorLineSelection || station?.line || station?.line_name || station?.lineId || 'LINE_1';
+      // Get numeric station ID from database using the correct line
       const stationIdQuery = `
         SELECT id FROM stations 
         WHERE station_number = $1 AND line = $2
@@ -1499,8 +1552,8 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       const inspectionQuery = numericId === 4 || stationType === 'PERFORMANCE_FINAL' ? `
         INSERT INTO inspections (
           panel_id, station_id, inspector_id, overall_result, criteria_results, notes, next_station_id, inspection_completed_at,
-          wattage_pmax, requires_rework, failure_reason
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, $8, $9, $10)
+          wattage_pmax, requires_rework, failure_reason, inspector_line_selection
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, $8, $9, $10, $11)
         ON CONFLICT ON CONSTRAINT unique_panel_station_inspection
         DO UPDATE SET 
           inspector_id = EXCLUDED.inspector_id,
@@ -1511,13 +1564,14 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           inspection_completed_at = EXCLUDED.inspection_completed_at,
           wattage_pmax = COALESCE(EXCLUDED.wattage_pmax, inspections.wattage_pmax),
           requires_rework = EXCLUDED.requires_rework,
-          failure_reason = EXCLUDED.failure_reason
+          failure_reason = EXCLUDED.failure_reason,
+          inspector_line_selection = EXCLUDED.inspector_line_selection
         RETURNING id
       ` : `
         INSERT INTO inspections (
           panel_id, station_id, inspector_id, overall_result, criteria_results, notes, next_station_id, inspection_completed_at,
-          requires_rework, failure_reason
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, $8, $9)
+          requires_rework, failure_reason, inspector_line_selection
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, $8, $9, $10)
         ON CONFLICT ON CONSTRAINT unique_panel_station_inspection
         DO UPDATE SET 
           inspector_id = EXCLUDED.inspector_id,
@@ -1527,7 +1581,8 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           next_station_id = EXCLUDED.next_station_id,
           inspection_completed_at = EXCLUDED.inspection_completed_at,
           requires_rework = EXCLUDED.requires_rework,
-          failure_reason = EXCLUDED.failure_reason
+          failure_reason = EXCLUDED.failure_reason,
+          inspector_line_selection = EXCLUDED.inspector_line_selection
         RETURNING id
       `;
 
@@ -1664,6 +1719,7 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       }
 
       // Build inspection parameters - include wattage for Station 4, requires_rework and failure_reason for FAIL
+      // Include inspector_line_selection for stations 1-4
       const inspectionParams = numericId === 4 || stationType === 'PERFORMANCE_FINAL' ? [
         panelId,
         numericStationId,
@@ -1674,7 +1730,8 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         nextStationDbId || null,
         wattagePmax,
         requiresRework,
-        failureReason
+        failureReason,
+        inspectorLineSelection
       ] : [
         panelId,
         numericStationId,
@@ -1684,7 +1741,8 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         notes || null,
         nextStationDbId || null,
         requiresRework,
-        failureReason
+        failureReason,
+        inspectorLineSelection
       ];
 
       let inspectionResult;
@@ -1788,19 +1846,23 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         const panelBarcode = pRes.rows[0]?.barcode || null;
         const panelMoId = pRes.rows[0]?.mo_id || null;
         if (panelBarcode) {
+          // Include line selection in event_data/metadata
+          const eventData = inspectorLineSelection ? JSON.stringify({ inspector_line_selection: inspectorLineSelection }) : null;
+          const metadata = inspectorLineSelection ? JSON.stringify({ inspector_line_selection: inspectorLineSelection }) : null;
+          
           try {
             await db.query(
               `INSERT INTO barcode_events (barcode, event_type, station_id, success, error_message, timestamp, mo_id, event_data)
                VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6, $7)`,
-              [panelBarcode, overallResult ? 'INSPECTION_PASS' : 'INSPECTION_FAIL', numericStationId, overallResult, overallResult ? null : (notes || 'FAILED'), panelMoId, null]
+              [panelBarcode, overallResult ? 'INSPECTION_PASS' : 'INSPECTION_FAIL', numericStationId, overallResult, overallResult ? null : (notes || 'FAILED'), panelMoId, eventData]
             );
           } catch (e1) {
             // Fallback to barcode_audit_log with correct column names
             const actionValue = overallResult ? 'INSPECTION_PASS' : 'INSPECTION_FAIL';
             await db.query(
-              `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, notes, performed_at)
-               VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)`,
-              [panelBarcode, actionValue, 'STATION_SCAN', numericStationId, panelMoId, overallResult ? 'Passed inspection' : (notes || 'Failed inspection')]
+              `INSERT INTO barcode_audit_log (barcode, action, action_category, station_id, mo_id, notes, metadata, performed_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)`,
+              [panelBarcode, actionValue, 'STATION_SCAN', numericStationId, panelMoId, overallResult ? 'Passed inspection' : (notes || 'Failed inspection'), metadata]
             );
           }
         }
@@ -3621,14 +3683,17 @@ router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
           i.id::text as id,
           'INSPECTION'::text as event_type,
           i.inspection_completed_at as timestamp,
-          s.station_number::integer as station_number,
-          s.name::text as station_name,
+          COALESCE(s_correct.station_number, s_default.station_number)::integer as station_number,
+          COALESCE(s_correct.name, s_default.name)::text as station_name,
           i.overall_result::boolean as success,
           i.notes::text as notes,
           CASE WHEN i.overall_result = false THEN i.notes::text ELSE NULL::text END as error_message,
           NULL::text as quality_notes
         FROM inspections i
-        LEFT JOIN stations s ON i.station_id = s.id
+        LEFT JOIN stations s_default ON i.station_id = s_default.id
+        LEFT JOIN stations s_correct ON 
+          s_default.station_number = s_correct.station_number 
+          AND s_correct.line = COALESCE(i.inspector_line_selection, s_default.line)
         WHERE i.panel_id = $1
           AND (i.overall_result = false OR i.notes IS NOT NULL)
       )

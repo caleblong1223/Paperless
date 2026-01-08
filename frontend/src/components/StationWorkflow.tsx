@@ -25,6 +25,7 @@ import BarcodeDisplay from './ui/BarcodeDisplay';
 import { offlineInspectionService } from '../services/offlineInspectionService';
 import PanelHistoryModal from './barcode/PanelHistoryModal';
 import { ClockIcon } from '@heroicons/react/24/outline';
+import LineSelection, { type LineType } from './LineSelection';
 
 // Debug logging - enabled for history debugging
 const DEBUG = import.meta.env.DEV || true; // Enable debug logging for history feature
@@ -153,6 +154,14 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [showHistoryPopup, setShowHistoryPopup] = useState(false);
   const [panelHasRelevantHistory, setPanelHasRelevantHistory] = useState(false);
   const [workflowStatus, setWorkflowStatus] = useState<'idle' | 'scanning' | 'inspecting' | 'completed'>('idle');
+  
+  // Line selection - persistent per inspector and station
+  const [lineSelection, setLineSelection] = useState<LineType>(() => {
+    const userId = localStorage.getItem('userId') || 'default';
+    const storageKey = `inspector_line_selection_${userId}_station_${currentStationId || 1}`;
+    const saved = localStorage.getItem(storageKey);
+    return (saved === 'LINE_1' || saved === 'LINE_2') ? saved : 'LINE_1';
+  });
   
   // Offline sync status
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -344,8 +353,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setIsProcessing(true);
       setError(null);
       
-      debugLog('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId);
-      const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
+      debugLog('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId, 'Line:', lineSelection);
+      const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode, lineSelection);
       debugLog('✅ Panel scanned:', panelInfo);
       
       // Note: Rescan detection would be handled by the backend if needed
@@ -740,7 +749,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           inspectionResult,
           notesToSubmit,
           currentPanel.barcode, // Pass barcode for offline queueing
-          panelWattage ? parseFloat(panelWattage) : undefined // Pass wattage if available
+          panelWattage ? parseFloat(panelWattage) : undefined, // Pass wattage if available
+          lineSelection // Pass selected line
         );
         debugLog('[SUBMIT] API call successful', result);
         
@@ -1092,6 +1102,16 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               <div className="text-xs text-gray-500">Failed Today</div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Line Selection - Show for stations 1-4 */}
+      {currentStationId && currentStationId <= 4 && (
+        <div className="card bg-blue-50 border-2 border-blue-200">
+          <LineSelection
+            stationId={currentStationId}
+            onLineChange={(line) => setLineSelection(line)}
+          />
         </div>
       )}
 

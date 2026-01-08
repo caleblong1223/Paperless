@@ -283,6 +283,7 @@ export const getBarcodeAuditLog = asyncHandler(async (req, res) => {
     : '';
 
   // Get audit logs
+  // Use inspector_line_selection from metadata or join to inspections to get correct station line
   const query = `
     SELECT 
       bal.id,
@@ -300,13 +301,35 @@ export const getBarcodeAuditLog = asyncHandler(async (req, res) => {
       bal.performed_at,
       bal.ip_address,
       bal.station_id,
-      s.name as station_name,
+      COALESCE(s_correct.name, s_default.name, 'Unknown Station') as station_name,
       bal.metadata,
       bal.notes
     FROM barcode_audit_log bal
     LEFT JOIN users u ON bal.performed_by = u.id
     LEFT JOIN manufacturing_orders mo ON bal.mo_id = mo.id
-    LEFT JOIN stations s ON bal.station_id = s.id
+    LEFT JOIN stations s_default ON bal.station_id = s_default.id
+    -- Join to inspections to get inspector_line_selection for inspection events
+    LEFT JOIN LATERAL (
+      SELECT i.inspector_line_selection
+      FROM inspections i
+      WHERE i.panel_id = (SELECT id FROM panels WHERE barcode = bal.barcode LIMIT 1)
+        AND bal.action LIKE 'INSPECTION%'
+        AND ABS(EXTRACT(EPOCH FROM (i.inspection_completed_at - bal.performed_at))) < 60
+      ORDER BY ABS(EXTRACT(EPOCH FROM (i.inspection_completed_at - bal.performed_at)))
+      LIMIT 1
+    ) insp ON true
+    -- Join to correct station using inspector's line selection or metadata
+    LEFT JOIN stations s_correct ON 
+      s_default.station_number = s_correct.station_number 
+      AND s_correct.line = COALESCE(
+        insp.inspector_line_selection,
+        CASE 
+          WHEN bal.metadata::text LIKE '%"inspector_line_selection"%' 
+          THEN (bal.metadata->>'inspector_line_selection')::line_type
+          ELSE NULL
+        END,
+        s_default.line
+      )
     ${whereClause}
     ORDER BY bal.performed_at DESC
     LIMIT $${paramIndex} OFFSET $${paramIndex + 1}

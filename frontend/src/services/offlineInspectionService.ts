@@ -12,6 +12,7 @@ export interface QueuedInspection {
   criteria: any[];
   notes?: string;
   wattage?: number;
+  line?: 'LINE_1' | 'LINE_2';
   timestamp: string;
   syncStatus: 'pending' | 'syncing' | 'synced' | 'failed';
   retryCount: number;
@@ -108,7 +109,8 @@ class OfflineInspectionService {
     result: 'PASS' | 'FAIL',
     criteria: any[],
     notes?: string,
-    wattage?: number
+    wattage?: number,
+    line?: 'LINE_1' | 'LINE_2'
   ): Promise<{ success: boolean; queued: boolean; inspection?: QueuedInspection }> {
     this.checkOnline();
 
@@ -120,6 +122,7 @@ class OfflineInspectionService {
       criteria,
       notes,
       wattage,
+      line,
       timestamp: new Date().toISOString(),
     };
 
@@ -160,6 +163,7 @@ class OfflineInspectionService {
         criteria: inspection.criteria,
         notes: inspection.notes,
         wattage: inspection.wattage,
+        line: inspection.line,
         timestamp: inspection.timestamp,
       }),
     });

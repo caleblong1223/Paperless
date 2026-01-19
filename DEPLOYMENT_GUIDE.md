@@ -878,6 +878,88 @@ redis-cli ping
 sudo tail -f /var/log/redis/redis-server.log
 ```
 
+### Authentication/Login Issues (401 Unauthorized)
+
+If you're getting 401 Unauthorized errors when trying to log in:
+
+#### 1. Check if User Exists in Database
+
+```bash
+# Connect to database
+psql -h localhost -U solarapp_user -d solar_panel_tracking
+
+# Check if user exists
+SELECT id, username, email, role, is_active, is_locked FROM users WHERE username = 'controller';
+
+# Check password hash (first 20 chars for verification)
+SELECT username, LEFT(password_hash, 20) as hash_preview FROM users WHERE username = 'controller';
+\q
+```
+
+#### 2. Verify Password Hash
+
+The password hash must match the actual password. Generate a new hash if needed:
+
+```bash
+# Generate bcrypt hash for password 'appSuperC0nTro11er'
+node -e "const bcrypt = require('bcrypt'); bcrypt.hash('appSuperC0nTro11er', 12).then(hash => { console.log(hash); process.exit(0); });"
+```
+
+#### 3. Create or Update Admin User
+
+```bash
+# Connect to database
+psql -h localhost -U solarapp_user -d solar_panel_tracking
+
+# Option A: Create new admin user (if doesn't exist)
+INSERT INTO users (username, email, password_hash, role, is_active, created_at)
+VALUES (
+  'controller',
+  'admin@crossroadsolar.com',
+  '$2b$12$.ey0LYVUABg7DY7hDyB3d.i5REI/f3UuOqnhEPwmEooqYHv/eVY6m', -- Replace with your generated hash
+  'SYSTEM_ADMIN',
+  true,
+  NOW()
+);
+
+# Option B: Update existing user's password hash
+UPDATE users 
+SET password_hash = '$2b$12$.ey0LYVUABg7DY7hDyB3d.i5REI/f3UuOqnhEPwmEooqYHv/eVY6m', -- Replace with your generated hash
+    is_active = true,
+    is_locked = false,
+    failed_login_attempts = 0
+WHERE username = 'controller';
+
+# Verify the update
+SELECT username, role, is_active, is_locked FROM users WHERE username = 'controller';
+\q
+```
+
+#### 4. Check Backend Logs
+
+```bash
+# View PM2 logs for authentication errors
+pm2 logs solar-panel-backend --lines 50
+
+# Or check log files directly
+tail -f /home/solarapp/solar-panel-production-tracking/logs/*.log | grep -i "auth\|login\|401"
+```
+
+#### 5. Test Password Verification
+
+```bash
+# Test if password hash works (replace with your actual hash)
+node -e "const bcrypt = require('bcrypt'); bcrypt.compare('appSuperC0nTro11er', '\$2b\$12\$.ey0LYVUABg7DY7hDyB3d.i5REI/f3UuOqnhEPwmEooqYHv/eVY6m').then(result => { console.log('Password match:', result); process.exit(0); });"
+```
+
+#### 6. Common Issues
+
+- **User doesn't exist**: Create the user using Option A above
+- **Wrong password hash**: Generate new hash and update using Option B
+- **Account locked**: Set `is_locked = false` and `failed_login_attempts = 0`
+- **User inactive**: Set `is_active = true`
+- **Database connection issue**: Check PostgreSQL is running and connection string is correct
+
 ---
 
 ## Quick Reference Commands

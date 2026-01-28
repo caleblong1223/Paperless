@@ -12,6 +12,7 @@ export interface QueuedInspection {
   criteria: any[];
   notes?: string;
   wattage?: number;
+  line?: 'LINE_1' | 'LINE_2';
   timestamp: string;
   syncStatus: 'pending' | 'syncing' | 'synced' | 'failed';
   retryCount: number;
@@ -117,7 +118,8 @@ class OfflineInspectionService {
     notes?: string,
     wattage?: number,
     needsSequenceVerification?: boolean,
-    previousStationId?: number
+    previousStationId?: number,
+    line?: 'LINE_1' | 'LINE_2'
   ): Promise<{ success: boolean; queued: boolean; inspection?: QueuedInspection }> {
     this.checkOnline();
 
@@ -129,9 +131,10 @@ class OfflineInspectionService {
       criteria,
       notes,
       wattage,
+      line,
       timestamp: new Date().toISOString(),
       needsSequenceVerification: needsSequenceVerification || false,
-      previousStationId,
+      previousStationId: previousStationId,
     };
 
     // If browser thinks we're online, try to submit directly
@@ -172,6 +175,7 @@ class OfflineInspectionService {
         criteria: inspection.criteria,
         notes: inspection.notes,
         wattage: inspection.wattage,
+        line: inspection.line,
         timestamp: inspection.timestamp,
         needsSequenceVerification: inspection.needsSequenceVerification,
         previousStationId: inspection.previousStationId,

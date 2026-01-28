@@ -27,6 +27,7 @@ import { offlineInspectionService } from '../services/offlineInspectionService';
 import PanelHistoryModal from './barcode/PanelHistoryModal';
 import { ClockIcon } from '@heroicons/react/24/outline';
 import { getDisplayValue } from '../utils/panelTypeMapping';
+import LineSelection, { type LineType } from './LineSelection';
 
 // Debug logging - enabled for history debugging
 const DEBUG = import.meta.env.DEV || true; // Enable debug logging for history feature
@@ -155,6 +156,14 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [showHistoryPopup, setShowHistoryPopup] = useState(false);
   const [panelHasRelevantHistory, setPanelHasRelevantHistory] = useState(false);
   const [workflowStatus, setWorkflowStatus] = useState<'idle' | 'scanning' | 'inspecting' | 'completed'>('idle');
+  
+  // Line selection - persistent per inspector and station
+  const [lineSelection, setLineSelection] = useState<LineType>(() => {
+    const userId = localStorage.getItem('userId') || 'default';
+    const storageKey = `inspector_line_selection_${userId}_station_${currentStationId || 1}`;
+    const saved = localStorage.getItem(storageKey);
+    return (saved === 'LINE_1' || saved === 'LINE_2') ? saved : 'LINE_1';
+  });
   
   // Offline sync status
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -346,7 +355,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setIsProcessing(true);
       setError(null);
       
-      debugLog('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId);
+      debugLog('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId, 'Line:', lineSelection);
       
       // Check if offline BEFORE attempting scan
       const isCurrentlyOffline = !navigator.onLine;
@@ -414,7 +423,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       }
       
       // Online mode: Continue with normal server request
-      const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
+      const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode, lineSelection);
       debugLog('✅ Panel scanned:', panelInfo);
       
       // Note: Rescan detection would be handled by the backend if needed
@@ -797,7 +806,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           notesParts.push(`Grid Location: ${gridLocation}`);
         }
         
-        // Add selected checklist items
+        // Add selected checklist items - CRITICAL: Always include repair details for Station 1
         if (selectedCommonFailChecklist.size > 0) {
           const detailsLabel = currentStationId === 1 ? 'Repair Details' : 'Failure Details';
           notesParts.push(`${detailsLabel}: ${Array.from(selectedCommonFailChecklist).join(', ')}`);
@@ -808,8 +817,24 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           notesParts.push(`Notes: ${inspectionNotes.trim()}`);
         }
         
+        // For Station 1 repairs, ensure repair details are always included in notes
+        // If no checklist items selected but it's Station 1 FAIL, still include a note
+        if (currentStationId === 1 && selectedCommonFailChecklist.size === 0 && notesParts.length === 0) {
+          notesParts.push('Repair Details: (No specific details provided)');
+        }
+        
         // Combine all parts or use default
-        notesToSubmit = notesParts.length > 0 ? notesParts.join('\n') : 'Panel failed';
+        notesToSubmit = notesParts.length > 0 ? notesParts.join('\n') : (currentStationId === 1 ? 'Panel marked for repair at Station 1' : 'Panel failed');
+        
+        // Debug log to verify notes are being built correctly
+        debugLog('[SUBMIT] Notes built for Station 1 repair:', {
+          stationId: currentStationId,
+          notesToSubmit,
+          checklistSize: selectedCommonFailChecklist.size,
+          checklistItems: Array.from(selectedCommonFailChecklist),
+          gridLocation,
+          inspectionNotes
+        });
       } else {
         notesToSubmit = inspectionNotes?.trim() || undefined;
       }
@@ -881,7 +906,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           currentPanel.barcode, // Pass barcode for offline queueing
           panelWattage ? parseFloat(panelWattage) : undefined, // Pass wattage if available
           needsSequenceVerification, // Pass verification flag
-          previousStationId // Pass previous station ID for verification
+          previousStationId, // Pass previous station ID for verification
+          lineSelection // Pass selected line
         );
         debugLog('[SUBMIT] API call successful', result);
         
@@ -1265,6 +1291,16 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         </div>
       )}
 
+      {/* Line Selection - Show for stations 1-4 */}
+      {currentStationId && currentStationId <= 4 && (
+        <div className="card bg-blue-50 border-2 border-blue-200">
+          <LineSelection
+            stationId={currentStationId}
+            onLineChange={(line) => setLineSelection(line)}
+          />
+        </div>
+      )}
+
       {/* Inspection Section */}
       {workflowState && currentStep && (
         <div className="card">
@@ -1518,7 +1554,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             }}
             onError={(msg) => handleScanError(msg)}
             allowBatch={true}
-            stationId={currentStationId}
+            stationId={currentStationId ?? undefined}
           />
         </div>
       )}

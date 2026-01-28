@@ -69,7 +69,17 @@ export class EncryptionService {
   private readonly testMode: boolean;
 
   constructor() {
-    this.testMode = typeof window === 'undefined' || process.env.NODE_ENV === 'test' || process.env.PLAYWRIGHT === 'true';
+    // Check for test mode - safely handle both Vite and Node environments
+    const processEnv = typeof globalThis !== 'undefined' && (globalThis as any).process?.env;
+    const nodeEnv = processEnv?.NODE_ENV;
+    const playwrightEnv = processEnv?.PLAYWRIGHT;
+    const viteMode = typeof import.meta !== 'undefined' && import.meta.env?.MODE;
+    
+    this.testMode = 
+      typeof window === 'undefined' || 
+      nodeEnv === 'test' || 
+      playwrightEnv === 'true' ||
+      viteMode === 'test';
 
     // Skip encryption initialization in test environments
     if (this.testMode) {
@@ -194,7 +204,7 @@ export class EncryptionService {
 
       return {
         data: this.arrayBufferToBase64(encryptedData),
-        iv: this.arrayBufferToBase64(iv),
+        iv: this.arrayBufferToBase64(iv.buffer),
         tag: this.arrayBufferToBase64(tag)
       };
     } catch (error) {

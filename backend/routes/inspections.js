@@ -99,13 +99,16 @@ router.get('/', asyncHandler(async (req, res) => {
     const failed = parseInt(countResult.rows[0]?.failed || 0);
     
     // Get inspections with pagination
+    // Use inspector_line_selection to join to the correct station line
+    // Join to station based on station_number and inspector's selected line (or fallback to station's line)
     const query = `
       SELECT 
         i.id,
         p.barcode,
         mo.order_number as mo_number,
-        s.name as station_name,
+        COALESCE(s_correct.name, s_default.name, 'Station ' || i.station_id::text) as station_name,
         i.station_id,
+        i.inspector_line_selection,
         CASE WHEN i.overall_result THEN 'PASS' ELSE 'FAIL' END as result,
         i.notes,
         i.failure_reason,
@@ -114,7 +117,10 @@ router.get('/', asyncHandler(async (req, res) => {
       FROM inspections i
       LEFT JOIN panels p ON i.panel_id = p.id
       LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
-      LEFT JOIN stations s ON i.station_id = s.id
+      LEFT JOIN stations s_default ON i.station_id = s_default.id
+      LEFT JOIN stations s_correct ON 
+        s_default.station_number = s_correct.station_number 
+        AND s_correct.line = COALESCE(i.inspector_line_selection, s_default.line)
       LEFT JOIN users u ON i.inspector_id = u.id
       ${whereClause}
       ORDER BY i.created_at DESC

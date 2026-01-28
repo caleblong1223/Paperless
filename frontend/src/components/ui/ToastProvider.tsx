@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
-import { Toast, ToastProps } from './Toast';
+import React, { createContext, useContext, useState, useCallback, useRef, ReactNode } from 'react';
+import Toast from './Toast';
+import type { ToastProps } from './Toast';
 
 export interface ToastMessage extends Omit<ToastProps, 'onClose'> {
   id: string;
@@ -39,17 +40,67 @@ export const ToastProvider: React.FC<ToastProviderProps> = ({
   defaultDuration = 5000
 }) => {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  // Track recent toast messages to prevent duplicates (within last 3 seconds)
+  const recentToastsRef = useRef<Map<string, number>>(new Map());
+  const currentToastsRef = useRef<ToastMessage[]>([]); // Keep a ref to current toasts for synchronous access
+
+  // Keep currentToastsRef in sync with toasts state
+  React.useEffect(() => {
+    currentToastsRef.current = toasts;
+  }, [toasts]);
 
   const addToast = useCallback((toast: Omit<ToastMessage, 'id' | 'timestamp'>) => {
+    // Create a unique key for this toast based on type, title, and message
+    const toastKey = `${toast.type}-${toast.title || ''}-${toast.message}`;
+    const now = Date.now();
+    const lastShown = recentToastsRef.current.get(toastKey);
+    
+    // Prevent duplicate toasts within 3 seconds
+    if (lastShown && (now - lastShown) < 3000) {
+      // Check if a toast with the same key already exists in current state
+      const existingToast = currentToastsRef.current.find(t => {
+        const key = `${t.type}-${t.title || ''}-${t.message}`;
+        return key === toastKey;
+      });
+      
+      if (existingToast) {
+        // Toast with same key exists, don't add duplicate
+        return existingToast.id;
+      }
+    }
+    
+    // Update the recent toasts map
+    recentToastsRef.current.set(toastKey, now);
+    
+    // Clean up old entries from the map (older than 5 seconds)
+    const fiveSecondsAgo = now - 5000;
+    for (const [key, timestamp] of recentToastsRef.current.entries()) {
+      if (timestamp < fiveSecondsAgo) {
+        recentToastsRef.current.delete(key);
+      }
+    }
+    
     const id = Math.random().toString(36).substr(2, 9);
+    
     const newToast: ToastMessage = {
       ...toast,
       id,
-      timestamp: Date.now(),
+      timestamp: now,
       duration: toast.duration ?? defaultDuration
     };
 
     setToasts(prev => {
+      // Check if a toast with the same key already exists
+      const existingToast = prev.find(t => {
+        const key = `${t.type}-${t.title || ''}-${t.message}`;
+        return key === toastKey;
+      });
+      
+      if (existingToast) {
+        // Toast with same key exists, don't add duplicate
+        return prev;
+      }
+      
       const updated = [newToast, ...prev];
       // Keep only the most recent toasts
       return updated.slice(0, maxToasts);
@@ -59,7 +110,7 @@ export const ToastProvider: React.FC<ToastProviderProps> = ({
   }, [maxToasts, defaultDuration]);
 
   const removeToast = useCallback((id: string) => {
-    setToasts(prev => prev.filter(toast => toast.id !== id));
+    setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
   const clearToasts = useCallback(() => {
@@ -118,14 +169,16 @@ export const ToastProvider: React.FC<ToastProviderProps> = ({
     <ToastContext.Provider value={value}>
       {children}
       
-      {/* Toast Container */}
-      <div className="fixed inset-0 pointer-events-none z-50">
-        {toasts.map((toast) => (
-          <Toast
-            key={toast.id}
-            {...toast}
-            onClose={() => removeToast(toast.id)}
-          />
+      {/* Toast Container - positioned on the right side */}
+      <div className="fixed top-4 right-4 pointer-events-none z-50 flex flex-col gap-3 max-w-sm">
+        {toasts.map((toast, index) => (
+          <div key={toast.id} className="pointer-events-auto">
+            <Toast
+              {...toast}
+              position="top-right"
+              onClose={() => removeToast(toast.id)}
+            />
+          </div>
         ))}
       </div>
     </ToastContext.Provider>

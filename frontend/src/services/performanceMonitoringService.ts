@@ -257,10 +257,41 @@ class PerformanceMonitoringService {
   }
 
   async getK6Trends(params: { scenario?: string; limit?: number } = {}): Promise<K6TrendSummary> {
-    const response = await apiClient.get(`/api/v1/performance/k6/trends`, {
-      params
-    });
-    return response.data.data;
+    try {
+      const response = await apiClient.get(`/api/v1/performance/k6/trends`, {
+        params
+      });
+      
+      // Handle empty or invalid responses gracefully
+      if (!response || !response.data) {
+        return {
+          available: false,
+          generatedAt: new Date().toISOString(),
+          scenarios: {}
+        };
+      }
+      
+      // Handle both response.data.data and response.data structures
+      const data = response.data.data || response.data;
+      
+      if (!data || typeof data !== 'object') {
+        return {
+          available: false,
+          generatedAt: new Date().toISOString(),
+          scenarios: {}
+        };
+      }
+      
+      return data;
+    } catch (error: any) {
+      // Handle JSON parse errors or network errors
+      console.warn('Failed to fetch k6 trends:', error);
+      return {
+        available: false,
+        generatedAt: new Date().toISOString(),
+        scenarios: {}
+      };
+    }
   }
 
   /**

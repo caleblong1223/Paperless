@@ -46,9 +46,8 @@ body.barcode-scanner-active .app-container {
   
   /* Ensure Settings page content scrolls properly */
   .settings-content {
-    min-height: 100vh;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    width: 100%;
+    /* Removed min-height and overflow to allow parent container to handle scrolling */
   }
   
   /* Fix for touch scrolling on mobile devices */

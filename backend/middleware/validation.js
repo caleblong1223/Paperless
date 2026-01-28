@@ -137,8 +137,9 @@ export const validateBarcode = createValidationMiddleware([
         }
       }
       
-      if (!panelType || sequence.length !== 5) {
-        throw new Error(`Invalid panel type or sequence format: ${remainingPart}`);
+      // Accept 4-6 character sequences (updated to support 5-digit standard)
+      if (!panelType || sequence.length < 4 || sequence.length > 6) {
+        throw new Error(`Invalid panel type or sequence format: ${remainingPart}. Sequence must be 4-6 characters.`);
       }
       
       const components = {
@@ -574,8 +575,9 @@ export const validationHelpers = {
       }
     }
 
-    if (!panelSize || sequence.length !== 5) {
-      throw new ValidationError('Invalid barcode format');
+    // Accept 4-6 character sequences (updated to support 5-digit standard)
+    if (!panelSize || sequence.length < 4 || sequence.length > 6) {
+      throw new ValidationError('Invalid barcode format. Sequence must be 4-6 characters.');
     }
 
     return {

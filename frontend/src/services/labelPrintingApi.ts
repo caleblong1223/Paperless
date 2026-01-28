@@ -21,7 +21,7 @@ function unwrapResponse<T>(response: any): T {
 export type PrinterType = 'ZEBRA' | 'NETWORK' | 'LOCAL' | string;
 export type PrinterStatus = 'online' | 'offline' | 'error' | 'unknown';
 export type PrintJobType = 'panel' | 'pallet' | 'custom';
-export type PrintJobStatus = 'pending' | 'printing' | 'completed' | 'failed' | 'cancelled';
+export type PrintJobStatus = 'pending' | 'queued' | 'printing' | 'retrying' | 'completed' | 'failed' | 'cancelled';
 export type PrintJobPriority = 'low' | 'medium' | 'high';
 
 export interface Printer {
@@ -92,6 +92,7 @@ export interface TemplateSummary {
   description?: string;
   template_type?: string;
   label_type?: string;
+  panel_type?: string;
   width_mm?: number;
   height_mm?: number;
   is_active?: boolean;
@@ -155,6 +156,7 @@ export interface CreateTemplateRequest {
   description?: string;
   template_type?: string;
   label_type?: string;
+  panel_type?: string;
   width_mm?: number;
   height_mm?: number;
   is_active?: boolean;
@@ -250,6 +252,65 @@ export const labelPrintingApi = {
     return unwrapResponse<Printer>(response);
   },
 
+  async updatePrinter(id: string, payload: Partial<Omit<Printer, 'id' | 'status' | 'createdAt' | 'updatedAt' | 'lastSeen' | 'lastError' | 'errorCount' | 'totalJobs' | 'successfulJobs'>>): Promise<Printer> {
+    const response = await apiClient.put(`${BASE_PATH}/printers/${id}`, payload);
+    return unwrapResponse<Printer>(response);
+  },
+
+  // Printer Configuration API (database-backed, persistent)
+  async getPrinterConfigurations(filters?: { is_active?: boolean; location?: string }): Promise<any[]> {
+    const params = new URLSearchParams();
+    if (filters?.is_active !== undefined) params.set('is_active', String(filters.is_active));
+    if (filters?.location) params.set('location', filters.location);
+    const response = await apiClient.get(`${BASE_PATH}/printer-configurations?${params.toString()}`);
+    return unwrapResponse<any[]>(response) ?? [];
+  },
+
+  async getPrinterConfigurationById(id: string | number): Promise<any> {
+    const response = await apiClient.get(`${BASE_PATH}/printer-configurations/${id}`);
+    return unwrapResponse<any>(response);
+  },
+
+  async createPrinterConfiguration(payload: {
+    name: string;
+    description?: string;
+    printer_type_id?: number;
+    ip_address: string;
+    port?: number;
+    location?: string;
+    department?: string;
+    connection_string?: string;
+    connection_timeout?: number;
+    retry_attempts?: number;
+    retry_delay?: number;
+    capabilities?: string[];
+  }): Promise<any> {
+    const response = await apiClient.post(`${BASE_PATH}/printer-configurations`, payload);
+    return unwrapResponse<any>(response);
+  },
+
+  async updatePrinterConfiguration(id: string | number, payload: Partial<{
+    name?: string;
+    description?: string;
+    ip_address?: string;
+    port?: number;
+    location?: string;
+    department?: string;
+    is_active?: boolean;
+    connection_string?: string;
+    connection_timeout?: number;
+    retry_attempts?: number;
+    retry_delay?: number;
+  }>): Promise<any> {
+    const response = await apiClient.put(`${BASE_PATH}/printer-configurations/${id}`, payload);
+    return unwrapResponse<any>(response);
+  },
+
+  async deletePrinterConfiguration(id: string | number): Promise<any> {
+    const response = await apiClient.delete(`${BASE_PATH}/printer-configurations/${id}`);
+    return unwrapResponse<any>(response);
+  },
+
   async checkPrinterConnectivity(id: string): Promise<{ success: boolean; data: { printerId: string; isOnline: boolean; status: PrinterStatus; lastSeen: string; message?: string } }> {
     return apiClient.post(`${BASE_PATH}/printers/${id}/check`);
   },
@@ -257,6 +318,20 @@ export const labelPrintingApi = {
   async getPrintQueue(): Promise<PrintQueueStatus> {
     const response = await apiClient.get(`${BASE_PATH}/queue`);
     return unwrapResponse<PrintQueueStatus>(response);
+  },
+
+  /**
+   * TODO: REMOVE AFTER TESTING - Direct print (Testing Feature)
+   * Sends ZPL directly to printer without using print server or job queue
+   */
+  async directPrint(payload: {
+    printerId: string;
+    panelId: string;
+    templateId?: number;
+    copies?: number;
+  }): Promise<{ success: boolean; data: any; warning?: string }> {
+    const response = await apiClient.post(`${BASE_PATH}/direct-print`, payload);
+    return unwrapResponse<{ success: boolean; data: any; warning?: string }>(response);
   },
 
   async addPrintJob(payload: CreatePrintJobRequest): Promise<PrintJob> {
@@ -324,7 +399,18 @@ export const labelPrintingApi = {
 
   async generateTemplatePreview(payload: TemplatePreviewRequest): Promise<TemplatePreviewResponse> {
     const response = await apiClient.post(`${BASE_PATH}/preview`, payload);
-    return response?.data ?? response;
+    // Backend returns { success: true, data: { previewImage, pdfUrl, ... } }
+    // apiClient.post returns the parsed JSON response directly
+    // So response is { success: true, data: {...} }
+    // We want to return the data object
+    const result = response?.data ?? response;
+    console.log('[labelPrintingApi] generateTemplatePreview response:', {
+      response,
+      result,
+      hasPreviewImage: !!result?.previewImage,
+      hasPdfUrl: !!result?.pdfUrl
+    });
+    return result;
   },
 
   async getManufacturingOrders(filters: Record<string, string> = {}): Promise<ManufacturingOrderSummary[]> {
@@ -382,8 +468,59 @@ export const labelPrintingApi = {
     }
 
     return { pallets: [], pagination: null };
+  },
+
+  async extractVariables(zplContent: string): Promise<{ variables: Array<{ variable_name: string; variable_type: string; is_required: boolean; display_order: number }> }> {
+    const response = await apiClient.post(`${BASE_PATH}/templates/extract-variables`, { zpl_content: zplContent });
+    return unwrapResponse<{ variables: Array<{ variable_name: string; variable_type: string; is_required: boolean; display_order: number }> }>(response);
+  },
+
+  async getSystemFields(labelType?: string): Promise<{ fields: Record<string, string> }> {
+    const params = labelType ? `?labelType=${encodeURIComponent(labelType)}` : '';
+    const response = await apiClient.get(`${BASE_PATH}/templates/system-fields${params}`);
+    return unwrapResponse<{ fields: Record<string, string> }>(response);
+  },
+
+  async getPanelByBarcode(barcode: string): Promise<any> {
+    const response = await apiClient.get(`/api/v1/panels/${barcode}`);
+    return unwrapResponse<any>(response);
+  },
+
+  async testPrint(printerId: string): Promise<{ success: boolean; message?: string }> {
+    const response = await apiClient.post(`${BASE_PATH}/printer-configurations/${printerId}/test`);
+    return unwrapResponse<{ success: boolean; message?: string }>(response);
+  },
+
+  async getPalletPanels(palletId: number | string): Promise<{ panels: Array<{ barcode: string; id: number }> }> {
+    const response = await apiClient.get(`/api/v1/pallets/${palletId}/data`);
+    const palletData = unwrapResponse<any>(response);
+    // Extract panel data from pallet - panelData is an array with panel_barcode
+    const panels = palletData?.panelData?.map((p: any) => ({
+      barcode: p.panel_barcode || p.barcode,
+      id: p.panel_id || p.id
+    })).filter((p: any) => p.barcode) || [];
+    return { panels };
+  },
+
+  async getPrintSettings(): Promise<PrintSettings> {
+    const response = await apiClient.get(`${BASE_PATH}/settings`);
+    return unwrapResponse<PrintSettings>(response);
+  },
+
+  async updatePrintSettings(settings: Partial<PrintSettings>): Promise<PrintSettings> {
+    const response = await apiClient.put(`${BASE_PATH}/settings`, settings);
+    return unwrapResponse<PrintSettings>(response);
   }
 };
+
+export interface PrintSettings {
+  primaryPrintServer: string;
+  fallbackPrintServer: string;
+  printTimeout: number;
+  maxRetries: number;
+  retryDelay: number;
+  defaultPrinterId: string;
+}
 
 export type LabelPrintingApi = typeof labelPrintingApi;
 

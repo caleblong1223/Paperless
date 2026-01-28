@@ -9,11 +9,12 @@ import { BARCODE_CONFIG, BarcodeError } from './barcodeProcessor.js';
 export const PANEL_SPECIFICATION_CONFIG = {
   // Nominal wattage ranges for each panel type
   WATTAGE_RANGES: {
-    '36': { min: 180, max: 220, nominal: 200 },
-    '40': { min: 200, max: 240, nominal: 220 },
-    '60': { min: 280, max: 340, nominal: 310 },
-    '72': { min: 350, max: 420, nominal: 385 },
-    '144': { min: 500, max: 600, nominal: 550 }
+    '200WT': { min: 195, max: 206, nominal: 200 },
+    '220WT': { min: 214, max: 227, nominal: 220 },
+    '220M6': { min: 214, max: 227, nominal: 220 },
+    '330WT': { min: 320, max: 340, nominal: 330 },
+    '450WT': { min: 439, max: 463.5, nominal: 450 },
+    '450BT': { min: 439, max: 463.5, nominal: 450 }
   },
 
   // Panel construction types

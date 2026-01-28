@@ -234,8 +234,14 @@ class SearchFilterService {
       const filterConditions = this.buildFilterConditions(filters);
       const dateConditions = this.buildDateConditions(dateRange);
 
+      // Exclude test MOs: validation test MOs and customer test MOs
+      const testMOExclusions = [
+        `(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`,
+        `(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`
+      ];
+
       // Combine all conditions
-      const allConditions = [searchConditions, filterConditions, dateConditions].filter(Boolean);
+      const allConditions = [searchConditions, filterConditions, dateConditions, ...testMOExclusions].filter(Boolean);
       const whereClause = allConditions.length > 0 ? `WHERE ${allConditions.join(' AND ')}` : '';
 
       // Build relevance scoring for sorting

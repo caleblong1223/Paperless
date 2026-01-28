@@ -367,8 +367,10 @@ export class BarcodeScannerService extends EventEmitter {
     }
 
     // Check for CRSYYFBPP##### format (solar panel barcode)
-    // Updated to support 4-6 character sequences (alphanumeric)
-    const solarPanelPattern = /^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/;
+    // Updated to support:
+    // - Optional "M" modifier for 220M6 panels (e.g., CRS26WT72M00001)
+    // - 4-6 character sequences (alphanumeric)
+    const solarPanelPattern = /^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/;
     if (solarPanelPattern.test(barcode)) {
       return { 
         isValid: true, 

@@ -42,7 +42,8 @@ export default function Inspections() {
   const [isLoading, setIsLoading] = useState(true)
   const [filterStation, setFilterStation] = useState('')
   const [filterResult, setFilterResult] = useState('')
-  const [filterDate, setFilterDate] = useState('')
+  const [filterStartDate, setFilterStartDate] = useState('')
+  const [filterEndDate, setFilterEndDate] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
 
   const getAuthToken = () => {
@@ -60,7 +61,8 @@ export default function Inspections() {
       const params = new URLSearchParams()
       if (filterStation) params.set('station', filterStation)
       if (filterResult) params.set('status', filterResult)
-      if (filterDate) params.set('from', filterDate)
+      if (filterStartDate) params.set('from', filterStartDate)
+      if (filterEndDate) params.set('to', filterEndDate)
       if (searchQuery) params.set('search', searchQuery)
       params.set('limit', String(PAGE_SIZE))
       params.set('offset', String((page - 1) * PAGE_SIZE))
@@ -89,31 +91,46 @@ export default function Inspections() {
         setInspections(inspectionData)
         setTotalCount(data.pagination?.total || inspectionData.length)
         
-        // Calculate stats from current page
-        const passed = inspectionData.filter((i: Inspection) => i.result === 'PASS').length
-        const failed = inspectionData.filter((i: Inspection) => i.result === 'FAIL').length
-        setStats({
-          total: data.pagination?.total || inspectionData.length,
-          passed,
-          failed
-        })
+        // Use statistics from API (filtered by date range) instead of current page
+        if (data.statistics) {
+          setStats({
+            total: data.statistics.total || 0,
+            passed: data.statistics.passed || 0,
+            failed: data.statistics.failed || 0
+          })
+        } else {
+          // Fallback: calculate from current page if stats not available
+          const passed = inspectionData.filter((i: Inspection) => i.result === 'PASS').length
+          const failed = inspectionData.filter((i: Inspection) => i.result === 'FAIL').length
+          setStats({
+            total: data.pagination?.total || inspectionData.length,
+            passed,
+            failed
+          })
+        }
       }
     } catch (error) {
       console.error('Failed to load inspections:', error)
     } finally {
       setIsLoading(false)
     }
-  }, [filterStation, filterResult, filterDate, searchQuery])
+  }, [filterStation, filterResult, filterStartDate, filterEndDate, searchQuery])
 
-  // On initial mount, default the date filter to the last 90 days
+  // On initial mount, default the date filters to the last 90 days
   useEffect(() => {
-    if (!filterDate) {
+    if (!filterStartDate || !filterEndDate) {
       const now = new Date()
       const lookback = new Date(now.getTime() - DEFAULT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000)
-      const iso = lookback.toISOString().slice(0, 10) // YYYY-MM-DD
-      setFilterDate(iso)
+      const fromIso = lookback.toISOString().slice(0, 10) // YYYY-MM-DD
+      const toIso = now.toISOString().slice(0, 10) // YYYY-MM-DD
+      if (!filterStartDate) {
+        setFilterStartDate(fromIso)
+      }
+      if (!filterEndDate) {
+        setFilterEndDate(toIso)
+      }
     }
-  }, [filterDate])
+  }, [filterStartDate, filterEndDate])
 
   useEffect(() => {
     loadInspections(currentPage)
@@ -122,7 +139,7 @@ export default function Inspections() {
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1)
-  }, [filterStation, filterResult, filterDate, searchQuery])
+  }, [filterStation, filterResult, filterStartDate, filterEndDate, searchQuery])
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE)
 
@@ -137,7 +154,8 @@ export default function Inspections() {
     const params = new URLSearchParams()
     if (filterStation) params.set('station', filterStation)
     if (filterResult) params.set('status', filterResult)
-    if (filterDate) params.set('from', filterDate)
+    if (filterStartDate) params.set('from', filterStartDate)
+    if (filterEndDate) params.set('to', filterEndDate)
     
     window.open(`/api/v1/exports/inspections.csv?${params.toString()}`, '_blank')
   }
@@ -146,7 +164,8 @@ export default function Inspections() {
   const handleExportFailures = () => {
     const params = new URLSearchParams()
     if (filterStation) params.set('station', filterStation)
-    if (filterDate) params.set('from', filterDate)
+    if (filterStartDate) params.set('from', filterStartDate)
+    if (filterEndDate) params.set('to', filterEndDate)
     
     window.open(`/api/v1/exports/failures.csv?${params.toString()}`, '_blank')
   }
@@ -213,15 +232,25 @@ export default function Inspections() {
       {/* Filters */}
       <div className="card">
         <h3 className="text-lg font-medium text-gray-900 mb-4">Filters</h3>
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
           <div className="form-group">
-            <label htmlFor="date" className="label">From Date</label>
+            <label htmlFor="from-date" className="label">Start Date</label>
             <input
               type="date"
-              id="date"
-              className="input"
-              value={filterDate}
-              onChange={(e) => setFilterDate(e.target.value)}
+              id="from-date"
+              className="input max-w-xs md:max-w-sm"
+              value={filterStartDate}
+              onChange={(e) => setFilterStartDate(e.target.value)}
+            />
+          </div>
+          <div className="form-group">
+            <label htmlFor="to-date" className="label">End Date</label>
+            <input
+              type="date"
+              id="to-date"
+              className="input max-w-xs md:max-w-sm"
+              value={filterEndDate}
+              onChange={(e) => setFilterEndDate(e.target.value)}
             />
           </div>
           <div className="form-group">
@@ -264,7 +293,7 @@ export default function Inspections() {
             />
           </div>
           <div className="form-group flex items-end">
-            <Button onClick={() => loadInspections()} variant="secondary" size="sm" className="w-full">
+            <Button onClick={() => loadInspections()} variant="secondary" size="sm" className="w-full lg:w-auto">
               <ArrowPathIcon className="h-4 w-4 mr-2" />
               Refresh
             </Button>

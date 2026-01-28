@@ -6,7 +6,8 @@ import {
   XCircleIcon, 
   ExclamationTriangleIcon,
   CloudIcon,
-  WifiIcon
+  WifiIcon,
+  NoSymbolIcon
 } from '@heroicons/react/24/outline';
 import BarcodeScanIntegration from './BarcodeScanIntegration';
 import stationWorkflowService, { StationWorkflowError } from '../services/stationWorkflowService';
@@ -25,17 +26,18 @@ import BarcodeDisplay from './ui/BarcodeDisplay';
 import { offlineInspectionService } from '../services/offlineInspectionService';
 import PanelHistoryModal from './barcode/PanelHistoryModal';
 import { ClockIcon } from '@heroicons/react/24/outline';
+import { getDisplayValue } from '../utils/panelTypeMapping';
 
 // Debug logging - enabled for history debugging
 const DEBUG = import.meta.env.DEV || true; // Enable debug logging for history feature
 const debugLog = (...args: any[]) => { if (DEBUG) console.log(...args); };
 
-// Format panel type for display (e.g., "TYPE_60" -> "60 Cell", "60" -> "60 Cell")
+// Format panel type for display (e.g., "200WT" -> "200W", "220M6" -> "220W M6")
+
 const formatPanelType = (panelType: string | null | undefined): string => {
   if (!panelType) return 'Unknown';
-  // Remove TYPE_ prefix if present
-  const typeNum = panelType.replace(/^TYPE_/i, '');
-  return `${typeNum} Cell`;
+  // Convert internal value to display value (200WT -> 200W, 220M6 -> 220W M6, etc.)
+  return getDisplayValue(panelType);
 };
 
 // Format power rating for display (e.g., "300.00" -> "300W", 300 -> "300W")
@@ -345,6 +347,73 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setError(null);
       
       debugLog('🔍 Starting barcode scan:', barcode, 'Station:', currentStationId);
+      
+      // Check if offline BEFORE attempting scan
+      const isCurrentlyOffline = !navigator.onLine;
+      
+      if (isCurrentlyOffline) {
+        // Offline mode: Allow scan with "verify later" message
+        debugLog('📴 Device is offline - allowing scan with deferred verification');
+        
+        // Show friendly offline message
+        setError(null);
+        const verifyLaterMessage = '📴 Working offline - we\'ll verify the sequence when connection is restored';
+        setLastActionMessage(verifyLaterMessage);
+        playTone('success'); // Success tone since we're allowing the operation
+        
+        // Create local panel info object for offline operation
+        // Extract basic info from barcode if possible
+        const offlinePanelInfo: PanelInfo = {
+          id: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+          barcode: barcode,
+          panelType: 'Unknown', // Will be determined when synced
+          powerRating: '',
+          status: 'SCANNED',
+          manufacturingOrder: '',
+          lineNumber: stationInfo?.lineNumber || 1,
+          stationNumber: currentStationId,
+          scannedAt: new Date().toISOString(),
+        };
+        
+        setCurrentPanel(offlinePanelInfo);
+        setPanelWattage(''); // Clear previous wattage
+        setWorkflowStatus('scanning');
+        
+        // Skip history check when offline - we can't query server
+        setPanelHasRelevantHistory(false);
+        
+        // Load workflow steps for this station type
+        if (stationInfo) {
+          debugLog('📋 Loading workflow steps for station type:', stationInfo.type);
+          const steps = await stationWorkflowService.getWorkflowSteps(stationInfo.type);
+          debugLog('✅ Workflow steps loaded:', steps.length, 'steps');
+          const newWorkflowState: WorkflowState = {
+            currentStep: 0,
+            totalSteps: steps.length,
+            steps,
+            isCompleted: false,
+            canProceed: true,
+            nextAction: 'Begin inspection workflow (offline)'
+          };
+          setWorkflowState(newWorkflowState);
+          
+          // Start with first step
+          if (steps.length > 0) {
+            debugLog('🚀 Starting first step:', steps[0].name);
+            setCurrentStep(steps[0]);
+            await loadInspectionCriteria(steps[0].id);
+            setWorkflowStatus('inspecting');
+            debugLog('✅ Workflow started successfully (offline mode)');
+          }
+        } else {
+          setError('Station information not available');
+        }
+        
+        setIsProcessing(false);
+        return; // Exit early, don't make server request
+      }
+      
+      // Online mode: Continue with normal server request
       const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode);
       debugLog('✅ Panel scanned:', panelInfo);
       
@@ -454,6 +523,61 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       const errorCode = err instanceof StationWorkflowError ? err.code : '';
       const errorDetails = (err instanceof StationWorkflowError && err.details) ? err.details : (err as any)?.data?.details || {};
       
+      // Check if we're offline - treat network errors as offline case
+      const isCurrentlyOffline = !navigator.onLine;
+      const isNetworkError = errorMessage.includes('fetch') || errorMessage.includes('network') || errorMessage.includes('Failed to fetch');
+      
+      if (isCurrentlyOffline || isNetworkError) {
+        // Network error or offline detected - treat as offline case with "verify later"
+        debugLog('📴 Network error detected - switching to offline mode');
+        
+        setError(null);
+        const verifyLaterMessage = '📴 Connection lost - we\'ll verify the sequence when connection is restored';
+        setLastActionMessage(verifyLaterMessage);
+        playTone('success'); // Success tone since we're allowing the operation
+        
+        // Create local panel info object for offline operation
+        const offlinePanelInfo: PanelInfo = {
+          id: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+          barcode: barcode,
+          panelType: 'Unknown',
+          powerRating: '',
+          status: 'SCANNED',
+          manufacturingOrder: '',
+          lineNumber: stationInfo?.lineNumber || 1,
+          stationNumber: currentStationId,
+          scannedAt: new Date().toISOString(),
+        };
+        
+        setCurrentPanel(offlinePanelInfo);
+        setPanelWattage('');
+        setWorkflowStatus('scanning');
+        setPanelHasRelevantHistory(false);
+        
+        // Load workflow steps for offline operation
+        if (stationInfo) {
+          const steps = await stationWorkflowService.getWorkflowSteps(stationInfo.type);
+          const newWorkflowState: WorkflowState = {
+            currentStep: 0,
+            totalSteps: steps.length,
+            steps,
+            isCompleted: false,
+            canProceed: true,
+            nextAction: 'Begin inspection workflow (offline)'
+          };
+          setWorkflowState(newWorkflowState);
+          
+          if (steps.length > 0) {
+            setCurrentStep(steps[0]);
+            await loadInspectionCriteria(steps[0].id);
+            setWorkflowStatus('inspecting');
+          }
+        }
+        
+        setIsProcessing(false);
+        return; // Exit early
+      }
+      
       // Check for new panel at wrong station
       if (errorCode === 'INVALID_STATION_FOR_NEW_PANEL' || errorMessage.includes('New panels can only be created at Station 1')) {
         const message = errorDetails.message || 'This barcode has not been scanned yet. New panels must start at Station 1.';
@@ -464,7 +588,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         return;
       }
       
-      // Check for missing previous station inspection
+      // Check for missing previous station inspection (only when online)
       if (errorCode === 'MISSING_PREVIOUS_INSPECTION' || errorMessage.includes('not been inspected at previous station')) {
         const previousStation = errorDetails.previousStation || (currentStationId - 1);
         const message = errorDetails.message || `This panel must be inspected at Station ${previousStation} before proceeding to Station ${currentStationId}.`;
@@ -594,11 +718,36 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setIsProcessing(true);
       setError(null);
 
-      // Station 4: Validate wattage is entered
-      if (currentStationId === 4 && (!panelWattage || parseFloat(panelWattage) <= 0)) {
-        setError('Panel wattage is required for Station 4');
-        setIsProcessing(false);
-        return;
+      // Station 4: Validate wattage is entered and within acceptable range for panel type
+      if (currentStationId === 4) {
+        if (!panelWattage || parseFloat(panelWattage) <= 0) {
+          setError('Panel wattage is required for Station 4');
+          setIsProcessing(false);
+          return;
+        }
+
+        // Validate wattage against panel type acceptable range
+        if (currentPanel?.panelType) {
+          const wattageRanges: Record<string, { min: number; max: number }> = {
+            '200WT': { min: 195, max: 206 },
+            '220WT': { min: 214, max: 227 },
+            '220M6': { min: 214, max: 227 },
+            '330WT': { min: 320, max: 340 },
+            '450WT': { min: 439, max: 463.5 },
+            '450BT': { min: 439, max: 463.5 }
+          };
+
+          const wattageRange = wattageRanges[currentPanel.panelType];
+          const wattageValue = parseFloat(panelWattage);
+
+          if (wattageRange) {
+            if (wattageValue < wattageRange.min || wattageValue > wattageRange.max) {
+              setError(`Wattage ${wattageValue}W is outside acceptable range (${wattageRange.min}-${wattageRange.max}W) for ${currentPanel.panelType} panel. Please verify the measurement.`);
+              setIsProcessing(false);
+              return;
+            }
+          }
+        }
       }
 
       // Validate required fields for FAIL results (Station 1 doesn't require Failure Type or JBOX Options)
@@ -715,6 +864,12 @@ export default function StationWorkflow({ stationId: propStationId, className = 
 
       debugLog('[SUBMIT] Calling submitInspectionResults', { stationId: currentStationId, panelId: currentPanel.id });
 
+      // Determine if this inspection needs sequence verification
+      // This is needed when offline at Stations 2, 3, or 4
+      const isCurrentlyOffline = !navigator.onLine;
+      const needsSequenceVerification = isCurrentlyOffline && currentStationId > 1;
+      const previousStationId = currentStationId > 1 ? currentStationId - 1 : undefined;
+
       let result;
       try {
         result = await stationWorkflowService.submitInspectionResults(
@@ -724,13 +879,19 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           inspectionResult,
           notesToSubmit,
           currentPanel.barcode, // Pass barcode for offline queueing
-          panelWattage ? parseFloat(panelWattage) : undefined // Pass wattage if available
+          panelWattage ? parseFloat(panelWattage) : undefined, // Pass wattage if available
+          needsSequenceVerification, // Pass verification flag
+          previousStationId // Pass previous station ID for verification
         );
         debugLog('[SUBMIT] API call successful', result);
         
         // Check if the inspection was queued offline
         if (result.queued) {
-          setLastActionMessage('✅ Inspection saved offline - will sync when connected');
+          if (needsSequenceVerification) {
+            setLastActionMessage('✅ Inspection saved offline - sequence verification will occur when connection is restored');
+          } else {
+            setLastActionMessage('✅ Inspection saved offline - will sync when connected');
+          }
           playTone('success');
         }
       } catch (apiError) {
@@ -933,12 +1094,34 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           isOpen={showHistoryPopup}
           barcode={currentPanel.barcode}
           onClose={() => setShowHistoryPopup(false)}
+          stationId={currentStationId || undefined}
         />
       )}
       {/* Live region for audio/visual feedback */}
       <div ref={liveRegionRef} aria-live="polite" aria-atomic="true" className="sr-only">
         {lastActionMessage}
       </div>
+      {/* Offline Status Banner */}
+      {!isOnline && (
+        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mb-4">
+          <div className="flex items-start space-x-3">
+            <NoSymbolIcon className="h-5 w-5 text-yellow-600 mt-0.5 flex-shrink-0" />
+            <div className="flex-1">
+              <h4 className="text-sm font-medium text-yellow-800">Working Offline</h4>
+              {currentStationId && currentStationId > 1 ? (
+                <p className="text-sm text-yellow-700 mt-1">
+                  Sequence validation will be verified when connection is restored. You can continue working normally.
+                </p>
+              ) : (
+                <p className="text-sm text-yellow-700 mt-1">
+                  You can continue working offline. All operations will sync when connection is restored.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Station Header */}
       <div className="card">
         <div className="flex items-center justify-between">
@@ -1035,10 +1218,13 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                   currentPanel.status === 'SCANNED' ? 'bg-blue-100 text-blue-800' :
                   currentPanel.status === 'IN_PROGRESS' ? 'bg-yellow-100 text-yellow-800' :
                   currentPanel.status === 'COMPLETED' ? 'bg-green-100 text-green-800' :
+                  currentPanel.status === 'ON_PALLET' ? 'bg-purple-100 text-purple-800' :
                   currentPanel.status === 'FAILED' ? 'bg-red-100 text-red-800' :
                   'bg-gray-100 text-gray-800'
                 }`}>
-                  {currentPanel.status}
+                  {currentPanel.status === 'IN_PROGRESS' ? 'In Progress' :
+                   currentPanel.status === 'ON_PALLET' ? 'On Pallet' :
+                   currentPanel.status}
                 </span>
               </p>
             </div>

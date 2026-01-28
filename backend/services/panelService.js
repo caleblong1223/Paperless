@@ -360,19 +360,23 @@ export class PanelService {
    */
   async findByBarcode(barcode) {
     try {
+      // Normalize barcode to uppercase for case-insensitive lookup
+      const normalizedBarcode = barcode ? barcode.toUpperCase().trim() : '';
+      
       const query = `
         SELECT p.*, 
                mo.order_number as mo_order_number,
                mo.target_quantity as mo_target_quantity,
+               mo.default_template_id as mo_default_template_id,
                s.name as current_station_name,
                s.station_type as current_station_type
         FROM panels p
         LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
         LEFT JOIN stations s ON p.current_station_id = s.id
-        WHERE p.barcode = $1
+        WHERE UPPER(TRIM(p.barcode)) = $1
       `;
 
-      const result = await this.db.query(query, [barcode]);
+      const result = await this.db.query(query, [normalizedBarcode]);
 
       if (result.rows.length === 0) {
         return null;
@@ -388,7 +392,8 @@ export class PanelService {
         lineAssignment: {
           lineName: panel.line_assignment,
           lineNumber: panel.line_assignment === 'LINE_1' ? 1 : 2
-        }
+        },
+        mo_default_template_id: panel.mo_default_template_id || null
       };
 
     } catch (error) {

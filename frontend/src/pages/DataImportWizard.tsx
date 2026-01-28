@@ -87,6 +87,10 @@ export const DataImportWizard: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
+  const [isELImage, setIsELImage] = useState(false);
+  const [elBarcode, setElBarcode] = useState<string>('');
+  const [elTestDate, setElTestDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [elSide, setElSide] = useState<'front' | 'back'>('front');
 
   // Update step status
   const updateStepStatus = useCallback((stepId: number, status: ImportStep['status']) => {
@@ -99,8 +103,8 @@ export const DataImportWizard: React.FC = () => {
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      // Validate file type
-      const validTypes = ['.csv', '.xlsx', '.pdf'];
+      // Validate file type (now includes EL images)
+      const validTypes = ['.csv', '.xlsx', '.pdf', '.jpg', '.jpeg', '.png'];
       const fileExt = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
       
       if (!validTypes.includes(fileExt)) {
@@ -115,6 +119,23 @@ export const DataImportWizard: React.FC = () => {
         return;
       }
 
+      // Check if file is an image
+      const isImage = ['.jpg', '.jpeg', '.png'].includes(fileExt);
+      setIsELImage(isImage);
+      
+      // Try to extract barcode from filename if it's an image
+      if (isImage) {
+        // Try to find barcode pattern in filename (CRS followed by digits and letters)
+        const barcodePattern = /CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}/;
+        const barcodeMatch = file.name.match(barcodePattern);
+        if (barcodeMatch) {
+          setElBarcode(barcodeMatch[0]);
+        }
+      } else {
+        setIsELImage(false);
+        setElBarcode('');
+      }
+      
       setSelectedFile(file);
       setError(null);
     }
@@ -123,6 +144,17 @@ export const DataImportWizard: React.FC = () => {
   // Step 2: Validate Data
   const handleValidate = useCallback(async () => {
     if (!selectedFile) return;
+
+    // Skip validation for EL images - go directly to import
+    if (isELImage) {
+      if (!elBarcode || elBarcode.length < 13) {
+        setError('Please enter a valid panel barcode (13 characters, e.g., CRS25WT14400001)');
+        return;
+      }
+      updateStepStatus(3, 'complete');
+      setCurrentStep(4);
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -144,6 +176,13 @@ export const DataImportWizard: React.FC = () => {
       }
 
       const uploadData = await uploadResponse.json();
+
+      // Check if upload detected an image
+      if (uploadData.file?.type === 'el_image') {
+        setIsELImage(true);
+        setError(null);
+        return;
+      }
 
       // Validate uploaded data
       const validateResponse = await fetch('/api/v1/import/validate', {
@@ -180,7 +219,7 @@ export const DataImportWizard: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [selectedFile, moId, allowUpdates, strictMode, updateStepStatus]);
+  }, [selectedFile, moId, allowUpdates, strictMode, updateStepStatus, isELImage, elBarcode]);
 
   // Step 3: Process Import
   const handleImport = useCallback(async () => {
@@ -192,29 +231,89 @@ export const DataImportWizard: React.FC = () => {
     updateStepStatus(5, 'current');
 
     try {
-      const formData = new FormData();
-      formData.append('file', selectedFile);
-      formData.append('moId', moId || '');
-      formData.append('allowUpdates', String(allowUpdates));
-      formData.append('strictMode', String(strictMode));
+      // Handle EL image import differently
+      if (isELImage) {
+        if (!elBarcode || elBarcode.length < 13) {
+          setError('Please enter a valid panel barcode');
+          setLoading(false);
+          return;
+        }
 
-      const response = await fetch('/api/v1/import/process', {
-        method: 'POST',
-        body: formData
-      });
+        // Upload file first
+        const uploadFormData = new FormData();
+        uploadFormData.append('file', selectedFile);
 
-      if (!response.ok) {
-        throw new Error('Import failed');
-      }
+        const uploadResponse = await fetch('/api/v1/import/upload', {
+          method: 'POST',
+          body: uploadFormData
+        });
 
-      const result = await response.json();
-      setImportResult(result.data);
-      
-      if (result.data.success) {
-        updateStepStatus(5, 'complete');
+        if (!uploadResponse.ok) {
+          throw new Error('Failed to upload image');
+        }
+
+        const uploadData = await uploadResponse.json();
+
+        // Import EL image with barcode
+        const importResponse = await fetch('/api/v1/import/el-image', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            filename: uploadData.file.filename,
+            barcode: elBarcode,
+            testDate: elTestDate || new Date().toISOString(),
+            side: elSide
+          })
+        });
+
+        if (!importResponse.ok) {
+          const errorData = await importResponse.json();
+          throw new Error(errorData.message || 'EL image import failed');
+        }
+
+        const result = await importResponse.json();
+        
+        setImportResult({
+          success: result.success,
+          message: result.message || 'EL image imported successfully',
+          result: result.result
+        });
+        
+        if (result.success) {
+          updateStepStatus(5, 'complete');
+        } else {
+          updateStepStatus(5, 'error');
+          setError('Import failed');
+        }
+
       } else {
-        updateStepStatus(5, 'error');
-        setError('Import completed with errors');
+        // Regular data file import
+        const formData = new FormData();
+        formData.append('file', selectedFile);
+        formData.append('moId', moId || '');
+        formData.append('allowUpdates', String(allowUpdates));
+        formData.append('strictMode', String(strictMode));
+
+        const response = await fetch('/api/v1/import/process', {
+          method: 'POST',
+          body: formData
+        });
+
+        if (!response.ok) {
+          throw new Error('Import failed');
+        }
+
+        const result = await response.json();
+        setImportResult(result.data);
+        
+        if (result.data.success) {
+          updateStepStatus(5, 'complete');
+        } else {
+          updateStepStatus(5, 'error');
+          setError('Import completed with errors');
+        }
       }
 
     } catch (err) {
@@ -223,7 +322,7 @@ export const DataImportWizard: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [selectedFile, moId, allowUpdates, strictMode, updateStepStatus]);
+  }, [selectedFile, moId, allowUpdates, strictMode, updateStepStatus, isELImage, elBarcode, elTestDate, elSide]);
 
   // Navigation
   const goToNextStep = useCallback(() => {
@@ -255,6 +354,10 @@ export const DataImportWizard: React.FC = () => {
     setLoading(false);
     setError(null);
     setProgress(0);
+    setIsELImage(false);
+    setElBarcode('');
+    setElTestDate(new Date().toISOString().split('T')[0]);
+    setElSide('front');
   }, []);
 
   // Render step content
@@ -267,7 +370,7 @@ export const DataImportWizard: React.FC = () => {
               <DocumentTextIcon className="mx-auto h-12 w-12 text-gray-400" />
               <h3 className="mt-2 text-sm font-medium text-gray-900">Select Import File</h3>
               <p className="mt-1 text-sm text-gray-500">
-                Upload CSV, XLSX, or PDF files with panel data
+                Upload CSV, XLSX, PDF files with panel data, or EL test images (JPG/PNG)
               </p>
             </div>
 
@@ -282,12 +385,12 @@ export const DataImportWizard: React.FC = () => {
                     <input
                       type="file"
                       className="sr-only"
-                      accept=".csv,.xlsx,.pdf"
+                      accept=".csv,.xlsx,.pdf,.jpg,.jpeg,.png"
                       onChange={handleFileSelect}
                     />
                   </div>
                   <p className="text-xs text-gray-500">
-                    CSV, XLSX, or PDF up to 50MB
+                    CSV, XLSX, PDF, or JPG/PNG images up to 50MB
                   </p>
                 </div>
               </label>
@@ -314,29 +417,88 @@ export const DataImportWizard: React.FC = () => {
         return (
           <div className="space-y-6">
             <div>
-              <h3 className="text-lg font-medium text-gray-900">Import Configuration</h3>
+              <h3 className="text-lg font-medium text-gray-900">
+                {isELImage ? 'EL Image Configuration' : 'Import Configuration'}
+              </h3>
               <p className="mt-1 text-sm text-gray-500">
-                Configure how the data should be imported
+                {isELImage 
+                  ? 'Configure EL test image import settings'
+                  : 'Configure how the data should be imported'}
               </p>
             </div>
 
-            <div className="space-y-4">
-              <div>
-                <label htmlFor="moId" className="block text-sm font-medium text-gray-700">
-                  Manufacturing Order ID (Optional)
-                </label>
-                <input
-                  type="text"
-                  id="moId"
-                  value={moId}
-                  onChange={(e) => setMoId(e.target.value)}
-                  className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Enter MO ID or leave empty for auto-assignment"
-                />
-                <p className="mt-1 text-xs text-gray-500">
-                  If left empty, panels will be auto-assigned to existing or new MOs
-                </p>
+            {isELImage ? (
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="elBarcode" className="block text-sm font-medium text-gray-700">
+                    Panel Barcode <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="elBarcode"
+                    value={elBarcode}
+                    onChange={(e) => setElBarcode(e.target.value.toUpperCase())}
+                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                    placeholder="CRS25WT14400001"
+                    maxLength={20}
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    Enter the 13-character panel barcode (e.g., CRS25WT14400001)
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="elTestDate" className="block text-sm font-medium text-gray-700">
+                    Test Date
+                  </label>
+                  <input
+                    type="date"
+                    id="elTestDate"
+                    value={elTestDate}
+                    onChange={(e) => setElTestDate(e.target.value)}
+                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    Date when the EL test was performed
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="elSide" className="block text-sm font-medium text-gray-700">
+                    Image Side
+                  </label>
+                  <select
+                    id="elSide"
+                    value={elSide}
+                    onChange={(e) => setElSide(e.target.value as 'front' | 'back')}
+                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                  >
+                    <option value="front">Front</option>
+                    <option value="back">Back</option>
+                  </select>
+                  <p className="mt-1 text-xs text-gray-500">
+                    Specify whether this is a front or back EL test image
+                  </p>
+                </div>
               </div>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="moId" className="block text-sm font-medium text-gray-700">
+                    Manufacturing Order ID (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    id="moId"
+                    value={moId}
+                    onChange={(e) => setMoId(e.target.value)}
+                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                    placeholder="Enter MO ID or leave empty for auto-assignment"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    If left empty, panels will be auto-assigned to existing or new MOs
+                  </p>
+                </div>
 
               <div className="flex items-start">
                 <div className="flex items-center h-5">
@@ -377,7 +539,8 @@ export const DataImportWizard: React.FC = () => {
                   </p>
                 </div>
               </div>
-            </div>
+              </div>
+            )}
           </div>
         );
 

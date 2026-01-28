@@ -13,18 +13,9 @@ const toastVariants = cva(
         info: 'border-blue-200 text-blue-800 bg-blue-50',
         neutral: 'border-gray-200 text-gray-800 bg-gray-50',
       },
-      position: {
-        'top-left': 'top-4 left-4',
-        'top-right': 'top-4 right-4',
-        'top-center': 'top-4 left-1/2 transform -translate-x-1/2',
-        'bottom-left': 'bottom-4 left-4',
-        'bottom-right': 'bottom-4 right-4',
-        'bottom-center': 'bottom-4 left-1/2 transform -translate-x-1/2',
-      },
     },
     defaultVariants: {
       type: 'neutral',
-      position: 'top-right',
     },
   }
 );
@@ -107,15 +98,14 @@ export const Toast = React.forwardRef<HTMLDivElement, ToastProps>(
       <Component
         ref={ref}
         className={cn(
-          'fixed z-50 transition-all duration-300 ease-in-out',
-          position,
+          'relative z-50 transition-all duration-300 ease-in-out',
           className
         )}
         role="alert"
         aria-live="assertive"
         {...props}
       >
-        <div className={cn(toastVariants({ type, position }))}>
+        <div className={cn(toastVariants({ type }))}>
           <div className="flex-shrink-0 mr-3">
             {toastIcons[type as keyof typeof toastIcons]}
           </div>

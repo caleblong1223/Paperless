@@ -374,23 +374,53 @@ class SessionManagementService {
    */
   async cleanupExpiredSessions() {
     try {
-      // Clean up expired sessions
-      const sessionQuery = `
-        UPDATE user_sessions 
-        SET is_active = false, invalidated_at = CURRENT_TIMESTAMP, invalidation_reason = 'expired'
-        WHERE expires_at <= CURRENT_TIMESTAMP 
-        AND is_active = true
+      // Check if invalidated_at column exists
+      const columnCheckQuery = `
+        SELECT column_name 
+        FROM information_schema.columns 
+        WHERE table_name = 'user_sessions' 
+        AND column_name = 'invalidated_at'
       `;
+      const columnCheck = await databaseManager.query(columnCheckQuery);
+      const hasInvalidationFields = columnCheck.rows.length > 0;
+
+      // Clean up expired sessions
+      // Use different query based on whether invalidation fields exist
+      let sessionQuery;
+      if (hasInvalidationFields) {
+        sessionQuery = `
+          UPDATE user_sessions 
+          SET is_active = false, invalidated_at = CURRENT_TIMESTAMP, invalidation_reason = 'expired'
+          WHERE expires_at <= CURRENT_TIMESTAMP 
+          AND is_active = true
+        `;
+      } else {
+        // Fallback for older schema without invalidation fields
+        sessionQuery = `
+          UPDATE user_sessions 
+          SET is_active = false
+          WHERE expires_at <= CURRENT_TIMESTAMP 
+          AND is_active = true
+        `;
+      }
 
       const sessionResult = await databaseManager.query(sessionQuery);
 
-      // Clean up expired blacklisted tokens
-      const tokenQuery = `
-        DELETE FROM token_blacklist 
-        WHERE expires_at <= CURRENT_TIMESTAMP
-      `;
-
-      const tokenResult = await databaseManager.query(tokenQuery);
+      // Clean up expired blacklisted tokens (only if table exists)
+      let tokenResult = { rowCount: 0 };
+      try {
+        const tokenQuery = `
+          DELETE FROM token_blacklist 
+          WHERE expires_at <= CURRENT_TIMESTAMP
+        `;
+        tokenResult = await databaseManager.query(tokenQuery);
+      } catch (tokenError) {
+        // token_blacklist table might not exist, which is okay
+        manufacturingLogger.debug('token_blacklist table not found, skipping token cleanup', {
+          error: tokenError.message,
+          category: 'session_cleanup'
+        });
+      }
 
       if (sessionResult.rowCount > 0 || tokenResult.rowCount > 0) {
         manufacturingLogger.info('Expired sessions and tokens cleaned up', {
@@ -403,6 +433,7 @@ class SessionManagementService {
     } catch (error) {
       manufacturingLogger.error('Failed to cleanup expired sessions', {
         error: error.message,
+        errorCode: error.code,
         category: 'session_cleanup'
       });
     }

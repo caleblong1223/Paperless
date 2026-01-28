@@ -101,6 +101,10 @@ class HistoricalDataService {
         paramIndex++;
       }
 
+      // Exclude test MOs: validation test MOs and customer test MOs
+      whereConditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      whereConditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
+
       const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
 
       // Main query with comprehensive data

@@ -1,8 +1,8 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useNavigate, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import Button from '../components/ui/Button'
-import { QrCodeIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline'
+import { QrCodeIcon, EyeIcon, EyeSlashIcon, WifiIcon, NoSymbolIcon } from '@heroicons/react/24/outline'
 
 export default function StationLogin() {
   const [formData, setFormData] = useState({
@@ -12,6 +12,21 @@ export default function StationLogin() {
   const [isLoading, setIsLoading] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [showPassword, setShowPassword] = useState(false)
+  const [isOnline, setIsOnline] = useState(navigator.onLine)
+  
+  // Track online/offline status
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true)
+    const handleOffline = () => setIsOnline(false)
+    
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
 
   const { login, isAuthenticated, user, logout } = useAuth()
   const navigate = useNavigate()
@@ -127,6 +142,24 @@ export default function StationLogin() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-md w-full space-y-8">
+        {/* Offline Warning */}
+        {!isOnline && (
+          <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+            <div className="flex items-start space-x-3">
+              <NoSymbolIcon className="h-5 w-5 text-red-600 mt-0.5 flex-shrink-0" />
+              <div className="flex-1">
+                <h4 className="text-sm font-medium text-red-800">Network Unavailable</h4>
+                <p className="text-sm text-red-700 mt-1">
+                  Login requires a network connection. Please ensure you're connected to the internet and try again.
+                </p>
+                <p className="text-xs text-red-600 mt-2">
+                  <strong>Note:</strong> If you were already logged in, you can continue working offline. Please login while online at the start of your shift.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+        
         <div>
           <div className="flex justify-center">
             <QrCodeIcon className="h-16 w-16 text-primary-600" />
@@ -219,10 +252,15 @@ export default function StationLogin() {
               type="submit"
               variant="primary"
               className="w-full"
-              disabled={isLoading}
+              disabled={isLoading || !isOnline}
             >
-              {isLoading ? 'Signing in...' : 'Sign in to Station Panel'}
+              {isLoading ? 'Signing in...' : !isOnline ? 'Login (Offline)' : 'Sign in to Station Panel'}
             </Button>
+            {!isOnline && (
+              <p className="text-xs text-center text-gray-500 mt-2">
+                Login disabled while offline. Please connect to the network first.
+              </p>
+            )}
           </div>
         </form>
       </div>

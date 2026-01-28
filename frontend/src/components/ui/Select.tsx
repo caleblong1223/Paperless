@@ -101,6 +101,8 @@ export interface SelectProps
   label?: string;
   // Helper text below the select
   helperText?: string;
+  // Alias for helperText (for backwards compatibility)
+  helpText?: string;
   // Error message
   error?: string;
   // Success message
@@ -133,6 +135,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
       fullWidth,
       label,
       helperText,
+      helpText, // Alias for helperText
       error,
       success,
       warning,
@@ -165,11 +168,14 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
     // Generate unique ID if not provided
     const selectId = id || `select-${Math.random().toString(36).substr(2, 9)}`;
     
+    // Use helpText as alias for helperText if provided
+    const actualHelperText = helperText || helpText;
+    
     // Validation state
     const hasError = !!error;
     const hasSuccess = !!success;
     const hasWarning = !!warning;
-    const hasHelperText = !!helperText;
+    const hasHelperText = !!actualHelperText;
     
     // Filter options based on search query
     const filteredOptions = searchable && searchQuery
@@ -399,7 +405,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
             )}
             {hasHelperText && !hasError && !hasSuccess && !hasWarning && (
               <p id={`${selectId}-helper`} className="text-sm text-gray-500">
-                {helperText}
+                {actualHelperText}
               </p>
             )}
           </div>

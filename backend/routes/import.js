@@ -12,6 +12,10 @@ import { createDataMappingEngine } from '../services/dataMappingEngine.js';
 import { ManufacturingLogger } from '../middleware/logger.js';
 import dataImportService, { DataImportError } from '../services/dataImportService.js';
 import importSessionService from '../services/importSessionService.js';
+import importSettingsController from '../controllers/importSettingsController.js';
+import elImportService from '../services/elImportService.js';
+import { BARCODE_PATTERNS } from '../middleware/validation.js';
+import { databaseManager } from '../config/database.js';
 
 const router = express.Router();
 const logger = new ManufacturingLogger('ImportRoutes');
@@ -48,14 +52,36 @@ router.get('/config', async (req, res) => {
 router.post('/upload', singleFileUpload, async (req, res) => {
   try {
     const { file } = req.uploadedFile;
+    const ext = req.uploadedFile.extension?.toLowerCase() || '';
+    const isImage = ['.jpg', '.jpeg', '.png'].includes(ext);
     
     logger.info('File upload initiated', {
       filename: req.uploadedFile.originalName,
       size: req.uploadedFile.size,
-      extension: req.uploadedFile.extension
+      extension: req.uploadedFile.extension,
+      isImage
     });
     
-    // Parse the uploaded file
+    // Handle image files differently (EL images)
+    if (isImage) {
+      return res.json({
+        success: true,
+        file: {
+          filename: req.uploadedFile.filename,
+          originalName: req.uploadedFile.originalName,
+          size: req.uploadedFile.size,
+          format: 'IMAGE',
+          type: 'el_image'
+        },
+        preview: {
+          isImage: true,
+          requiresBarcode: true,
+          message: 'EL image uploaded. Please provide panel barcode to associate this image.'
+        }
+      });
+    }
+    
+    // Parse non-image files (CSV, XLSX, PDF)
     const parseResult = await fileParserService.parseFile(req.uploadedFile.path);
     
     if (!parseResult.success) {
@@ -375,6 +401,151 @@ router.post('/process', async (req, res) => {
 });
 
 /**
+ * POST /api/v1/import/el-image
+ * Import EL test image from wizard (fallback when automatic import fails)
+ */
+router.post('/el-image', async (req, res) => {
+  try {
+    const { filename, barcode, testDate, side = 'front' } = req.body;
+    
+    if (!filename) {
+      return res.status(400).json({
+        success: false,
+        error: 'Missing filename',
+        message: 'Please provide filename of uploaded image',
+        code: 'MISSING_FILENAME'
+      });
+    }
+
+    if (!barcode) {
+      return res.status(400).json({
+        success: false,
+        error: 'Missing barcode',
+        message: 'Please provide panel barcode to associate with this image',
+        code: 'MISSING_BARCODE'
+      });
+    }
+
+    // Validate barcode format (e.g., CRS25WT14400001)
+    if (!BARCODE_PATTERNS.FULL.test(barcode)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid barcode format',
+        message: 'Barcode must match format CRSYY[WB][TWB](36|40|60|72|144)#####',
+        code: 'INVALID_BARCODE'
+      });
+    }
+
+    logger.info('EL image import initiated', {
+      filename,
+      barcode,
+      testDate,
+      side,
+      userId: req.user?.id
+    });
+
+    const filePath = path.join(UPLOAD_CONFIG.TEMP_DIR, filename);
+
+    // Check if file exists
+    try {
+      await access(filePath, fsConstants.F_OK);
+    } catch {
+      logger.warn('EL image import aborted - file missing', { filename });
+      return res.status(404).json({
+        success: false,
+        error: 'File not found',
+        message: 'The uploaded image file could not be located',
+        code: 'FILE_NOT_FOUND'
+      });
+    }
+
+    // Parse test date or use current date
+    const testDateObj = testDate ? new Date(testDate) : new Date();
+
+    // Store EL image using elImportService
+    try {
+      const storageResult = await elImportService.storeELImage(
+        filePath,
+        barcode,
+        testDateObj,
+        side
+      );
+
+      // Verify panel exists
+      const panelQuery = 'SELECT id, barcode, line_number FROM panels WHERE barcode = $1';
+      const panelResult = await databaseManager.query(panelQuery, [barcode]);
+      const panelRows = panelResult?.rows || panelResult || [];
+
+      if (!panelRows || panelRows.length === 0) {
+        logger.warn('EL image imported but panel not found in database', { barcode });
+        // Don't fail - image is stored, panel may be imported later
+      }
+
+      // Cleanup temp file
+      try {
+        await unlink(filePath);
+      } catch (cleanupError) {
+        logger.warn('Failed to cleanup temp file after EL image import', {
+          filename,
+          error: cleanupError.message
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'EL image imported successfully',
+        result: {
+          barcode,
+          imagePath: storageResult.relativePath,
+          size: storageResult.size,
+          testDate: testDateObj.toISOString(),
+          side,
+          panelExists: panelRows && panelRows.length > 0
+        }
+      });
+
+    } catch (error) {
+      logger.error('EL image import failed', {
+        filename,
+        barcode,
+        error: error.message,
+        stack: error.stack
+      });
+
+      // Cleanup temp file on error
+      try {
+        await unlink(filePath);
+      } catch (cleanupError) {
+        logger.warn('Failed to cleanup temp file after error', {
+          filename,
+          error: cleanupError.message
+        });
+      }
+
+      return res.status(500).json({
+        success: false,
+        error: 'EL_IMAGE_IMPORT_ERROR',
+        message: error.message || 'Failed to import EL image',
+        code: 'STORAGE_ERROR'
+      });
+    }
+
+  } catch (error) {
+    logger.error('EL image import endpoint error', {
+      error: error.message,
+      stack: error.stack
+    });
+
+    return res.status(500).json({
+      success: false,
+      error: 'PROCESSING_ERROR',
+      message: error.message,
+      code: 'PROCESSING_ERROR'
+    });
+  }
+});
+
+/**
  * GET /api/v1/import/history
  * Get import history (placeholder for Subtask 19.7)
  */
@@ -508,6 +679,22 @@ router.delete('/cleanup/:filename', async (req, res) => {
       message: error.message
     });
   }
+});
+
+/**
+ * GET /api/v1/import/settings
+ * Get automatic import (Sun Simulator & EL) settings
+ */
+router.get('/settings', async (req, res) => {
+  return importSettingsController.getImportSettings(req, res);
+});
+
+/**
+ * PUT /api/v1/import/settings
+ * Update automatic import (Sun Simulator & EL) settings
+ */
+router.put('/settings', async (req, res) => {
+  return importSettingsController.updateImportSettings(req, res);
 });
 
 export default router;

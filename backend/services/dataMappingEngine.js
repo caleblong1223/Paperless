@@ -170,22 +170,15 @@ export const DATA_CONVERTERS = {
       return null;
     }
     
-    const str = String(value).toUpperCase().replace(/[^0-9]/g, '');
+    const str = String(value).toUpperCase().trim();
     
-    // Map to TYPE_XX format
-    const validTypes = ['36', '40', '60', '72', '144'];
+    // Valid panel types: 200WT, 220WT, 220M6, 330WT, 450WT, 450BT
+    const validTypes = ['200WT', '220WT', '220M6', '330WT', '450WT', '450BT'];
     if (validTypes.includes(str)) {
-      return `TYPE_${str}`;
+      return str;
     }
     
-    // Try to extract from longer strings
-    for (const type of validTypes) {
-      if (value.toString().includes(type)) {
-        return `TYPE_${type}`;
-      }
-    }
-    
-    throw new Error(`Invalid panel type: ${value}`);
+    throw new Error(`Invalid panel type: ${value}. Valid types: ${validTypes.join(', ')}`);
   }
 };
 

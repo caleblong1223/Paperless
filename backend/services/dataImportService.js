@@ -259,6 +259,8 @@ export class DataImportService extends EventEmitter {
    * Process batch of records
    * @param {Array} records - Array of valid records
    * @param {Object} options - Processing options
+   *   - mappingTemplate: string (e.g. 'SUN_SIMULATOR')
+   *   - source: string (optional explicit source, falls back to mappingTemplate)
    * @returns {Promise<Object>} Processing result
    */
   async processBatch(records, options = {}) {
@@ -293,7 +295,10 @@ export class DataImportService extends EventEmitter {
               record.mappedData,
               {
                 moId: options.moId,
-                dbClient: options.dbClient
+                dbClient: options.dbClient,
+                // Indicate the logical source of this data (used for sun simulator history)
+                source: options.source || options.mappingTemplate,
+                machineIdentifier: options.machineIdentifier || null
               }
             );
             

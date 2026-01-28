@@ -19,7 +19,7 @@ export const UPLOAD_CONFIG = {
   MAX_FILE_SIZE: 50 * 1024 * 1024,
   
   // Allowed file extensions
-  ALLOWED_EXTENSIONS: ['.csv', '.txt', '.xlsx', '.xls', '.pdf'],
+  ALLOWED_EXTENSIONS: ['.csv', '.txt', '.xlsx', '.xls', '.pdf', '.jpg', '.jpeg', '.png'],
   
   // Allowed MIME types
   ALLOWED_MIME_TYPES: [
@@ -27,7 +27,10 @@ export const UPLOAD_CONFIG = {
     'text/plain',
     'application/vnd.ms-excel',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'application/pdf'
+    'application/pdf',
+    'image/jpeg',
+    'image/jpg',
+    'image/png'
   ],
   
   // Upload directory

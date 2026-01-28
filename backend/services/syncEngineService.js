@@ -99,13 +99,29 @@ class SyncEngineService {
   }
 
   /**
+   * Get base URL for API requests
+   * NOTE: Node's global fetch requires an absolute URL (Node 18+ / undici)
+   */
+  getBaseUrl() {
+    return (
+      process.env.SYNC_API_URL ||
+      process.env.API_BASE_URL ||
+      process.env.SYNC_HEALTH_URL ||
+      `http://localhost:${process.env.PORT || 3000}`
+    );
+  }
+
+  /**
    * Check network connectivity
    */
   async checkNetworkConnectivity() {
     try {
       // Simple connectivity check
+      // NOTE: Node's global fetch requires an absolute URL (Node 18+ / undici)
+      const baseUrl = this.getBaseUrl();
+
       const startTime = Date.now();
-      const response = await fetch('/api/v1/health', { 
+      const response = await fetch(`${baseUrl}/api/v1/health`, { 
         method: 'GET',
         timeout: 5000
       });
@@ -503,7 +519,11 @@ class SyncEngineService {
           throw new Error(`Unknown table: ${tableName}`);
       }
 
-      const response = await fetch(endpoint, {
+      // NOTE: Node's global fetch requires an absolute URL
+      const baseUrl = this.getBaseUrl();
+      const absoluteUrl = `${baseUrl}${endpoint}`;
+
+      const response = await fetch(absoluteUrl, {
         method: method,
         headers: {
           'Content-Type': 'application/json',
@@ -546,7 +566,11 @@ class SyncEngineService {
           return null;
       }
 
-      const response = await fetch(endpoint, {
+      // NOTE: Node's global fetch requires an absolute URL
+      const baseUrl = this.getBaseUrl();
+      const absoluteUrl = `${baseUrl}${endpoint}`;
+
+      const response = await fetch(absoluteUrl, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${this.getAuthToken()}`

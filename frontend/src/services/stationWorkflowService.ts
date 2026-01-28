@@ -284,7 +284,9 @@ export class StationWorkflowService {
     result: 'PASS' | 'FAIL' = 'PASS',
     notes?: string,
     panelBarcode?: string,
-    wattage?: number
+    wattage?: number,
+    needsSequenceVerification?: boolean,
+    previousStationId?: number
   ): Promise<{ success: boolean; nextStep?: WorkflowStep; queued?: boolean }> {
     try {
       // Use offline-aware inspection service
@@ -295,7 +297,9 @@ export class StationWorkflowService {
         result,
         results,
         notes,
-        wattage
+        wattage,
+        needsSequenceVerification,
+        previousStationId
       );
 
       if (submitResult.queued) {

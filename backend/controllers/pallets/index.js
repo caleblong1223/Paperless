@@ -4,6 +4,7 @@
 import palletGenerationService, { PalletGenerationError } from '../../services/palletGenerationService.js';
 import palletDataService from '../../services/palletDataService.js';
 import palletSheetService from '../../services/palletSheetService.js';
+import { excelPalletSheetService, ExcelPalletSheetError } from '../../services/excelPalletSheetService.js';
 import { manufacturingLogger } from '../../middleware/logger.js';
 
 // Use logger directly in catch blocks to avoid context binding issues
@@ -99,18 +100,28 @@ class PalletController {
       const parsedLimit = Math.min(parseInt(limit) || 50, 100);
       const parsedOffset = parseInt(offset) || 0;
 
+      // Parse moId - ensure it's a valid number or undefined
+      let parsedMoId = undefined;
+      if (moId) {
+        const parsed = parseInt(moId);
+        if (!isNaN(parsed) && parsed > 0) {
+          parsedMoId = parsed;
+        }
+      }
+
       const pallets = await palletDataService.getPallets({
         status,
-        moId: moId ? parseInt(moId) : undefined,
+        moId: parsedMoId,
         dateRange,
         limit: parsedLimit,
         offset: parsedOffset
       });
 
       logger.info('Pallets retrieved via API', {
-        count: pallets.length,
+        count: pallets.data?.length || 0,
         status,
-        moId,
+        moId: parsedMoId,
+        originalMoId: moId,
         userId: req.user?.id
       });
 
@@ -245,7 +256,9 @@ class PalletController {
    */
   async getCurrentPallet(req, res) {
     try {
+      console.log('Getting current pallet for user:', req.user?.id);
       const currentPallet = await palletGenerationService.getCurrentPallet();
+      console.log('Current pallet result:', currentPallet ? 'found' : 'not found');
 
       if (!currentPallet) {
         return res.status(404).json({
@@ -266,6 +279,8 @@ class PalletController {
       });
 
     } catch (error) {
+      console.error('getCurrentPallet error:', error.message);
+      console.error('Stack:', error.stack);
       logger.error('Failed to get current pallet via API', {
         error: error.message,
         userId: req.user?.id,
@@ -275,7 +290,7 @@ class PalletController {
       res.status(500).json({
         success: false,
         message: 'Failed to fetch current pallet',
-        error: process.env.NODE_ENV === 'development' ? error.stack : undefined
+        error: process.env.NODE_ENV === 'development' ? error.stack : error.message
       });
     }
   }
@@ -683,7 +698,7 @@ class PalletController {
         });
       }
 
-      const validStatuses = ['OPEN', 'FULL', 'CLOSED', 'SHIPPED'];
+      const validStatuses = ['OPEN', 'FULL', 'ACTIVE', 'CLOSED', 'SHIPPED'];
       if (!validStatuses.includes(status)) {
         return res.status(400).json({
           success: false,
@@ -735,11 +750,37 @@ class PalletController {
    */
   async generatePalletSheet(req, res) {
     try {
+      console.log(`Excel ${req.method} request for pallet:`, req.params.id);
       const { id } = req.params;
       const palletId = normalizePalletId(id);
-      const { options = {} } = req.body || {};
+      console.log('Normalized pallet ID:', palletId);
+      
+      // Parse options from body (POST) or query string (GET)
+      let options = {};
+      if (req.method === 'POST') {
+        options = req.body?.options || req.body || {};
+      } else {
+        // For GET requests, parse options from query string
+        // Support both JSON string in query param or individual query params
+        if (req.query && req.query.options) {
+          try {
+            options = typeof req.query.options === 'string' 
+              ? JSON.parse(req.query.options) 
+              : req.query.options;
+          } catch (e) {
+            console.warn('Failed to parse options from query string, using empty object');
+            options = {};
+          }
+        }
+        // Also support individual query parameters that might override defaults
+        if (req.query && req.query.format) options.format = req.query.format;
+        if (req.query && req.query.includeSunData !== undefined) {
+          options.includeSunData = req.query.includeSunData === 'true' || req.query.includeSunData === true;
+        }
+      }
 
       if (palletId === null) {
+        console.log('Invalid pallet ID');
         return res.status(400).json({
           success: false,
           message: 'Invalid pallet ID'
@@ -748,11 +789,12 @@ class PalletController {
 
       // POST request: Generate and return metadata
       if (req.method === 'POST') {
-        const result = await palletSheetService.generatePalletSheet(palletId, options);
+        const result = await excelPalletSheetService.generatePalletSheet(palletId, options);
 
-        logger.info('Pallet sheet generated via API', {
+        logger.info('Excel pallet sheet generated via API', {
           palletId,
-          userId: req.user?.id
+          userId: req.user?.id,
+          options
         });
 
         return res.status(201).json({
@@ -761,36 +803,100 @@ class PalletController {
         });
       }
 
-      // GET request: Download PDF file
-      const result = await palletSheetService.generatePalletSheet(palletId, options);
-      
-      // Read the PDF file and send it
-      const fs = await import('fs/promises');
-      const pdfBuffer = await fs.readFile(result.pdfPath);
+      // GET request: Download Excel file
+      console.log('Generating Excel for pallet:', palletId, 'with options:', options);
+      const startTime = Date.now();
+      let result;
+      try {
+        // Add timeout wrapper for Excel generation (2 minutes)
+        const generationPromise = excelPalletSheetService.generatePalletSheet(palletId, options);
+        const timeoutPromise = new Promise((_, reject) => {
+          setTimeout(() => {
+            reject(new Error('Excel generation timed out after 2 minutes'));
+          }, 120000); // 2 minute timeout
+        });
+        
+        result = await Promise.race([generationPromise, timeoutPromise]);
+        const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
+        console.log(`Excel generation successful in ${elapsedTime}s, path:`, result.excelPath);
+      } catch (genError) {
+        const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
+        console.error(`Excel generation failed after ${elapsedTime}s:`, genError.message);
+        console.error('Error stack:', genError.stack);
+        return res.status(500).json({
+          success: false,
+          message: 'Failed to generate Excel file',
+          error: genError.message,
+          elapsedTime: `${elapsedTime}s`
+        });
+      }
 
-      logger.info('Pallet sheet downloaded via API', {
+      logger.info('Excel pallet sheet downloaded via API', {
         palletId,
         userId: req.user?.id
       });
 
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="pallet-${result.palletNumber}-sheet.pdf"`);
-      res.send(pdfBuffer);
+      // Read and send the Excel file
+      const fs = await import('fs');
+      // Use pallet number as-is (format like PLTMO-2025-001001 or P2024120110001 is already safe)
+      const palletNumber = result.palletNumber;
+      if (!palletNumber) {
+        console.error('⚠️ Pallet number is missing from result:', result);
+        return res.status(500).json({
+          success: false,
+          message: 'Pallet number not found in generated sheet',
+          error: 'Missing pallet number'
+        });
+      }
+      const filename = `${palletNumber}.xlsx`;
+
+      console.log('📄 Reading Excel file:', result.excelPath);
+      console.log('📝 Using filename:', filename);
+      console.log('🔢 Pallet number:', palletNumber);
+
+      let excelBuffer;
+      try {
+        excelBuffer = await fs.promises.readFile(result.excelPath);
+        console.log('File read successfully, size:', excelBuffer.length);
+      } catch (readError) {
+        console.error('File read error:', readError.message);
+        return res.status(500).json({
+          success: false,
+          message: 'Failed to read Excel file',
+          error: readError.message
+        });
+      }
+
+      // Set headers
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Length', excelBuffer.length);
+      res.setHeader('Cache-Control', 'no-cache');
+
+      console.log('Sending Excel file buffer');
+      res.status(200).send(excelBuffer);
 
     } catch (error) {
       logger.error('Failed to generate pallet sheet via API', {
         error: error.message,
         palletId: req.params.id,
-        userId: req.user?.id
+        userId: req.user?.id,
+        stack: error.stack
       });
 
-      const statusCode = error.message.includes('not found') ? 404 : 500;
-      res.status(statusCode).json({
-        success: false,
-        message: error.message || 'Failed to generate pallet sheet',
-        code: error.code || 'PALLET_SHEET_GENERATION_FAILED',
-        error: process.env.NODE_ENV === 'development' ? error.stack : undefined
-      });
+      // Make sure we haven't already sent a response
+      if (!res.headersSent) {
+        const statusCode = error.message.includes('not found') ? 404 : 500;
+        res.status(statusCode).json({
+          success: false,
+          message: error.message || 'Failed to generate pallet sheet',
+          code: error.code || 'PALLET_SHEET_GENERATION_FAILED',
+          error: process.env.NODE_ENV === 'development' ? error.stack : undefined
+        });
+      } else {
+        // If headers were already sent, we can't send JSON, so log the error
+        console.error('Error occurred after response headers were sent:', error);
+      }
     }
   }
 

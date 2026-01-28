@@ -15,3 +15,7 @@ ALTER TABLE pallets ADD CONSTRAINT check_pallet_number_format
 -- Update comment to reflect actual format
 COMMENT ON COLUMN pallets.pallet_number IS 'Unique pallet number in format PLT + MO_NUMBER + SEQUENCE (e.g., PLTMO-2025-001001)';
 
+
+
+
+

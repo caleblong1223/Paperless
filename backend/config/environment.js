@@ -22,11 +22,11 @@ const baseConfig = {
     barcodeFormat: /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/,
     dualLineConfig: {
       line1: {
-        panelTypes: ['36', '40', '60', '72'],
+        panelTypes: ['200W', '220W', '220M6', '330W'],
         stations: [1, 2, 3, 4]
       },
       line2: {
-        panelTypes: ['144'],
+        panelTypes: ['450W'],
         stations: [5, 6, 7, 8] // Station 5-8 for Line 2
       }
     },
@@ -91,10 +91,10 @@ const environments = {
     ...baseConfig,
     database: {
       host: process.env.DB_HOST || 'localhost',
-      port: parseInt(process.env.DB_PORT) || 5432,
+      port: parseInt(process.env.DB_PORT) || 5431,
       database: process.env.DB_NAME || 'solar_panel_tracking_dev',
       username: process.env.DB_USER || 'postgres',
-      password: process.env.DB_PASSWORD || 'password',
+      password: process.env.DB_PASSWORD || 'password123',
       ssl: false,
       pool: {
         min: 2,

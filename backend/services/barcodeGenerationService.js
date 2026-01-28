@@ -62,10 +62,43 @@ class BarcodeGenerationService {
         });
       }
       
+      // Validate frame_type
+      if (!mo.frame_type || (mo.frame_type !== 'SILVER' && mo.frame_type !== 'BLACK')) {
+        throw new ValidationError('Invalid frame type for barcode generation', {
+          field: 'frame_type',
+          value: mo.frame_type,
+          allowedValues: ['SILVER', 'BLACK']
+        });
+      }
+      
       // Get frame and backsheet codes
       const frameCode = mo.frame_type === 'SILVER' ? 'W' : 'B';
       const backsheetCode = this._getBacksheetCode(mo.backsheet_type);
-      const panelCode = this._getPanelCode(mo.panel_type);
+      const panelCodeResult = this._getPanelCode(mo.panel_type);
+      
+      // Validate codes were generated successfully
+      if (!backsheetCode) {
+        throw new ValidationError('Invalid backsheet type for barcode generation', {
+          field: 'backsheet_type',
+          value: mo.backsheet_type,
+          allowedValues: ['TRANSPARENT', 'WHITE', 'BLACK'],
+          moId: moId,
+          orderNumber: mo.order_number
+        });
+      }
+      
+      if (!panelCodeResult) {
+        throw new ValidationError('Invalid panel type for barcode generation', {
+          field: 'panel_type',
+          value: mo.panel_type,
+          allowedValues: ['TYPE_36', 'TYPE_40', 'TYPE_60', 'TYPE_72', 'TYPE_144', '220M6', '220W', '220WT'],
+          moId: moId,
+          orderNumber: mo.order_number
+        });
+      }
+      
+      // panelCodeResult can be a string like "72" or "72M" for 220M6 panels
+      const panelCode = panelCodeResult;
       
       // Check how many barcodes already exist for this MO
       const existingQuery = `
@@ -109,7 +142,7 @@ class BarcodeGenerationService {
           continue;
         }
         
-        const barcode = `CRS${mo.year_code}${frameCode}${backsheetCode}${panelCode}${String(sequenceNumber).padStart(4, '0')}`;
+        const barcode = `CRS${mo.year_code}${frameCode}${backsheetCode}${panelCode}${String(sequenceNumber).padStart(5, '0')}`;
         barcodesToGenerate.push({
           barcode,
           sequence_number: sequenceNumber
@@ -135,7 +168,15 @@ class BarcodeGenerationService {
       }
       
       // Now start transaction for bulk insert
+      if (!databaseManager.getPool()) {
+        throw new DatabaseError('Database connection pool not available', 'database_unavailable');
+      }
+      
       client = await databaseManager.getClient();
+      if (!client) {
+        throw new DatabaseError('Failed to acquire database client', 'client_acquisition_failed');
+      }
+      
       await client.query('BEGIN');
       
       // Insert all barcodes in a single batch operation
@@ -232,7 +273,14 @@ class BarcodeGenerationService {
       
     } catch (error) {
       if (client) {
-        await client.query('ROLLBACK');
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          logger.error('Failed to rollback transaction', {
+            moId,
+            error: rollbackError.message
+          });
+        }
       }
       
       if (error instanceof ValidationError) {
@@ -243,17 +291,28 @@ class BarcodeGenerationService {
         moId,
         quantity,
         error: error.message,
-        stack: error.stack
+        stack: error.stack,
+        errorName: error.name,
+        errorCode: error.code
       });
       
       throw new DatabaseError('Failed to generate barcodes', 'barcode_generation', {
         moId,
         quantity,
-        originalError: error.message
+        originalError: error.message,
+        originalErrorName: error.name,
+        originalErrorCode: error.code
       });
     } finally {
       if (client) {
-        client.release();
+        try {
+          client.release();
+        } catch (releaseError) {
+          logger.error('Failed to release database client', {
+            moId,
+            error: releaseError.message
+          });
+        }
       }
     }
   }
@@ -675,15 +734,29 @@ class BarcodeGenerationService {
   // Helper methods
   
   _getBacksheetCode(backsheetType) {
+    if (!backsheetType) return null;
     const codes = {
       'TRANSPARENT': 'T',
       'WHITE': 'W',
       'BLACK': 'B'
     };
-    return codes[backsheetType];
+    return codes[backsheetType] || null;
   }
   
   _getPanelCode(panelType) {
+    if (!panelType) return null;
+    
+    // Handle 220M6 panel type - uses 72 cells with "M" modifier
+    if (panelType === '220M6' || panelType.includes('220M6') || panelType.endsWith('M6')) {
+      return '72M';
+    }
+    
+    // Handle 220W and 220WT panel types - use 40 cells with NO modifier
+    if (panelType === '220W' || panelType === '220WT' || 
+        (panelType.includes('220W') && !panelType.includes('220M6'))) {
+      return '40';
+    }
+    
     const codes = {
       'TYPE_36': '36',
       'TYPE_40': '40',
@@ -691,12 +764,16 @@ class BarcodeGenerationService {
       'TYPE_72': '72',
       'TYPE_144': '144'
     };
-    return codes[panelType];
+    return codes[panelType] || null;
   }
   
   _validateBarcodeFormat(barcode) {
-    // Updated to support 4-6 digit sequence numbers (legacy 4-digit + new 5-6 digit formats)
-    return /^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/.test(barcode);
+    // Updated to support:
+    // - Standard format: CRSYYFBPP#### (e.g., CRS26WT7200001)
+    // - Mod format: CRSYYFBPP#### (e.g., CRS26WT72M00001) - for 220M6 panels only
+    // - Standard format: CRSYYFBPP#### (e.g., CRS26WT4000001) - for 220W, 220WT panels (40 cells, no modifier)
+    // - 4-6 digit/alphanumeric sequence numbers
+    return /^CRS[0-9]{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/.test(barcode);
   }
   
   _parseBarcodeComponents(barcode) {
@@ -704,8 +781,17 @@ class BarcodeGenerationService {
     const frame_code = barcode.substring(5, 6);
     const backsheet_code = barcode.substring(6, 7);
     const panel_code = barcode.substring(7, 10);
+    
+    // Check if there's an "M" modifier after the panel code (for 220M6 panels only)
+    let sequence_start = 10;
+    let hasModifier = false;
+    if (barcode.length > 10 && barcode.charAt(10) === 'M') {
+      hasModifier = true;
+      sequence_start = 11;
+    }
+    
     // Support variable length sequences (4-6 characters)
-    const sequence_str = barcode.substring(10);
+    const sequence_str = barcode.substring(sequence_start);
     // Remove any leading letters and parse as integer
     const sequence = parseInt(sequence_str.replace(/^[A-Z]+/, ''));
     
@@ -715,7 +801,11 @@ class BarcodeGenerationService {
       'W': 'WHITE',
       'B': 'BLACK'
     }[backsheet_code];
-    const panel_type = `TYPE_${panel_code}`;
+    
+    // If there's an "M" modifier, determine panel type based on context
+    // For now, default to 220M6 if M modifier is present, but could be 220W or 220WT
+    // The actual panel type should be determined from the MO or panel record
+    const panel_type = hasModifier ? '220M6' : `TYPE_${panel_code}`;
     
     return {
       year_code,

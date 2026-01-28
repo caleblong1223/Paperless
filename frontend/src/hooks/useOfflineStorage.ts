@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { db } from '../database/config';
 import type { Panel, Inspection, SyncQueue } from '../database/config';
 import PanelStore from '../database/stores/panelStore';
@@ -364,87 +364,89 @@ export const useOfflineStorage = (options: UseOfflineStorageOptions = {}) => {
     }, [handleError])
   };
 
-  // Sync queue operations
-  const syncQueueOperations = {
-    // Get all sync queue items
-    getAll: useCallback(async (filters?: SyncQueueFilters) => {
-      try {
-        setLoading(true);
-        const data = await SyncQueueStore.getAll(filters);
-        if (isMounted.current) {
-          setSyncQueue(data);
-          setLoadingState(prev => ({ ...prev, isLoading: false }));
-        }
-        return data;
-      } catch (error) {
-        handleError(error instanceof Error ? error : new Error('Failed to get sync queue'));
-        return [];
-      }
-    }, [handleError]),
-
-    // Add item to sync queue
-    enqueue: useCallback(async (syncItem: Omit<SyncQueue, 'id' | 'createdAt' | 'retryCount' | 'lastRetry'>) => {
-      try {
-        setLoading(true);
-        const id = await SyncQueueStore.enqueue(syncItem);
-        await refreshAllData();
-        return id;
-      } catch (error) {
-        handleError(error instanceof Error ? error : new Error('Failed to enqueue sync item'));
-        throw error;
-      }
-    }, [refreshAllData, handleError]),
-
-    // Mark item as synced
-    markSynced: useCallback(async (id: number) => {
-      try {
-        setLoading(true);
-        await SyncQueueStore.markSynced(id);
-        await refreshAllData();
-      } catch (error) {
-        handleError(error instanceof Error ? error : new Error('Failed to mark item as synced'));
-        throw error;
-      }
-    }, [refreshAllData, handleError]),
-
-    // Mark item as failed
-    markFailed: useCallback(async (id: number, error?: string) => {
-      try {
-        setLoading(true);
-        await SyncQueueStore.markFailed(id, error);
-        await refreshAllData();
-      } catch (error) {
-        handleError(error instanceof Error ? error : new Error('Failed to mark item as failed'));
-        throw error;
-      }
-    }, [refreshAllData, handleError]),
-
-    // Get sync queue statistics
-    getStats: useCallback(async () => {
-      try {
-        setLoading(true);
-        const stats = await SyncQueueStore.getStats();
+  // Sync queue operations - extract callbacks first to memoize properly
+  const getAllSyncQueue = useCallback(async (filters?: SyncQueueFilters) => {
+    try {
+      setLoading(true);
+      const data = await SyncQueueStore.getAll(filters);
+      if (isMounted.current) {
+        setSyncQueue(data);
         setLoadingState(prev => ({ ...prev, isLoading: false }));
-        return stats;
-      } catch (error) {
-        handleError(error instanceof Error ? error : new Error('Failed to get sync queue stats'));
-        return null;
       }
-    }, [handleError]),
+      return data;
+    } catch (error) {
+      handleError(error instanceof Error ? error : new Error('Failed to get sync queue'));
+      return [];
+    }
+  }, [handleError, setLoading]);
 
-    // Process sync queue batch
-    processBatch: useCallback(async (batchSize?: number) => {
-      try {
-        setLoading(true);
-        const result = await SyncQueueStore.processBatch(batchSize);
-        await refreshAllData();
-        return result;
-      } catch (error) {
-        handleError(error instanceof Error ? error : new Error('Failed to process sync batch'));
-        throw error;
-      }
-    }, [refreshAllData, handleError])
-  };
+  const enqueueSyncItem = useCallback(async (syncItem: Omit<SyncQueue, 'id' | 'createdAt' | 'retryCount' | 'lastRetry'>) => {
+    try {
+      setLoading(true);
+      const id = await SyncQueueStore.enqueue(syncItem);
+      await refreshAllData();
+      return id;
+    } catch (error) {
+      handleError(error instanceof Error ? error : new Error('Failed to enqueue sync item'));
+      throw error;
+    }
+  }, [refreshAllData, handleError, setLoading]);
+
+  const markSyncedItem = useCallback(async (id: number) => {
+    try {
+      setLoading(true);
+      await SyncQueueStore.markSynced(id);
+      await refreshAllData();
+    } catch (error) {
+      handleError(error instanceof Error ? error : new Error('Failed to mark item as synced'));
+      throw error;
+    }
+  }, [refreshAllData, handleError, setLoading]);
+
+  const markFailedItem = useCallback(async (id: number, error?: string) => {
+    try {
+      setLoading(true);
+      await SyncQueueStore.markFailed(id, error);
+      await refreshAllData();
+    } catch (error) {
+      handleError(error instanceof Error ? error : new Error('Failed to mark item as failed'));
+      throw error;
+    }
+  }, [refreshAllData, handleError, setLoading]);
+
+  const getSyncStats = useCallback(async () => {
+    try {
+      setLoading(true);
+      const stats = await SyncQueueStore.getStats();
+      setLoadingState(prev => ({ ...prev, isLoading: false }));
+      return stats;
+    } catch (error) {
+      handleError(error instanceof Error ? error : new Error('Failed to get sync queue stats'));
+      return null;
+    }
+  }, [handleError, setLoading]);
+
+  const processSyncBatch = useCallback(async (batchSize?: number) => {
+    try {
+      setLoading(true);
+      const result = await SyncQueueStore.processBatch(batchSize);
+      await refreshAllData();
+      return result;
+    } catch (error) {
+      handleError(error instanceof Error ? error : new Error('Failed to process sync batch'));
+      throw error;
+    }
+  }, [refreshAllData, handleError, setLoading]);
+
+  // Memoize the operations object to prevent infinite loops
+  const syncQueueOperations = useMemo(() => ({
+    getAll: getAllSyncQueue,
+    enqueue: enqueueSyncItem,
+    markSynced: markSyncedItem,
+    markFailed: markFailedItem,
+    getStats: getSyncStats,
+    processBatch: processSyncBatch
+  }), [getAllSyncQueue, enqueueSyncItem, markSyncedItem, markFailedItem, getSyncStats, processSyncBatch]);
 
   // Database utility operations
   const databaseOperations = {

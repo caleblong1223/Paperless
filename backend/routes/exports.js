@@ -5,24 +5,49 @@
 
 import express from 'express';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import exportService from '../services/exportService.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { requireRole } from '../middleware/roleAuth.js';
+import { databaseManager } from '../config/database.js';
+import sunSimulatorService from '../services/sunSimulatorService.js';
+import elImportService from '../services/elImportService.js';
+import { promises as fs } from 'fs';
+import archiver from 'archiver';
+import { tmpdir } from 'os';
+import { randomUUID } from 'crypto';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const router = express.Router();
+
+/**
+ * Helper to format line assignment (LINE_1 -> Line 1)
+ */
+function formatLine(line) {
+  if (!line) return '';
+  const match = line.match(/LINE_(\d+)/);
+  return match ? `Line ${match[1]}` : line;
+}
 
 /**
  * Normalize and parse common filter query params
  */
 function buildFiltersFromQuery(query) {
-  const { from, to, line, status, mo, search } = query;
+  const { from, to, line, status, mo, search, barcode, tester, panelType, withinSpec, customer } = query;
   const filters = {};
-  if (from) filters.dateFrom = from;
-  if (to) filters.dateTo = to;
+  if (from) filters.from = from;
+  if (to) filters.to = to;
   if (line) filters.line = line;
   if (status) filters.status = status;
-  if (mo) filters.order_number = mo;
+  if (mo) filters.mo = mo;
   if (search) filters.search = search;
+  if (barcode) filters.barcode = barcode;
+  if (tester) filters.tester = tester;
+  if (panelType) filters.panelType = panelType;
+  if (customer) filters.customer = customer;
+  if (withinSpec !== undefined) filters.withinSpec = withinSpec === 'true' || withinSpec === true;
   return filters;
 }
 
@@ -39,8 +64,8 @@ router.get(
   '/panels.csv',
   guard(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']),
   asyncHandler(async (req, res) => {
-    const { databaseManager } = await import('../config/database.js');
-    const { status, mo } = req.query;
+    const filters = buildFiltersFromQuery(req.query);
+    const { status, mo, from, to, line, barcode, customer, panelType } = filters;
     
     try {
       // Build WHERE conditions
@@ -56,6 +81,44 @@ router.get(
         conditions.push(`mo.order_number = $${paramIndex++}`);
         values.push(mo);
       }
+      if (line) {
+        conditions.push(`p.line_assignment = $${paramIndex++}`);
+        values.push(line);
+      }
+      if (barcode) {
+        conditions.push(`p.barcode = $${paramIndex++}`);
+        values.push(barcode);
+      }
+      if (customer) {
+        conditions.push(`mo.customer_name ILIKE $${paramIndex++}`);
+        values.push(`%${customer}%`);
+      }
+      if (panelType) {
+        conditions.push(`p.panel_type = $${paramIndex++}`);
+        values.push(panelType);
+      }
+      if (from) {
+        // Normalize start date to beginning of day if only a date is provided
+        let fromDate = from;
+        if (!from.includes('T') && !from.includes(' ')) {
+          fromDate = `${from} 00:00:00`;
+        }
+        conditions.push(`p.created_at >= $${paramIndex++}::timestamp`);
+        values.push(fromDate);
+      }
+      if (to) {
+        // Normalize end date to end of day if only a date is provided
+        let toDate = to;
+        if (!to.includes('T') && !to.includes(' ')) {
+          toDate = `${to} 23:59:59`;
+        }
+        conditions.push(`p.created_at <= $${paramIndex++}::timestamp`);
+        values.push(toDate);
+      }
+      
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
       
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       
@@ -88,13 +151,6 @@ router.get(
         if (!panelType) return '';
         const match = panelType.match(/TYPE_(\d+)/);
         return match ? `${match[1]} Cell` : panelType;
-      };
-      
-      // Helper to format line assignment (LINE_1 -> Line 1)
-      const formatLine = (line) => {
-        if (!line) return '';
-        const match = line.match(/LINE_(\d+)/);
-        return match ? `Line ${match[1]}` : line;
       };
       
       // Build CSV - Barcode first, no ID column
@@ -143,8 +199,8 @@ router.get(
   '/manufacturing-orders.csv',
   guard(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']),
   asyncHandler(async (req, res) => {
-    const { databaseManager } = await import('../config/database.js');
-    const { status } = req.query;
+    const filters = buildFiltersFromQuery(req.query);
+    const { status, from, to, customer, panelType, mo } = filters;
     
     try {
       // Build WHERE conditions
@@ -160,6 +216,30 @@ router.get(
         values.push(...statuses);
         paramIndex += statuses.length;
       }
+      if (mo) {
+        conditions.push(`mo.order_number = $${paramIndex++}`);
+        values.push(mo);
+      }
+      if (customer) {
+        conditions.push(`mo.customer_name ILIKE $${paramIndex++}`);
+        values.push(`%${customer}%`);
+      }
+      if (panelType) {
+        conditions.push(`mo.panel_type = $${paramIndex++}`);
+        values.push(panelType);
+      }
+      if (from) {
+        conditions.push(`mo.created_at >= $${paramIndex++}`);
+        values.push(from);
+      }
+      if (to) {
+        conditions.push(`mo.created_at <= $${paramIndex++}`);
+        values.push(to + ' 23:59:59');
+      }
+      
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
       
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       
@@ -238,9 +318,45 @@ router.get(
   '/rework.csv',
   guard(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']),
   asyncHandler(async (req, res) => {
+    const filters = buildFiltersFromQuery(req.query);
+    const { from, to, status } = filters;
     const { databaseManager } = await import('../config/database.js');
     
     try {
+      // Build WHERE conditions
+      const conditions = [];
+      const values = [];
+      let paramIndex = 1;
+      
+      if (status) {
+        conditions.push(`rq.status = $${paramIndex++}`);
+        values.push(status.toUpperCase());
+      }
+      if (from) {
+        // Normalize start date to beginning of day if only a date is provided
+        let fromDate = from;
+        if (!from.includes('T') && !from.includes(' ')) {
+          fromDate = `${from} 00:00:00`;
+        }
+        conditions.push(`rq.created_at >= $${paramIndex++}::timestamp`);
+        values.push(fromDate);
+      }
+      if (to) {
+        // Normalize end date to end of day if only a date is provided
+        let toDate = to;
+        if (!to.includes('T') && !to.includes(' ')) {
+          toDate = `${to} 23:59:59`;
+        }
+        conditions.push(`rq.created_at <= $${paramIndex++}::timestamp`);
+        values.push(toDate);
+      }
+      
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
+      
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      
       // Get rework queue with panel info
       const query = `
         SELECT 
@@ -262,11 +378,12 @@ router.get(
         LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
         LEFT JOIN stations s ON rq.failed_at_station = s.id
         LEFT JOIN users u ON rq.assigned_to = u.id
+        ${whereClause}
         ORDER BY rq.created_at DESC
         LIMIT 10000
       `;
       
-      const result = await databaseManager.query(query);
+      const result = await databaseManager.query(query, values);
       
       // Build CSV
       const csvRows = [];
@@ -336,13 +453,27 @@ router.get(
         values.push(parseInt(station));
       }
       if (from) {
-        conditions.push(`i.created_at >= $${paramIndex++}`);
-        values.push(from);
+        // Normalize start date to beginning of day if only a date is provided
+        let fromDate = from;
+        if (!from.includes('T') && !from.includes(' ')) {
+          fromDate = `${from} 00:00:00`;
+        }
+        conditions.push(`i.created_at >= $${paramIndex++}::timestamp`);
+        values.push(fromDate);
       }
       if (to) {
-        conditions.push(`i.created_at <= $${paramIndex++}`);
-        values.push(to);
+        // Normalize end date to end of day if only a date is provided
+        let toDate = to;
+        if (!to.includes('T') && !to.includes(' ')) {
+          toDate = `${to} 23:59:59`;
+        }
+        conditions.push(`i.created_at <= $${paramIndex++}::timestamp`);
+        values.push(toDate);
       }
+      
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
       
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       
@@ -427,13 +558,27 @@ router.get(
         values.push(parseInt(station));
       }
       if (from) {
-        conditions.push(`i.created_at >= $${paramIndex++}`);
-        values.push(from);
+        // Normalize start date to beginning of day if only a date is provided
+        let fromDate = from;
+        if (!from.includes('T') && !from.includes(' ')) {
+          fromDate = `${from} 00:00:00`;
+        }
+        conditions.push(`i.created_at >= $${paramIndex++}::timestamp`);
+        values.push(fromDate);
       }
       if (to) {
-        conditions.push(`i.created_at <= $${paramIndex++}`);
-        values.push(to);
+        // Normalize end date to end of day if only a date is provided
+        let toDate = to;
+        if (!to.includes('T') && !to.includes(' ')) {
+          toDate = `${to} 23:59:59`;
+        }
+        conditions.push(`i.created_at <= $${paramIndex++}::timestamp`);
+        values.push(toDate);
       }
+      
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
       
       const whereClause = `WHERE ${conditions.join(' AND ')}`;
       
@@ -509,8 +654,9 @@ router.get(
   '/pallets.csv',
   guard(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']),
   asyncHandler(async (req, res) => {
+    const filters = buildFiltersFromQuery(req.query);
+    const { status, mo, from, to, customer, panelType } = filters;
     const { databaseManager } = await import('../config/database.js');
-    const { status, mo } = req.query;
     
     try {
       // Build WHERE conditions
@@ -526,6 +672,36 @@ router.get(
         conditions.push(`mo.order_number = $${paramIndex++}`);
         values.push(mo);
       }
+      if (customer) {
+        conditions.push(`mo.customer_name ILIKE $${paramIndex++}`);
+        values.push(`%${customer}%`);
+      }
+      if (panelType) {
+        conditions.push(`p.panel_type = $${paramIndex++}`);
+        values.push(panelType);
+      }
+      if (from) {
+        // Normalize start date to beginning of day if only a date is provided
+        let fromDate = from;
+        if (!from.includes('T') && !from.includes(' ')) {
+          fromDate = `${from} 00:00:00`;
+        }
+        conditions.push(`p.created_at >= $${paramIndex++}::timestamp`);
+        values.push(fromDate);
+      }
+      if (to) {
+        // Normalize end date to end of day if only a date is provided
+        let toDate = to;
+        if (!to.includes('T') && !to.includes(' ')) {
+          toDate = `${to} 23:59:59`;
+        }
+        conditions.push(`p.created_at <= $${paramIndex++}::timestamp`);
+        values.push(toDate);
+      }
+      
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
       
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       
@@ -590,6 +766,443 @@ router.get(
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename="pallets_export.csv"');
       res.send(headerLine);
+    }
+  })
+);
+
+/**
+ * GET /api/v1/exports/sun-simulator.csv
+ * Export sun simulator test data with filters
+ * Role: SYSTEM_ADMIN, PRODUCTION_SUPERVISOR
+ */
+router.get(
+  '/sun-simulator.csv',
+  guard(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']),
+  asyncHandler(async (req, res) => {
+    const filters = buildFiltersFromQuery(req.query);
+    const { from, to, barcode, tester, panelType, withinSpec } = filters;
+    
+    try {
+      // Build WHERE conditions
+      const conditions = [];
+      const values = [];
+      let paramIndex = 1;
+      
+      if (from) {
+        conditions.push(`ssm.test_date >= $${paramIndex++}`);
+        values.push(from);
+      }
+      if (to) {
+        conditions.push(`ssm.test_date <= $${paramIndex++}`);
+        values.push(to + ' 23:59:59');
+      }
+      if (barcode) {
+        conditions.push(`ssm.barcode ILIKE $${paramIndex++}`);
+        values.push(`%${barcode}%`);
+      }
+      if (tester) {
+        conditions.push(`ssm.tester_name = $${paramIndex++}`);
+        values.push(tester);
+      }
+      if (panelType) {
+        conditions.push(`ssm.panel_type = $${paramIndex++}`);
+        values.push(panelType);
+      }
+      if (withinSpec !== undefined) {
+        conditions.push(`ssm.within_spec = $${paramIndex++}`);
+        values.push(withinSpec);
+      }
+      
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
+      
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      
+      const query = `
+        SELECT 
+          ssm.barcode,
+          ssm.panel_type,
+          ssm.wattage_pmax,
+          ssm.vmp,
+          ssm.imp,
+          ssm.voc_measured,
+          ssm.isc_measured,
+          ssm.test_date,
+          ssm.within_spec,
+          ssm.tester_name,
+          ssm.notes,
+          ssm.created_at,
+          p.line_assignment,
+          mo.order_number as mo_number
+        FROM sun_simulator_measurements ssm
+        LEFT JOIN panels p ON ssm.barcode = p.barcode
+        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+        ${whereClause}
+        ORDER BY ssm.test_date DESC
+        LIMIT 50000
+      `;
+      
+      const result = await databaseManager.query(query, values);
+      
+      // Build CSV
+      const csvRows = [];
+      csvRows.push('Barcode,Panel Type,Line,MO Number,Wattage (W),Vmp (V),Imp (A),Voc Measured (V),Isc Measured (A),Test Date,Within Spec,Tester Name,Notes,Created At');
+      
+      for (const row of result.rows) {
+        csvRows.push([
+          row.barcode || '',
+          row.panel_type || '',
+          row.line_assignment ? formatLine(row.line_assignment) : '',
+          row.mo_number || '',
+          row.wattage_pmax != null ? parseFloat(row.wattage_pmax).toFixed(2) : '',
+          row.vmp != null ? parseFloat(row.vmp).toFixed(2) : '',
+          row.imp != null ? parseFloat(row.imp).toFixed(2) : '',
+          row.voc_measured != null ? parseFloat(row.voc_measured).toFixed(2) : '',
+          row.isc_measured != null ? parseFloat(row.isc_measured).toFixed(2) : '',
+          row.test_date || '',
+          row.within_spec ? 'Yes' : 'No',
+          row.tester_name || '',
+          `"${(row.notes || '').replace(/"/g, '""')}"`,
+          row.created_at || ''
+        ].join(','));
+      }
+      
+      // Add UTF-8 BOM for Excel compatibility
+      const BOM = '\uFEFF';
+      const csvContent = BOM + csvRows.join('\n');
+      
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="sun_simulator_${new Date().toISOString().split('T')[0]}.csv"`);
+      res.send(csvContent);
+    } catch (err) {
+      console.error('Sun Simulator export error:', err);
+      const headerLine = 'Barcode,Panel Type,Line,MO Number,Wattage (W),Vmp (V),Imp (A),Voc Measured (V),Isc Measured (A),Test Date,Within Spec,Tester Name,Notes,Created At\n';
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="sun_simulator_export.csv"');
+      res.send(headerLine);
+    }
+  })
+);
+
+/**
+ * GET /api/v1/exports/el-images.csv
+ * Export EL test image metadata with filters
+ * Role: SYSTEM_ADMIN, PRODUCTION_SUPERVISOR
+ */
+router.get(
+  '/el-images.csv',
+  guard(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']),
+  asyncHandler(async (req, res) => {
+    const filters = buildFiltersFromQuery(req.query);
+    const { from, to, barcode } = filters;
+    
+    try {
+      // Build WHERE conditions
+      const conditions = [];
+      const values = [];
+      let paramIndex = 1;
+      
+      if (from) {
+        conditions.push(`et.test_date >= $${paramIndex++}`);
+        values.push(from);
+      }
+      if (to) {
+        conditions.push(`et.test_date <= $${paramIndex++}`);
+        values.push(to + ' 23:59:59');
+      }
+      if (barcode) {
+        conditions.push(`et.barcode ILIKE $${paramIndex++}`);
+        values.push(`%${barcode}%`);
+      }
+      
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      
+      const query = `
+        SELECT 
+          et.barcode,
+          et.test_date,
+          et.result,
+          et.defects,
+          et.notes,
+          et.image_path,
+          et.front_image_path,
+          et.back_image_path,
+          et.image_size_bytes,
+          et.image_mime_type,
+          et.test_equipment,
+          et.operator_name,
+          et.created_at,
+          p.line_assignment,
+          mo.order_number as mo_number
+        FROM el_tests et
+        LEFT JOIN panels p ON et.barcode = p.barcode
+        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+        ${whereClause}
+        ORDER BY et.test_date DESC
+        LIMIT 50000
+      `;
+      
+      const result = await databaseManager.query(query, values);
+      
+      // Build CSV
+      const csvRows = [];
+      csvRows.push('Barcode,Panel Line,MO Number,Test Date,Result,Front Image Path,Back Image Path,Image Size (bytes),Image Type,Test Equipment,Operator Name,Defects,Notes,Created At');
+      
+      for (const row of result.rows) {
+        const defects = row.defects ? (typeof row.defects === 'string' ? row.defects : JSON.stringify(row.defects)) : '';
+        
+        csvRows.push([
+          row.barcode || '',
+          row.line_assignment ? formatLine(row.line_assignment) : '',
+          row.mo_number || '',
+          row.test_date || '',
+          row.result || '',
+          row.front_image_path || row.image_path || '',
+          row.back_image_path || '',
+          row.image_size_bytes || 0,
+          row.image_mime_type || '',
+          row.test_equipment || '',
+          row.operator_name || '',
+          `"${defects.replace(/"/g, '""')}"`,
+          `"${(row.notes || '').replace(/"/g, '""')}"`,
+          row.created_at || ''
+        ].join(','));
+      }
+      
+      // Add UTF-8 BOM for Excel compatibility
+      const BOM = '\uFEFF';
+      const csvContent = BOM + csvRows.join('\n');
+      
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="el_images_${new Date().toISOString().split('T')[0]}.csv"`);
+      res.send(csvContent);
+    } catch (err) {
+      console.error('EL Images export error:', err);
+      const headerLine = 'Barcode,Panel Line,MO Number,Test Date,Result,Front Image Path,Back Image Path,Image Size (bytes),Image Type,Test Equipment,Operator Name,Defects,Notes,Created At\n';
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="el_images_export.csv"');
+      res.send(headerLine);
+    }
+  })
+);
+
+/**
+ * GET /api/v1/exports/el-images.zip
+ * Export EL test images as a ZIP file with CSV metadata and all image files
+ * Role: SYSTEM_ADMIN, PRODUCTION_SUPERVISOR
+ */
+router.get(
+  '/el-images.zip',
+  guard(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']),
+  asyncHandler(async (req, res) => {
+    const filters = buildFiltersFromQuery(req.query);
+    const { from, to, barcode } = filters;
+    
+    const tempDir = path.join(tmpdir(), `el-export-${randomUUID()}`);
+    const csvPath = path.join(tempDir, 'el_images_metadata.csv');
+    const projectRoot = path.resolve(__dirname, '..', '..');
+    const elStorageBasePath = path.join(projectRoot, 'data', 'el');
+    
+    try {
+      // Create temp directory
+      await fs.mkdir(tempDir, { recursive: true });
+      
+      // Build WHERE conditions (same as CSV export)
+      const conditions = [];
+      const values = [];
+      let paramIndex = 1;
+      
+      if (from) {
+        conditions.push(`et.test_date >= $${paramIndex++}`);
+        values.push(from);
+      }
+      if (to) {
+        conditions.push(`et.test_date <= $${paramIndex++}`);
+        values.push(to + ' 23:59:59');
+      }
+      if (barcode) {
+        conditions.push(`et.barcode ILIKE $${paramIndex++}`);
+        values.push(`%${barcode}%`);
+      }
+      
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
+      
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      
+      // Query EL test data
+      const query = `
+        SELECT 
+          et.barcode,
+          et.test_date,
+          et.result,
+          et.defects,
+          et.notes,
+          et.image_path,
+          et.front_image_path,
+          et.back_image_path,
+          et.image_size_bytes,
+          et.image_mime_type,
+          et.test_equipment,
+          et.operator_name,
+          et.created_at,
+          p.line_assignment,
+          mo.order_number as mo_number
+        FROM el_tests et
+        LEFT JOIN panels p ON et.barcode = p.barcode
+        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+        ${whereClause}
+        ORDER BY et.test_date DESC
+        LIMIT 50000
+      `;
+      
+      const result = await databaseManager.query(query, values);
+      
+      if (result.rows.length === 0) {
+        // Clean up and return empty ZIP or error
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+        return res.status(404).json({
+          success: false,
+          error: 'No EL images found matching the criteria'
+        });
+      }
+      
+      // Build CSV content
+      const csvRows = [];
+      csvRows.push('Barcode,Panel Line,MO Number,Test Date,Result,Front Image Path,Back Image Path,Image Size (bytes),Image Type,Test Equipment,Operator Name,Defects,Notes,Created At');
+      
+      // Collect unique image paths
+      const imagePaths = new Set();
+      
+      for (const row of result.rows) {
+        const defects = row.defects ? (typeof row.defects === 'string' ? row.defects : JSON.stringify(row.defects)) : '';
+        const frontPath = row.front_image_path || row.image_path || '';
+        const backPath = row.back_image_path || '';
+        
+        csvRows.push([
+          row.barcode || '',
+          row.line_assignment ? formatLine(row.line_assignment) : '',
+          row.mo_number || '',
+          row.test_date || '',
+          row.result || '',
+          frontPath,
+          backPath,
+          row.image_size_bytes || 0,
+          row.image_mime_type || '',
+          row.test_equipment || '',
+          row.operator_name || '',
+          `"${defects.replace(/"/g, '""')}"`,
+          `"${(row.notes || '').replace(/"/g, '""')}"`,
+          row.created_at || ''
+        ].join(','));
+        
+        // Add image paths to collection (only if they exist)
+        if (frontPath) imagePaths.add(frontPath);
+        if (backPath) imagePaths.add(backPath);
+      }
+      
+      // Write CSV file
+      const BOM = '\uFEFF';
+      const csvContent = BOM + csvRows.join('\n');
+      await fs.writeFile(csvPath, csvContent, 'utf8');
+      
+      // Set response headers for ZIP download
+      const zipFilename = `el_images_${new Date().toISOString().split('T')[0]}.zip`;
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${zipFilename}"`);
+      
+      // Create ZIP archive
+      const archive = archiver('zip', {
+        zlib: { level: 9 } // Maximum compression
+      });
+      
+      // Handle archive events
+      archive.on('error', async (err) => {
+        console.error('ZIP archive error:', err);
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+        if (!res.headersSent) {
+          res.status(500).json({
+            success: false,
+            error: 'Failed to create ZIP archive',
+            details: err.message
+          });
+        }
+      });
+      
+      // Pipe archive to response
+      archive.pipe(res);
+      
+      // Add CSV file to ZIP
+      archive.file(csvPath, { name: 'el_images_metadata.csv' });
+      
+      // Add images to ZIP
+      let imagesAdded = 0;
+      let imagesSkipped = 0;
+      
+      for (const imagePath of imagePaths) {
+        try {
+          // Validate path (prevent directory traversal)
+          if (imagePath.includes('..') || path.isAbsolute(imagePath)) {
+            imagesSkipped++;
+            continue;
+          }
+          
+          const fullImagePath = path.join(elStorageBasePath, imagePath);
+          
+          // Check if file exists
+          try {
+            await fs.access(fullImagePath);
+          } catch {
+            // File doesn't exist, skip it
+            imagesSkipped++;
+            continue;
+          }
+          
+          // Add file to ZIP with organized structure: images/{barcode}/{filename}
+          // Extract barcode from path (panels/BARCODE/filename.jpg)
+          const pathParts = imagePath.split(path.sep);
+          if (pathParts.length >= 3) {
+            const barcode = pathParts[1];
+            const filename = pathParts.slice(2).join(path.sep);
+            const zipEntryPath = `images/${barcode}/${filename}`;
+            archive.file(fullImagePath, { name: zipEntryPath });
+            imagesAdded++;
+          } else {
+            // Fallback: use original path structure
+            archive.file(fullImagePath, { name: `images/${imagePath}` });
+            imagesAdded++;
+          }
+        } catch (error) {
+          console.warn(`Failed to add image to ZIP: ${imagePath}`, error.message);
+          imagesSkipped++;
+        }
+      }
+      
+      // Finalize the archive
+      await archive.finalize();
+      
+      // Clean up temp directory after a short delay (give ZIP time to stream)
+      setTimeout(async () => {
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      }, 5000);
+      
+      console.log(`EL Images ZIP export completed: ${imagesAdded} images added, ${imagesSkipped} skipped`);
+      
+    } catch (err) {
+      console.error('EL Images ZIP export error:', err);
+      
+      // Clean up temp directory
+      await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      
+      if (!res.headersSent) {
+        res.status(500).json({
+          success: false,
+          error: 'Failed to create EL images ZIP export',
+          details: err.message
+        });
+      }
     }
   })
 );

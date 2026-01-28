@@ -84,10 +84,10 @@ export class TemplateManagementService {
       let query = `
         SELECT 
           t.id, t.name, t.description, t.template_type, t.label_type,
-          t.width_mm, t.height_mm, t.is_active, t.is_default,
+          t.panel_type, t.width_mm, t.height_mm, t.is_active, t.is_default,
           t.created_at, t.updated_at,
           c.name as category_name,
-          u.username as created_by_username
+          COALESCE(u.username, 'System') as created_by_username
         FROM label_templates t
         LEFT JOIN label_template_categories c ON t.category_id = c.id
         LEFT JOIN users u ON t.created_by = u.id
@@ -121,7 +121,24 @@ export class TemplateManagementService {
         params.push(filters.is_active);
       }
       
+      if (filters.panel_type) {
+        paramCount++;
+        query += ` AND (t.panel_type = $${paramCount} OR t.panel_type IS NULL)`;
+        params.push(filters.panel_type);
+      }
+      
       query += ` ORDER BY t.name`;
+      
+      // Check if database is available
+      if (!dbManager || !dbManager.isConnected) {
+        this.logger.warn('Database not connected, returning empty template list', {
+          category: 'template_management'
+        });
+        return {
+          success: true,
+          data: []
+        };
+      }
       
       const result = await dbManager.query(query, params);
       
@@ -133,14 +150,26 @@ export class TemplateManagementService {
       
       return {
         success: true,
-        data: result.rows
+        data: result.rows || []
       };
     } catch (error) {
       this.logger.error('Failed to get templates', {
         error: error.message,
+        errorCode: error.code,
+        stack: error.stack,
         filters,
         category: 'template_management'
       });
+      
+      // If database is not connected, return empty array instead of throwing
+      if (error.code === 'DB_NOT_CONNECTED') {
+        this.logger.warn('Database not connected, returning empty template list');
+        return {
+          success: true,
+          data: []
+        };
+      }
+      
       throw error;
     }
   }
@@ -154,10 +183,10 @@ export class TemplateManagementService {
       const templateResult = await dbManager.query(`
         SELECT 
           t.id, t.name, t.description, t.template_type, t.label_type,
-          t.width_mm, t.height_mm, t.is_active, t.is_default,
+          t.panel_type, t.width_mm, t.height_mm, t.is_active, t.is_default,
           t.created_at, t.updated_at,
           c.name as category_name,
-          u.username as created_by_username
+          COALESCE(u.username, 'System') as created_by_username
         FROM label_templates t
         LEFT JOIN label_template_categories c ON t.category_id = c.id
         LEFT JOIN users u ON t.created_by = u.id
@@ -233,7 +262,7 @@ export class TemplateManagementService {
     try {
       const {
         name, description, category_id, template_type, label_type,
-        width_mm, height_mm, is_default = false,
+        panel_type, width_mm, height_mm, is_default = false,
         zpl_content, pdf_content, html_content, custom_content,
         variables = []
       } = templateData;
@@ -246,14 +275,14 @@ export class TemplateManagementService {
         const templateResult = await dbManager.query(`
           INSERT INTO label_templates (
             name, description, category_id, template_type, label_type,
-            width_mm, height_mm, is_default, created_by
+            panel_type, width_mm, height_mm, is_default, created_by
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
           RETURNING id, name, description, template_type, label_type,
-                    width_mm, height_mm, is_active, is_default,
+                    panel_type, width_mm, height_mm, is_active, is_default,
                     created_at, updated_at
         `, [name, description, category_id, template_type, label_type,
-            width_mm, height_mm, is_default, userId]);
+            panel_type || null, width_mm, height_mm, is_default, userId]);
         
         const template = templateResult.rows[0];
         
@@ -328,7 +357,7 @@ export class TemplateManagementService {
     try {
       const {
         name, description, category_id, template_type, label_type,
-        width_mm, height_mm, is_active, is_default
+        panel_type, width_mm, height_mm, is_active, is_default
       } = updateData;
       
       const result = await dbManager.query(`
@@ -338,17 +367,18 @@ export class TemplateManagementService {
             category_id = COALESCE($3, category_id),
             template_type = COALESCE($4, template_type),
             label_type = COALESCE($5, label_type),
-            width_mm = COALESCE($6, width_mm),
-            height_mm = COALESCE($7, height_mm),
-            is_active = COALESCE($8, is_active),
-            is_default = COALESCE($9, is_default),
+            panel_type = CASE WHEN $6::text IS NULL THEN panel_type ELSE $6::panel_type_enum END,
+            width_mm = COALESCE($7, width_mm),
+            height_mm = COALESCE($8, height_mm),
+            is_active = COALESCE($9, is_active),
+            is_default = COALESCE($10, is_default),
             updated_at = CURRENT_TIMESTAMP
-        WHERE id = $10
+        WHERE id = $11
         RETURNING id, name, description, template_type, label_type,
-                  width_mm, height_mm, is_active, is_default,
+                  panel_type, width_mm, height_mm, is_active, is_default,
                   created_at, updated_at
       `, [name, description, category_id, template_type, label_type,
-          width_mm, height_mm, is_active, is_default, templateId]);
+          panel_type, width_mm, height_mm, is_active, is_default, templateId]);
       
       if (result.rows.length === 0) {
         return {
@@ -446,53 +476,99 @@ export class TemplateManagementService {
 
   /**
    * Delete template
+   * Deletes template and all related records (label_rules, etc.)
    */
   async deleteTemplate(templateId) {
     try {
-      // Check if template is in use
-      const usageResult = await dbManager.query(`
-        SELECT COUNT(*) as count
-        FROM label_print_jobs
-        WHERE template_id = $1
-      `, [templateId]);
+      // Start a transaction to ensure atomicity
+      await dbManager.query('BEGIN');
       
-      if (parseInt(usageResult.rows[0].count) > 0) {
+      try {
+        // First, delete all label_rules that reference this template
+        const deletedRulesResult = await dbManager.query(`
+          DELETE FROM label_rules
+          WHERE template_id = $1
+          RETURNING id
+        `, [templateId]);
+        
+        if (deletedRulesResult.rows.length > 0) {
+          this.logger.info('Deleted label rules referencing template', {
+            templateId,
+            deletedRulesCount: deletedRulesResult.rows.length,
+            category: 'template_management'
+          });
+        }
+        
+        // Delete template (cascade will handle versions and variables)
+        // Log before deletion to help debug issues
+        const checkQuery = await dbManager.query(`
+          SELECT id, name FROM label_templates WHERE id = $1
+        `, [templateId]);
+        
+        if (checkQuery.rows.length === 0) {
+          await dbManager.query('ROLLBACK');
+          return {
+            success: false,
+            error: 'Template not found'
+          };
+        }
+        
+        const templateToDelete = checkQuery.rows[0];
+        this.logger.info('About to delete template', {
+          templateId,
+          templateName: templateToDelete.name,
+          category: 'template_management'
+        });
+        
+        const result = await dbManager.query(`
+          DELETE FROM label_templates
+          WHERE id = $1
+          RETURNING id, name
+        `, [templateId]);
+        
+        if (result.rows.length === 0) {
+          await dbManager.query('ROLLBACK');
+          return {
+            success: false,
+            error: 'Template not found'
+          };
+        }
+        
+        // Commit the transaction
+        await dbManager.query('COMMIT');
+        
+        this.logger.info('Deleted template', {
+          templateId,
+          templateName: result.rows[0].name,
+          deletedRulesCount: deletedRulesResult.rows.length,
+          category: 'template_management'
+        });
+        
         return {
-          success: false,
-          error: 'Cannot delete template that has been used in print jobs'
+          success: true,
+          data: result.rows[0],
+          deletedRulesCount: deletedRulesResult.rows.length
         };
+      } catch (error) {
+        // Rollback on any error
+        await dbManager.query('ROLLBACK');
+        throw error;
       }
-      
-      // Delete template (cascade will handle versions and variables)
-      const result = await dbManager.query(`
-        DELETE FROM label_templates
-        WHERE id = $1
-        RETURNING id, name
-      `, [templateId]);
-      
-      if (result.rows.length === 0) {
-        return {
-          success: false,
-          error: 'Template not found'
-        };
-      }
-      
-      this.logger.info('Deleted template', {
-        templateId,
-        templateName: result.rows[0].name,
-        category: 'template_management'
-      });
-      
-      return {
-        success: true,
-        data: result.rows[0]
-      };
     } catch (error) {
       this.logger.error('Failed to delete template', {
         error: error.message,
         templateId,
         category: 'template_management'
       });
+      
+      // Handle foreign key constraint violations
+      if (error.code === '23503') {
+        return {
+          success: false,
+          error: 'Cannot delete template due to database constraint. Please contact system administrator.'
+        };
+      }
+      
       throw error;
     }
   }
@@ -651,6 +727,87 @@ export class TemplateManagementService {
       });
       throw error;
     }
+  }
+
+  /**
+   * Extract variables from ZPL content
+   * Supports both {variable} and {{variable}} syntax
+   */
+  extractVariablesFromZPL(zplContent) {
+    if (!zplContent || typeof zplContent !== 'string') {
+      return [];
+    }
+
+    const variables = new Set();
+    
+    // Match {variable} or {{variable}} patterns
+    const patterns = [
+      /\{\{(\w+)\}\}/g,  // {{variable}}
+      /\{(\w+)\}/g       // {variable}
+    ];
+    
+    patterns.forEach(pattern => {
+      let match;
+      while ((match = pattern.exec(zplContent)) !== null) {
+        variables.add(match[1]);
+      }
+    });
+    
+    return Array.from(variables).map(varName => ({
+      variable_name: varName,
+      variable_type: this.inferVariableType(varName),
+      is_required: false,
+      display_order: 0
+    }));
+  }
+
+  /**
+   * Infer variable type from variable name
+   */
+  inferVariableType(variableName) {
+    const name = variableName.toLowerCase();
+    
+    if (name.includes('barcode') || name.includes('serial') || name.includes('id')) {
+      return 'BARCODE';
+    }
+    if (name.includes('qr') || name.includes('qrcode')) {
+      return 'QR_CODE';
+    }
+    if (name.includes('date') || name.includes('time')) {
+      return 'DATE';
+    }
+    if (name.includes('count') || name.includes('quantity') || name.includes('number')) {
+      return 'NUMBER';
+    }
+    
+    return 'TEXT';
+  }
+
+  /**
+   * Get available system data fields for mapping
+   */
+  getSystemDataFields(labelType) {
+    const commonFields = {
+      panel_barcode: 'Panel Barcode',
+      panel_serial: 'Panel Serial Number',
+      panel_type: 'Panel Type',
+      mo_number: 'Manufacturing Order Number',
+      manufacturing_date: 'Manufacturing Date',
+      line_number: 'Production Line Number'
+    };
+    
+    if (labelType === 'PALLET_SHEET' || labelType === 'pallet') {
+      return {
+        ...commonFields,
+        pallet_number: 'Pallet Number',
+        pallet_id: 'Pallet ID',
+        panel_count: 'Panel Count',
+        customer_name: 'Customer Name',
+        customer_po: 'Customer PO Number'
+      };
+    }
+    
+    return commonFields;
   }
 }
 

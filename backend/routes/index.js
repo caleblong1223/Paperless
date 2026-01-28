@@ -14,6 +14,8 @@ import stationsRoutes from './stations.js';
 import inspectionsRoutes from './inspections.js';
 import palletsRoutes from './pallets.js';
 import labelPrintingRoutes from './label-printing.js';
+import labelRulesRoutes from './label-rules.js';
+import customersRoutes from './customers.js';
 import analyticsRoutes from './analytics.js';
 import apiRoutes from './api.js';
 import reworkRoutes from './rework.js';
@@ -44,7 +46,7 @@ router.get('/', (req, res) => {
 });
 
 // Health check endpoints
-router.get('/health', async (req, res) => {
+const healthCheckHandler = async (req, res) => {
   try {
     const dbHealth = await databaseManager.getHealthStatus();
     
@@ -71,7 +73,11 @@ router.get('/health', async (req, res) => {
       details: config.environment === 'development' ? error.message : undefined
     });
   }
-});
+};
+
+router.get('/health', healthCheckHandler);
+// Also provide health endpoint at /api/v1/health for services that expect it
+router.get('/api/v1/health', healthCheckHandler);
 
 router.get('/status', async (req, res) => {
   try {
@@ -173,6 +179,9 @@ const scheduledExportsRoutes = await import('./scheduledExports.js');
 // Task 19 route imports
 const importRoutes = await import('./import.js');
 
+// EL and Sun Simulator route imports
+const elRoutes = await import('./el.js');
+
 // Task 9.13 route imports
 const performanceMonitoringRoutes = await import('./performanceMonitoringRoutes.js');
 const performanceWebSocketRoutes = await import('./performanceWebSocketRoutes.js');
@@ -231,6 +240,8 @@ router.use('/api/v1/manufacturing-orders', manufacturingOrderRoutes.default);
 router.use('/api/v1/inspections', inspectionsRoutes);
 router.use('/api/v1/pallets', palletsRoutes);
 router.use('/api/v1/label-printing', labelPrintingRoutes);
+router.use('/api/v1/label-rules', labelRulesRoutes);
+router.use('/api/v1/customers', customersRoutes);
 router.use('/api/v1/performance', performanceRoutes.default);
 router.use('/api/v1/security-events', securityEventsRoutes.default);
 router.use('/api/v1/compliance', complianceRoutes.default);
@@ -257,6 +268,9 @@ router.use('/api/v1/scheduled-exports', scheduledExportsRoutes.default);
 
 // Task 19 route mounting
 router.use('/api/v1/import', importRoutes.default);
+
+// EL and Sun Simulator route mounting
+router.use('/api/v1/el', elRoutes.default);
 
 // Task 9.13 route mounting
 router.use('/api/v1/performance-monitoring', performanceMonitoringRoutes.default);

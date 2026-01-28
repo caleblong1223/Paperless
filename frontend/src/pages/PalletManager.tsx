@@ -82,6 +82,14 @@ export default function PalletManager() {
   const [showRescanConfirm, setShowRescanConfirm] = useState(false);
   const [showHistoryPopup, setShowHistoryPopup] = useState(false);
   const [panelHasRelevantHistory, setPanelHasRelevantHistory] = useState(false);
+  const [selectedBarcode, setSelectedBarcode] = useState<string | null>(null);
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+
+  const handleBarcodeClick = (barcode: string) => {
+    console.log('handleBarcodeClick called with:', barcode);
+    setSelectedBarcode(barcode);
+    setIsHistoryModalOpen(true);
+  };
   const [rescanInfo, setRescanInfo] = useState<{
     panel: { id: string; barcode: string };
     previousGrade: 'A'|'B'|'F'|'INVESTIGATE'|null;
@@ -127,7 +135,7 @@ export default function PalletManager() {
   const [isLoadingCompletedPallets, setIsLoadingCompletedPallets] = useState(false);
   const [showClosePalletModal, setShowClosePalletModal] = useState(false);
   const [palletToClose, setPalletToClose] = useState<PalletInfo | null>(null);
-  const [closeStatus, setCloseStatus] = useState<'FULL' | 'CLOSED'>('FULL');
+  const [closeStatus, setCloseStatus] = useState<'FULL' | 'ACTIVE' | 'CLOSED'>('FULL');
   const [closeNotes, setCloseNotes] = useState('');
   const [removingPanel, setRemovingPanel] = useState<string | null>(null);
 const [showAddPanelToClosed, setShowAddPanelToClosed] = useState(false);
@@ -293,27 +301,102 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
 
     try {
       setDownloadingPalletId(palletId);
+      console.log('Starting Excel download for pallet:', palletId);
       const response = await fetch(`/api/v1/pallets/${palletId}/sheet`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${token}`
         }
       });
+      console.log('Fetch response received, status:', response.status, response.statusText);
 
       if (!response.ok) {
+        console.error('Excel download failed:', {
+          status: response.status,
+          statusText: response.statusText,
+          url: response.url
+        });
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || 'Failed to download pallet sheet');
+        console.error('Error response data:', errorData);
+        throw new Error(errorData.message || `Download failed: ${response.status} ${response.statusText}`);
       }
 
+      console.log('Excel download response OK, creating blob...');
+      console.log('Response headers:', Object.fromEntries(response.headers.entries()));
       const blob = await response.blob();
+      console.log('Blob created, size:', blob.size, 'type:', blob.type);
+      console.log('Blob is empty:', blob.size === 0);
+      console.log('Expected Content-Type:', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+      if (blob.size === 0) {
+        throw new Error('Downloaded file is empty');
+      }
+
+      // Extract filename from Content-Disposition header if available
+      // Chrome requires proper handling of the header format
+      const contentDisposition = response.headers.get('Content-Disposition');
+      let filename = `${palletNumber}.xlsx`; // Fallback
+      
+      if (contentDisposition) {
+        // Try multiple patterns to extract filename (Chrome-compatible)
+        // Pattern 1: filename="value" (quoted, most common)
+        let filenameMatch = contentDisposition.match(/filename="([^"]+)"/);
+        if (!filenameMatch) {
+          // Pattern 2: filename='value' (single quotes)
+          filenameMatch = contentDisposition.match(/filename='([^']+)'/);
+        }
+        if (!filenameMatch) {
+          // Pattern 3: filename*=UTF-8''value (RFC 5987 format)
+          filenameMatch = contentDisposition.match(/filename\*=UTF-8''([^;]+)/);
+          if (filenameMatch) {
+            try {
+              filename = decodeURIComponent(filenameMatch[1]);
+            } catch (e) {
+              console.warn('Failed to decode UTF-8 filename, using as-is');
+              filename = filenameMatch[1];
+            }
+          }
+        } else {
+          // For quoted filenames, use the captured group directly
+          filename = filenameMatch[1];
+        }
+        
+        // If no match found, try unquoted format
+        if (!filenameMatch) {
+          filenameMatch = contentDisposition.match(/filename=([^;]+)/);
+          if (filenameMatch) {
+            filename = filenameMatch[1].trim();
+            // Remove any remaining quotes
+            filename = filename.replace(/^["']|["']$/g, '');
+          }
+        }
+        
+        console.log('Using filename from Content-Disposition:', filename);
+      }
+      
+      // Ensure filename has .xlsx extension
+      if (!filename.endsWith('.xlsx')) {
+        filename = `${filename}.xlsx`;
+      }
+
       const url = window.URL.createObjectURL(blob);
+      console.log('Blob URL created:', url);
+
       const a = document.createElement('a');
       a.href = url;
-      a.download = `pallet-${palletNumber}-sheet.pdf`;
+      a.download = filename;
+      a.style.display = 'none';
+
+      console.log('Triggering download for file:', a.download);
       document.body.appendChild(a);
       a.click();
-      window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
+
+      // Clean up the blob URL after a short delay
+      setTimeout(() => {
+        window.URL.revokeObjectURL(url);
+        console.log('Blob URL cleaned up');
+      }, 100);
     } catch (error: any) {
       console.error('Failed to download pallet sheet:', error);
       alert(error.message || 'Failed to download pallet sheet');
@@ -1178,7 +1261,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                   ) : (
                     <DocumentTextIcon className="h-5 w-5 mr-2" />
                   )}
-                  Download PDF
+                  Download Sheet
                 </Button>
                 <Button
                   variant="outline"
@@ -1197,7 +1280,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                   )}
                   Print Sheet
                 </Button>
-                {palletInfo.status === 'OPEN' && (
+                {(palletInfo.status === 'OPEN' || palletInfo.status === 'ACTIVE') && palletInfo.panelCount > 0 && (
                   <Button
                     variant="outline"
                     onClick={() => {
@@ -1208,6 +1291,49 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                   >
                     <CheckCircleIcon className="h-5 w-5 mr-2" />
                     Close Pallet
+                  </Button>
+                )}
+                {(palletInfo.status === 'CLOSED' || palletInfo.status === 'FULL') && palletInfo.panelCount < palletInfo.maxCapacity && (
+                  <Button
+                    variant="outline"
+                    onClick={async () => {
+                      if (!confirm(`Reopen pallet ${palletInfo.palletNumber}? This will allow adding more panels.`)) return;
+
+                      try {
+                        const token = getAccessToken();
+                        if (!token) {
+                          alert('Authentication required');
+                          return;
+                        }
+
+                        const response = await fetch(`/api/v1/pallets/${palletInfo.id}/status`, {
+                          method: 'PUT',
+                          headers: {
+                            'Authorization': `Bearer ${token}`,
+                            'Content-Type': 'application/json'
+                          },
+                          body: JSON.stringify({
+                            status: 'ACTIVE',
+                            notes: 'Reopened pallet for additional panels'
+                          })
+                        });
+
+                        if (response.ok) {
+                          setLastPalletAction(`✅ Pallet ${palletInfo.palletNumber} reopened`);
+                          await loadPalletInfo();
+                        } else {
+                          const errorData = await response.json();
+                          alert(`Failed to reopen pallet: ${errorData.message || 'Unknown error'}`);
+                        }
+                      } catch (error: any) {
+                        console.error('Failed to reopen pallet:', error);
+                        alert(`Failed to reopen pallet: ${error.message}`);
+                      }
+                    }}
+                    className="flex-1 min-w-[180px]"
+                  >
+                    <ArrowPathIcon className="h-5 w-5 mr-2" />
+                    Reopen Pallet
                   </Button>
                 )}
               </div>
@@ -1308,6 +1434,8 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                       <span className={`px-2 py-1 rounded text-xs font-semibold ${
                         pallet.status === 'FULL'
                           ? 'bg-green-100 text-green-800'
+                          : pallet.status === 'ACTIVE'
+                          ? 'bg-emerald-100 text-emerald-800'
                           : pallet.status === 'CLOSED'
                           ? 'bg-blue-100 text-blue-800'
                           : 'bg-gray-100 text-gray-800'
@@ -1408,7 +1536,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                     name="closeStatus"
                     value="FULL"
                     checked={closeStatus === 'FULL'}
-                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'CLOSED')}
+                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'ACTIVE' | 'CLOSED')}
                     className="mr-3"
                   />
                   <div>
@@ -1420,9 +1548,23 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                   <input
                     type="radio"
                     name="closeStatus"
+                    value="ACTIVE"
+                    checked={closeStatus === 'ACTIVE'}
+                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'ACTIVE' | 'CLOSED')}
+                    className="mr-3"
+                  />
+                  <div>
+                    <div className="font-medium">ACTIVE</div>
+                    <div className="text-xs text-gray-500">Partial pallet - available for receiving panels</div>
+                  </div>
+                </label>
+                <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+                  <input
+                    type="radio"
+                    name="closeStatus"
                     value="CLOSED"
                     checked={closeStatus === 'CLOSED'}
-                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'CLOSED')}
+                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'ACTIVE' | 'CLOSED')}
                     className="mr-3"
                   />
                   <div>
@@ -1557,7 +1699,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
             <div className="border-t pt-4">
               <div className="flex items-center justify-between mb-3">
                 <h4 className="font-semibold text-gray-900">Panel Data</h4>
-                {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') && 
+                {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'ACTIVE' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') &&
                  (palletData.palletInfo?.status !== 'SHIPPED') &&
                  ((palletData.aggregatedData?.totalPanels || 0) < (palletData.palletInfo?.maxCapacity || 25)) && (
                   <Button
@@ -1595,7 +1737,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                       <th className="text-left p-3 font-semibold">Barcode</th>
                       <th className="text-left p-3 font-semibold">Grade</th>
                       <th className="text-left p-3 font-semibold">Wattage</th>
-                      {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') && (
+                      {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'ACTIVE' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') && (
                         <th className="text-left p-3 font-semibold">Actions</th>
                       )}
                     </tr>
@@ -1604,7 +1746,18 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                     {palletData.panelData?.map((panel: any, index: number) => (
                       <tr key={index} className="border-b hover:bg-gray-50">
                         <td className="p-3 font-medium">{panel.position}</td>
-                        <td className="p-3 font-mono text-xs">{panel.panel_barcode}</td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleBarcodeClick(panel.panel_barcode);
+                            }}
+                            className="text-xs font-mono font-medium text-primary-600 hover:text-primary-800 hover:underline cursor-pointer"
+                            title="Click to view full barcode history"
+                          >
+                            {panel.panel_barcode}
+                          </button>
+                        </td>
                         <td className="p-3">
                           <span className={`px-2 py-1 rounded text-xs font-semibold ${
                             panel.final_grade === 'A' 
@@ -1617,7 +1770,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                           </span>
                         </td>
                         <td className="p-3 font-semibold">{panel.panel_wattage ? `${panel.panel_wattage}W` : 'N/A'}</td>
-                        {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') && (
+                        {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'ACTIVE' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') && (
                           <td className="p-3">
                             <Button
                               variant="outline"
@@ -2217,6 +2370,18 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
         onClose={() => setShowManualPalletModal(false)}
         onCreatePallet={createManualPallet}
       />
+
+      {/* Panel History Modal */}
+      {selectedBarcode && (
+        <PanelHistoryModal
+          isOpen={isHistoryModalOpen}
+          barcode={selectedBarcode}
+          onClose={() => {
+            setIsHistoryModalOpen(false);
+            setSelectedBarcode(null);
+          }}
+        />
+      )}
     </div>
   );
 }

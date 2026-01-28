@@ -9,6 +9,7 @@ import printerService from './printerService.js';
 import equipmentService from './equipmentService.js';
 import performanceMonitoringService from './performanceMonitoringService.js';
 import { ManufacturingError } from '../utils/errorHandling.js';
+import { PANEL_SPECIFICATION_CONFIG } from '../utils/panelSpecificationOverride.js';
 
 const unwrapRows = (response) => {
   if (Array.isArray(response)) {
@@ -922,18 +923,17 @@ class Station4Service {
   validatePerformanceAgainstPanelType(data) {
     const { wattage, panel_type } = data;
 
-    const expectedRanges = {
-      '36': { min: 30, max: 40 },
-      '40': { min: 35, max: 45 },
-      '60': { min: 50, max: 70 },
-      '72': { min: 60, max: 80 },
-      '144': { min: 120, max: 160 }
-    };
+    const wattageRange = PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[panel_type];
 
-    const range = expectedRanges[panel_type];
-    if (range && (wattage < range.min || wattage > range.max)) {
+    if (!wattageRange) {
       throw new ManufacturingError(
-        `Wattage ${wattage}W is outside expected range (${range.min}-${range.max}W) for ${panel_type}W panel`
+        `Invalid panel type: ${panel_type}. Valid types: ${Object.keys(PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES).join(', ')}`
+      );
+    }
+
+    if (wattage < wattageRange.min || wattage > wattageRange.max) {
+      throw new ManufacturingError(
+        `Wattage ${wattage}W is outside acceptable range (${wattageRange.min}-${wattageRange.max}W) for ${panel_type} panel. Please verify the measurement.`
       );
     }
   }

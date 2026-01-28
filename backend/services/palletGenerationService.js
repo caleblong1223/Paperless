@@ -119,6 +119,8 @@ export class PalletGenerationService {
       FROM manufacturing_orders 
       WHERE status IN ('IN_PROGRESS', 'ACTIVE') 
       AND completed_quantity > 0
+      AND (customer_name IS NULL OR (customer_name NOT ILIKE '%test%' AND customer_name NOT ILIKE '%validation%'))
+      AND (order_number IS NULL OR (order_number NOT ILIKE '%TEST%' AND order_number NOT ILIKE '%VALIDATION%'))
       ORDER BY created_at DESC
     `;
     
@@ -461,6 +463,42 @@ export class PalletGenerationService {
         );
       }
       
+      // Check manufacturing order compatibility - panels must belong to the same MO as the pallet
+      // If pallet already has an MO assigned, panel must match it
+      if (pallet.mo_id) {
+        if (!panel.mo_id) {
+          throw new PalletGenerationError(
+            `Panel ${panel.barcode} does not belong to a manufacturing order. This pallet is assigned to a specific manufacturing order and can only accept panels from that order.`,
+            'MO_MISMATCH',
+            { 
+              panelMoId: panel.mo_id, 
+              palletMoId: pallet.mo_id
+            }
+          );
+        }
+        
+        if (pallet.mo_id !== panel.mo_id) {
+          // Get MO details for better error message
+          const moQuery = `
+            SELECT mo.order_number, mo.panel_type
+            FROM manufacturing_orders mo
+            WHERE mo.id = $1
+          `;
+          const moResult = await db.query(moQuery, [pallet.mo_id]);
+          const palletMO = moResult.rows[0];
+          
+          throw new PalletGenerationError(
+            `Panel ${panel.barcode} does not belong to this manufacturing order. This pallet is for MO ${palletMO?.order_number || pallet.mo_id}. Only panels from the same manufacturing order can be added to a pallet.`,
+            'MO_MISMATCH',
+            { 
+              panelMoId: panel.mo_id, 
+              palletMoId: pallet.mo_id,
+              palletMoNumber: palletMO?.order_number
+            }
+          );
+        }
+      }
+      
       // Check if panel is already on a pallet
       const existingQuery = `
         SELECT id, pallet_id, position FROM pallet_panels WHERE panel_id = $1
@@ -588,9 +626,10 @@ export class PalletGenerationService {
         }
       }
       
-      // Update panel's pallet assignment
+      // Update panel's pallet assignment and set status to ON_PALLET
+      // Panel must have completed final inspection (Station 4) to be added to pallet
       await db.query(
-        `UPDATE panels SET pallet_id = $1, pallet_position = $2 WHERE id = $3`,
+        `UPDATE panels SET pallet_id = $1, pallet_position = $2, status = 'ON_PALLET' WHERE id = $3`,
         [palletId, finalPosition, panelId]
       );
 
@@ -969,8 +1008,10 @@ export class PalletGenerationService {
    * Get current open pallet
    */
   async getCurrentPallet() {
+    console.log('getCurrentPallet called, db available:', !!db);
     // In dev mode without database, return null (no active pallet)
     if (!db || !db.getPool()) {
+      console.log('No database available');
       return null;
     }
     
@@ -1197,8 +1238,8 @@ export class PalletGenerationService {
           );
         }
         
-        // Normalize status to valid enum values (OPEN, FULL, CLOSED, SHIPPED) - handle any invalid values like 'COMPLETED'
-        const validStatuses = ['OPEN', 'FULL', 'CLOSED', 'SHIPPED'];
+        // Normalize status to valid enum values (OPEN, FULL, ACTIVE, CLOSED, SHIPPED) - handle any invalid values like 'COMPLETED'
+        const validStatuses = ['OPEN', 'FULL', 'ACTIVE', 'CLOSED', 'SHIPPED'];
         const preservedStatus = (currentStatusText && validStatuses.includes(currentStatusText)) ? currentStatusText : 'OPEN';
         
         const palletUpdateQuery = `
@@ -1396,7 +1437,7 @@ export class PalletGenerationService {
       const previousStatus = pallet.status;
       
       // Validate status
-      const validStatuses = ['OPEN', 'FULL', 'CLOSED', 'SHIPPED'];
+      const validStatuses = ['OPEN', 'FULL', 'ACTIVE', 'CLOSED', 'SHIPPED'];
       if (!validStatuses.includes(status)) {
         throw new PalletGenerationError(
           `Invalid status: ${status}. Must be one of: ${validStatuses.join(', ')}`,

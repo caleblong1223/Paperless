@@ -137,33 +137,8 @@ INSERT INTO printer_types (name, description, supported_formats, default_port, c
 ('Brother QL', 'Label printer for small labels', '["ZPL", "EPL"]', 9100, 'NETWORK')
 ON CONFLICT (name) DO NOTHING;
 
--- Insert default printer configurations
-INSERT INTO printer_configurations (name, description, printer_type_id, ip_address, port, location, department, is_default, created_by) VALUES
-('Zebra ZT410 - Line 1', 'Main production line thermal printer', 
- (SELECT id FROM printer_types WHERE name = 'Zebra ZT410'),
- '192.168.1.101', 9100, 'Production Floor - Line 1', 'Manufacturing', true,
- (SELECT id FROM users WHERE role = 'SYSTEM_ADMIN' LIMIT 1)),
-('Zebra ZT410 - Line 2', 'Secondary production line thermal printer',
- (SELECT id FROM printer_types WHERE name = 'Zebra ZT410'),
- '192.168.1.102', 9100, 'Production Floor - Line 2', 'Manufacturing', false,
- (SELECT id FROM users WHERE role = 'SYSTEM_ADMIN' LIMIT 1)),
-('HP LaserJet - Office', 'Office document printer for pallet sheets',
- (SELECT id FROM printer_types WHERE name = 'HP LaserJet'),
- '192.168.1.200', 9100, 'Admin Office', 'Administration', true,
- (SELECT id FROM users WHERE role = 'SYSTEM_ADMIN' LIMIT 1))
-ON CONFLICT (name, printer_type_id) DO NOTHING;
-
--- Insert initial printer status records
-INSERT INTO printer_status (printer_config_id, status, last_heartbeat, jobs_in_queue, total_jobs_printed) VALUES
-((SELECT id FROM printer_configurations WHERE name = 'Zebra ZT410 - Line 1'), 'ONLINE', CURRENT_TIMESTAMP, 0, 0),
-((SELECT id FROM printer_configurations WHERE name = 'Zebra ZT410 - Line 2'), 'OFFLINE', CURRENT_TIMESTAMP, 0, 0),
-((SELECT id FROM printer_configurations WHERE name = 'HP LaserJet - Office'), 'ONLINE', CURRENT_TIMESTAMP, 0, 0);
-
--- Insert printer capabilities
-INSERT INTO printer_capabilities (printer_config_id, max_width_mm, max_height_mm, supported_resolutions, supported_colors, supported_materials, max_speed_mm_per_sec, memory_mb, firmware_version) VALUES
-((SELECT id FROM printer_configurations WHERE name = 'Zebra ZT410 - Line 1'), 104, 152, '["203", "300"]', '["BLACK"]', '["LABEL", "TAG"]', 152, 256, 'V60.20.14Z'),
-((SELECT id FROM printer_configurations WHERE name = 'Zebra ZT410 - Line 2'), 104, 152, '["203", "300"]', '["BLACK"]', '["LABEL", "TAG"]', 152, 256, 'V60.20.14Z'),
-((SELECT id FROM printer_configurations WHERE name = 'HP LaserJet - Office'), 210, 297, '["600", "1200"]', '["BLACK"]', '["PAPER", "CARD"]', 0, 512, '20201015');
+-- Placeholder printer configurations removed - printers should be configured via the UI/API
+-- Users should add printers through the printer management interface after connecting print servers
 
 -- Create trigger to update updated_at timestamp
 CREATE OR REPLACE FUNCTION update_printer_config_updated_at()

@@ -58,6 +58,10 @@ export default function FinalizedPanels() {
       const parsedTokens = token ? JSON.parse(token) : null;
       const accessToken = parsedTokens?.accessToken;
 
+      if (!accessToken) {
+        throw new Error('Authentication required. Please log in again.');
+      }
+
       const decisionParam = filter === 'all' ? '' : `&decision=${filter}`;
       const response = await fetch(`/api/v1/rework/finalized-panels?limit=${pagination.limit}&offset=${pagination.offset}${decisionParam}`, {
         headers: {
@@ -67,16 +71,39 @@ export default function FinalizedPanels() {
       });
 
       if (!response.ok) {
-        throw new Error('Failed to load Decided Non-Spec Panels');
+        // Try to parse error response
+        let errorMessage = 'Failed to load Decided Non-Spec Panels';
+        try {
+          const errorData = await response.json();
+          errorMessage = errorData.error || errorData.message || errorMessage;
+          
+          // Provide more specific error messages
+          if (response.status === 401) {
+            errorMessage = 'Authentication failed. Please log in again.';
+          } else if (response.status === 403) {
+            errorMessage = 'Access denied. You need SYSTEM_ADMIN or SUPERVISOR role to view this page.';
+          } else if (response.status === 500) {
+            errorMessage = errorData.details || 'Server error. Please try again later.';
+          }
+        } catch (parseError) {
+          // If JSON parsing fails, use status text
+          errorMessage = response.statusText || errorMessage;
+        }
+        throw new Error(errorMessage);
       }
 
       const data = await response.json();
+      
+      if (!data.success) {
+        throw new Error(data.error || 'Failed to load Decided Non-Spec Panels');
+      }
+
       setPanels(data.data || []);
       setPagination(data.pagination || pagination);
 
     } catch (err: any) {
       console.error('Error loading Decided Non-Spec Panels:', err);
-      setError(err.message);
+      setError(err.message || 'Failed to load Decided Non-Spec Panels');
     } finally {
       setIsLoading(false);
     }

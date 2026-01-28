@@ -13,6 +13,7 @@ import {
 } from '@heroicons/react/24/outline'
 import PanelHistoryModal from '../components/barcode/PanelHistoryModal'
 import BarcodeScanner from '../components/BarcodeScanner'
+import ExportFilterModal, { type ExportFilters } from '../components/ExportFilterModal'
 import apiClient from '../services/apiClient'
 
 interface StationDailyStats {
@@ -42,6 +43,8 @@ export default function Dashboard() {
   const [scannedBarcode, setScannedBarcode] = useState<string | null>(null)
   const [showPanelHistory, setShowPanelHistory] = useState(false)
   const [isScanning, setIsScanning] = useState(false)
+  const [showExportModal, setShowExportModal] = useState(false)
+  const [selectedExportType, setSelectedExportType] = useState<string | null>(null)
 
   const loadStationStats = useCallback(async () => {
     try {
@@ -73,7 +76,12 @@ export default function Dashboard() {
     return () => clearInterval(interval)
   }, [loadStationStats])
 
-  const handleExport = useCallback(async (exportType: string) => {
+  const handleExportClick = (exportType: string) => {
+    setSelectedExportType(exportType)
+    setShowExportModal(true)
+  }
+
+  const handleExport = useCallback(async (exportType: string, filters?: ExportFilters) => {
     try {
       setIsExporting(exportType)
       
@@ -83,7 +91,10 @@ export default function Dashboard() {
         'inspections': '/api/v1/exports/inspections.csv',
         'manufacturing_orders': '/api/v1/exports/manufacturing-orders.csv',
         'rework': '/api/v1/exports/rework.csv',
-        'pallets': '/api/v1/exports/pallets.csv'
+        'pallets': '/api/v1/exports/pallets.csv',
+        'sun_simulator': '/api/v1/exports/sun-simulator.csv',
+        'el_images': '/api/v1/exports/el-images.csv',
+        'el_images_zip': '/api/v1/exports/el-images.zip'
       }
       
       // Handle "Export All" - download all CSVs
@@ -103,7 +114,19 @@ export default function Dashboard() {
         return
       }
       
-      triggerDownload(endpoint, `${exportType}_${new Date().toISOString().split('T')[0]}.csv`)
+      // Build query string with filters
+      let url = endpoint
+      if (filters && Object.keys(filters).length > 0) {
+        const params = new URLSearchParams()
+        Object.entries(filters).forEach(([key, value]) => {
+          if (value) params.append(key, value)
+        })
+        url += `?${params.toString()}`
+      }
+      
+      // Determine file extension based on export type
+      const extension = exportType.endsWith('_zip') ? 'zip' : 'csv'
+      triggerDownload(url, `${exportType}_${new Date().toISOString().split('T')[0]}.${extension}`)
     } catch (error) {
       console.error('Export failed:', error)
       alert('Export failed. Please try again.')
@@ -277,10 +300,10 @@ export default function Dashboard() {
         
         {expandedSections.dataExport && (
           <div className="collapsible-content">
-            <p className="text-sm text-gray-500 mb-4">Download production data as CSV files</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <p className="text-sm text-gray-500 mb-4">Download production data as CSV files. Click any export button below to open filter options for date range, barcode, status, and more. EL Images ZIP includes all image files with metadata.</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               <button
-                onClick={() => handleExport('panels')}
+                onClick={() => handleExportClick('panels')}
                 disabled={isExporting !== null}
                 className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
               >
@@ -292,7 +315,7 @@ export default function Dashboard() {
                 Panels
               </button>
               <button
-                onClick={() => handleExport('inspections')}
+                onClick={() => handleExportClick('inspections')}
                 disabled={isExporting !== null}
                 className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
               >
@@ -304,7 +327,7 @@ export default function Dashboard() {
                 Inspections
               </button>
               <button
-                onClick={() => handleExport('manufacturing_orders')}
+                onClick={() => handleExportClick('manufacturing_orders')}
                 disabled={isExporting !== null}
                 className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
               >
@@ -316,7 +339,7 @@ export default function Dashboard() {
                 MO's
               </button>
               <button
-                onClick={() => handleExport('rework')}
+                onClick={() => handleExportClick('rework')}
                 disabled={isExporting !== null}
                 className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
               >
@@ -328,7 +351,7 @@ export default function Dashboard() {
                 Rework
               </button>
               <button
-                onClick={() => handleExport('pallets')}
+                onClick={() => handleExportClick('pallets')}
                 disabled={isExporting !== null}
                 className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
               >
@@ -338,6 +361,42 @@ export default function Dashboard() {
                   <ArrowDownTrayIcon className="h-5 w-5 mr-2" />
                 )}
                 Pallets
+              </button>
+              <button
+                onClick={() => handleExportClick('sun_simulator')}
+                disabled={isExporting !== null}
+                className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
+              >
+                {isExporting === 'sun_simulator' ? (
+                  <ArrowPathIcon className="h-5 w-5 mr-2 animate-spin" />
+                ) : (
+                  <ArrowDownTrayIcon className="h-5 w-5 mr-2" />
+                )}
+                Sun Simulator
+              </button>
+              <button
+                onClick={() => handleExportClick('el_images')}
+                disabled={isExporting !== null}
+                className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
+              >
+                {isExporting === 'el_images' ? (
+                  <ArrowPathIcon className="h-5 w-5 mr-2 animate-spin" />
+                ) : (
+                  <ArrowDownTrayIcon className="h-5 w-5 mr-2" />
+                )}
+                EL Images (CSV)
+              </button>
+              <button
+                onClick={() => handleExportClick('el_images_zip')}
+                disabled={isExporting !== null}
+                className="flex items-center justify-center px-4 py-3 bg-blue-50 hover:bg-blue-100 border border-blue-300 rounded-lg text-blue-700 font-medium transition-colors disabled:opacity-50"
+              >
+                {isExporting === 'el_images_zip' ? (
+                  <ArrowPathIcon className="h-5 w-5 mr-2 animate-spin" />
+                ) : (
+                  <ArrowDownTrayIcon className="h-5 w-5 mr-2" />
+                )}
+                EL Images (ZIP)
               </button>
               <button
                 onClick={() => handleExport('all')}
@@ -426,6 +485,22 @@ export default function Dashboard() {
             setShowPanelHistory(false)
             setScannedBarcode(null)
           }}
+        />
+      )}
+      
+      {selectedExportType && (
+        <ExportFilterModal
+          isOpen={showExportModal}
+          onClose={() => {
+            setShowExportModal(false)
+            setSelectedExportType(null)
+          }}
+          onExport={(filters) => {
+            if (selectedExportType) {
+              handleExport(selectedExportType, filters)
+            }
+          }}
+          exportType={selectedExportType}
         />
       )}
     </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   PrinterIcon,
   DocumentTextIcon,
@@ -10,7 +10,8 @@ import {
   PlayIcon,
   PauseIcon,
   TrashIcon,
-  EyeIcon
+  EyeIcon,
+  ArrowUpTrayIcon
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../contexts/AuthContext';
 import { labelPrintingApi } from '../services/labelPrintingApi';
@@ -74,6 +75,17 @@ export default function LabelPrintingManagement() {
   const [batchTemplateId, setBatchTemplateId] = useState<string>('');
   const [batchSubmitting, setBatchSubmitting] = useState(false);
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
+  const templateFileInputRef = useRef<HTMLInputElement>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  // Debug: Log when templates tab is active
+  useEffect(() => {
+    if (activeTab === 'templates') {
+      console.log('Templates tab is active');
+      console.log('File input ref:', templateFileInputRef.current);
+    }
+  }, [activeTab]);
 
   const selectedOrder = useMemo(
     () => manufacturingOrders.find((order) => order.id === selectedOrderId) ?? null,
@@ -109,6 +121,156 @@ export default function LabelPrintingManagement() {
     setPreviewResult(null);
     setPreviewError(null);
   }, []);
+
+  const handleImportTemplateClick = useCallback((e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.preventDefault();
+    e?.stopPropagation();
+    
+    console.log('=== Import Template Button Clicked ===');
+    console.log('Ref current:', templateFileInputRef.current);
+    console.log('Button disabled:', isImporting);
+    
+    if (isImporting) {
+      console.warn('Import already in progress');
+      return;
+    }
+    
+    if (!templateFileInputRef.current) {
+      console.error('ERROR: File input ref is not attached!');
+      alert('Error: File input not initialized. Please refresh the page.');
+      return;
+    }
+    
+    try {
+      console.log('Attempting to trigger file input click...');
+      templateFileInputRef.current.click();
+      console.log('File input click() method called successfully');
+    } catch (error) {
+      console.error('ERROR triggering file input:', error);
+      alert('Error opening file dialog. Please check browser console.');
+    }
+  }, [isImporting]);
+
+  const handleTemplateFileSelect = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    console.log('=== handleTemplateFileSelect called ===');
+    console.log('Event:', event);
+    console.log('Files:', event.target.files);
+    
+    const file = event.target.files?.[0];
+    if (!file) {
+      console.log('No file selected - file input was cleared or canceled');
+      return;
+    }
+    console.log('File selected:', file.name, 'Size:', file.size, 'Type:', file.type);
+
+    setIsImporting(true);
+    setImportError(null);
+    setError(null);
+
+    try {
+      // Read file content
+      const fileContent = await file.text();
+      const fileName = file.name.toLowerCase();
+
+      // Determine file type and process accordingly
+      if (fileName.endsWith('.json')) {
+        // JSON template file
+        const templateData = JSON.parse(fileContent);
+        
+        // Extract variables from ZPL if present
+        let variables: Record<string, unknown> | undefined;
+        if (templateData.initial_version?.zpl_content) {
+          try {
+            const extracted = await labelPrintingApi.extractVariables(templateData.initial_version.zpl_content);
+            variables = extracted.variables.reduce((acc: Record<string, unknown>, v: any) => {
+              acc[v.variable_name] = v.default_value || '';
+              return acc;
+            }, {});
+          } catch (err) {
+            console.warn('Failed to extract variables from ZPL', err);
+          }
+        }
+
+        // Create template using API
+        const payload = {
+          name: templateData.name || file.name.replace(/\.json$/i, ''),
+          description: templateData.description,
+          template_type: templateData.template_type,
+          label_type: templateData.label_type,
+          width_mm: templateData.width_mm,
+          height_mm: templateData.height_mm,
+          is_active: templateData.is_active !== false,
+          is_default: templateData.is_default || false,
+          category_id: templateData.category_id,
+          initial_version: {
+            version_number: templateData.initial_version?.version_number || 1,
+            zpl_content: templateData.initial_version?.zpl_content,
+            pdf_content: templateData.initial_version?.pdf_content,
+            html_content: templateData.initial_version?.html_content,
+            custom_content: templateData.initial_version?.custom_content,
+            variables: templateData.initial_version?.variables || variables
+          }
+        };
+
+        await labelPrintingApi.createTemplate(payload);
+        
+        // Refresh templates list
+        await loadData();
+        
+        setError(null);
+      } else if (fileName.endsWith('.zpl') || fileName.endsWith('.txt')) {
+        // ZPL file - create template with ZPL content
+        const templateName = file.name.replace(/\.(zpl|txt)$/i, '');
+        
+        // Try to extract variables
+        let variables: Record<string, unknown> | undefined;
+        try {
+          const extracted = await labelPrintingApi.extractVariables(fileContent);
+          variables = extracted.variables.reduce((acc: Record<string, unknown>, v: any) => {
+            acc[v.variable_name] = v.default_value || '';
+            return acc;
+          }, {});
+        } catch (err) {
+          console.warn('Failed to extract variables from ZPL', err);
+        }
+
+        const payload = {
+          name: templateName,
+          description: `Imported from ${file.name}`,
+          template_type: 'custom',
+          label_type: 'custom',
+          is_active: true,
+          is_default: false,
+          initial_version: {
+            version_number: 1,
+            zpl_content: fileContent,
+            variables: variables || {}
+          }
+        };
+
+        await labelPrintingApi.createTemplate(payload);
+        
+        // Refresh templates list
+        await loadData();
+        
+        setError(null);
+      } else {
+        throw new Error('Unsupported file type. Please upload a .json, .zpl, or .txt file.');
+      }
+
+      // Reset file input
+      if (templateFileInputRef.current) {
+        templateFileInputRef.current.value = '';
+      }
+    } catch (err) {
+      console.error('Failed to import template', err);
+      const errorMessage = err instanceof Error ? err.message : 'Failed to import template. Please check the file format and try again.';
+      setImportError(errorMessage);
+      setError(errorMessage);
+    } finally {
+      setIsImporting(false);
+    }
+  }, [loadData]);
 
   const fetchOrders = useCallback(async () => {
     if (ordersLoading) {
@@ -171,6 +333,8 @@ export default function LabelPrintingManagement() {
   useEffect(() => {
     setSelectedPalletIds([]);
     setBatchMessage(null);
+    // Clear pallets immediately when MO changes to prevent showing stale data
+    setOrderPallets([]);
   }, [selectedOrderId]);
 
   useEffect(() => {
@@ -184,8 +348,13 @@ export default function LabelPrintingManagement() {
   }, [activeTab, ordersLoading, manufacturingOrders.length, fetchOrders]);
 
   useEffect(() => {
+    // Only fetch pallets when orders tab is active AND an MO is selected
     if (activeTab === 'orders' && selectedOrderId != null) {
       fetchOrderPallets(selectedOrderId);
+    } else if (activeTab === 'orders' && selectedOrderId == null) {
+      // Clear pallets when no MO is selected
+      setOrderPallets([]);
+      setSelectedPalletIds([]);
     }
   }, [activeTab, selectedOrderId, fetchOrderPallets]);
 
@@ -276,11 +445,31 @@ export default function LabelPrintingManagement() {
   }, []);
 
   const refreshQueueStatus = useCallback(async () => {
+    // Don't poll if tab is not visible
+    if (document.hidden) {
+      return;
+    }
+
     try {
       const [queueResponse, statsResponse, jobsResponse] = await Promise.all([
-        labelPrintingApi.getPrintQueue().catch(() => null),
-        labelPrintingApi.getPrinterStatistics().catch(() => null),
-        labelPrintingApi.getPrintJobs({ limit: 25 }).catch(() => ({ data: [] }))
+        labelPrintingApi.getPrintQueue().catch((err: any) => {
+          if (err?.status === 429) {
+            console.warn('[Polling] Rate limited on getPrintQueue, skipping');
+          }
+          return null;
+        }),
+        labelPrintingApi.getPrinterStatistics().catch((err: any) => {
+          if (err?.status === 429) {
+            console.warn('[Polling] Rate limited on getPrinterStatistics, skipping');
+          }
+          return null;
+        }),
+        labelPrintingApi.getPrintJobs({ limit: 25 }).catch((err: any) => {
+          if (err?.status === 429) {
+            console.warn('[Polling] Rate limited on getPrintJobs, skipping');
+          }
+          return { data: [] };
+        })
       ]);
 
       if (queueResponse) {
@@ -297,25 +486,60 @@ export default function LabelPrintingManagement() {
         setSelectedJobs((prev) => prev.filter((id) => jobs.some((job) => job.id === id)));
       }
       setPollingErrorCount(0);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to refresh label printing queue status', err);
-      setPollingErrorCount((prev) => {
-        const next = prev + 1;
-        if (next >= 3) {
-          setError('Live queue updates are failing. Manual refresh may be required.');
-        }
-        return next;
-      });
+      if (err?.status === 429) {
+        console.warn('[Polling] Rate limited, will back off');
+        setPollingErrorCount((prev) => prev + 10); // Large increment to trigger backoff
+      } else {
+        setPollingErrorCount((prev) => {
+          const next = prev + 1;
+          if (next >= 3) {
+            setError('Live queue updates are failing. Manual refresh may be required.');
+          }
+          return next;
+        });
+      }
     }
   }, []);
 
   useEffect(() => {
-    const interval = window.setInterval(() => {
-      refreshQueueStatus();
-    }, 10000);
+    // Don't poll if we're on a different tab
+    if (activeTab !== 'dashboard' && activeTab !== 'jobs') {
+      return;
+    }
 
-    return () => window.clearInterval(interval);
-  }, [refreshQueueStatus]);
+    let timeoutId: NodeJS.Timeout;
+    
+    const scheduleNextPoll = () => {
+      // Adaptive polling: slower when rate limited
+      const baseInterval = 10000; // 10 seconds
+      const backoffMultiplier = pollingErrorCount > 0 ? Math.min(4, Math.pow(2, Math.min(Math.floor(pollingErrorCount / 3), 2))) : 1;
+      const pollInterval = Math.min(60000, baseInterval * backoffMultiplier); // Max 60 seconds
+      
+      timeoutId = setTimeout(() => {
+        refreshQueueStatus();
+        scheduleNextPoll();
+      }, pollInterval);
+    };
+
+    // Initial poll
+    refreshQueueStatus();
+    scheduleNextPoll();
+
+    // Also poll when tab becomes visible
+    const handleVisibilityChange = () => {
+      if (!document.hidden && (activeTab === 'dashboard' || activeTab === 'jobs')) {
+        refreshQueueStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearTimeout(timeoutId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [refreshQueueStatus, pollingErrorCount, activeTab]);
 
   const queuePalletJobs = useCallback(
     async (palletIds: number[]) => {
@@ -493,32 +717,76 @@ export default function LabelPrintingManagement() {
   ]);
 
   const generatePreview = useCallback(async () => {
+    console.log('[generatePreview] Called', { 
+      templateDetail: !!templateDetail,
+      templateId: templateDetail?.id,
+      templateName: templateDetail?.name,
+      previewDataInput: previewDataInput?.substring(0, 100)
+    });
+    
     if (!templateDetail) {
+      console.warn('[generatePreview] No templateDetail, returning early');
+      setPreviewError('No template selected. Please select a template first.');
       return;
     }
+    
     setPreviewLoading(true);
     setPreviewError(null);
     setPreviewResult(null);
+    
     try {
       const parsed = previewDataInput.trim()
         ? JSON.parse(previewDataInput)
         : {};
+      
+      console.log('[generatePreview] Parsed data:', parsed);
+      
       const rawType = templateDetail.label_type || templateDetail.template_type || 'custom';
       const normalizedType = ['panel', 'pallet', 'custom'].includes(rawType?.toLowerCase() ?? '')
         ? (rawType.toLowerCase() as PrintJobType)
         : 'custom';
+      
+      console.log('[generatePreview] Requesting preview', {
+        type: normalizedType,
+        templateId: templateDetail.id,
+        dataKeys: Object.keys(parsed)
+      });
+      
       const response = await labelPrintingApi.generateTemplatePreview({
         type: normalizedType,
         data: parsed,
         template: String(templateDetail.id)
       });
+      
+      console.log('[generatePreview] Preview response received:', {
+        hasZpl: !!response?.zpl,
+        hasPreviewImage: !!response?.previewImage,
+        hasPdfUrl: !!response?.pdfUrl,
+        warnings: response?.warnings?.length || 0
+      });
+      
       setPreviewResult(response);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to generate template preview', err);
       if (err instanceof SyntaxError) {
         setPreviewError('Preview data must be valid JSON.');
+      } else if (err?.status === 429) {
+        const retryAfter = err?.data?.retryAfter || err?.data?.error?.retryAfter || 60;
+        setPreviewError(`Rate limit exceeded. Please wait ${retryAfter} seconds before trying again. The page is polling too frequently.`);
+        console.error('[Preview] Rate limited - too many requests');
       } else {
-        setPreviewError('Failed to generate preview. Please check the data and try again.');
+        // Extract error message from API error response
+        const errorMessage = err?.data?.error?.message || 
+                            err?.data?.error?.details || 
+                            err?.message || 
+                            'Failed to generate preview. Please check the data and try again.';
+        setPreviewError(errorMessage);
+        console.error('Preview generation error details:', {
+          error: err,
+          errorData: err?.data,
+          errorCode: err?.data?.error?.code,
+          status: err?.status
+        });
       }
     } finally {
       setPreviewLoading(false);
@@ -1385,7 +1653,38 @@ export default function LabelPrintingManagement() {
         {activeTab === 'templates' && (
           <div className="bg-white shadow rounded-lg">
             <div className="px-4 py-5 sm:p-6">
-              <h3 className="text-lg leading-6 font-medium text-gray-900 mb-4">Label Templates</h3>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg leading-6 font-medium text-gray-900">Label Templates</h3>
+                <div className="flex items-center gap-3">
+                  <input
+                    ref={templateFileInputRef}
+                    type="file"
+                    accept=".json,.zpl,.txt"
+                    className="hidden"
+                    onChange={handleTemplateFileSelect}
+                    disabled={isImporting}
+                    id="template-file-input"
+                  />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      console.log('Button onClick event fired!');
+                      handleImportTemplateClick(e);
+                    }}
+                    disabled={isImporting}
+                    className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                    aria-label="Import template file"
+                  >
+                    <ArrowUpTrayIcon className="h-4 w-4 mr-2" />
+                    {isImporting ? 'Importing...' : 'Import Template'}
+                  </button>
+                </div>
+              </div>
+              {importError && (
+                <div className="mb-4 rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-700">
+                  {importError}
+                </div>
+              )}
               <div className="space-y-6">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-gray-600">Categories:</span>
@@ -1474,8 +1773,8 @@ export default function LabelPrintingManagement() {
       </div>
 
       {jobModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40 px-4">
-          <div className="w-full max-w-2xl rounded-lg bg-white shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40 px-4 py-8">
+          <div className="w-full max-w-6xl max-h-[90vh] overflow-y-auto rounded-lg bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
               <div>
                 <h3 className="text-lg font-semibold text-gray-900">Create {jobType} print job</h3>
@@ -1643,6 +1942,13 @@ export default function LabelPrintingManagement() {
 
               {!templateLoading && templateDetail && (
                 <>
+                  {console.log('[Template Modal] Rendering preview section', {
+                    templateId: templateDetail.id,
+                    templateName: templateDetail.name,
+                    hasCurrentVersion: !!templateDetail.current_version,
+                    previewLoading,
+                    previewError
+                  })}
                   <section className="rounded-lg border border-gray-200 bg-gray-50 p-4">
                     <h4 className="text-sm font-semibold text-gray-900">Template information</h4>
                     <div className="mt-2 grid gap-3 sm:grid-cols-2">
@@ -1754,6 +2060,21 @@ export default function LabelPrintingManagement() {
                     <p className="mt-1 text-xs text-gray-500">
                       Provide JSON data to render this template. Variables omitted will use defaults.
                     </p>
+                    {/* Debug info */}
+                    <div className="mt-2 text-xs text-gray-400">
+                      Debug: templateDetail={templateDetail ? `ID: ${templateDetail.id}` : 'null'}, 
+                      previewLoading={String(previewLoading)}
+                    </div>
+                    {/* Simple click test */}
+                    <div 
+                      onClick={() => {
+                        console.log('TEST DIV CLICKED');
+                        alert('Test div clicked!');
+                      }}
+                      className="mt-2 p-2 bg-yellow-200 cursor-pointer text-xs"
+                    >
+                      CLICK THIS TEST DIV - If this works, the button should too
+                    </div>
                     <textarea
                       value={previewDataInput}
                       onChange={(event) => setPreviewDataInput(event.target.value)}
@@ -1765,9 +2086,23 @@ export default function LabelPrintingManagement() {
                     )}
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button
-                        onClick={generatePreview}
-                        disabled={previewLoading}
-                        className="inline-flex items-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                        type="button"
+                        onClick={(e) => {
+                          console.log('=== BUTTON CLICKED ===');
+                          alert('Button was clicked!');
+                          e.preventDefault();
+                          e.stopPropagation();
+                          generatePreview();
+                        }}
+                        onMouseDown={() => console.log('Mouse down on button')}
+                        onMouseUp={() => console.log('Mouse up on button')}
+                        style={{ 
+                          cursor: 'pointer',
+                          pointerEvents: 'auto',
+                          zIndex: 1000,
+                          position: 'relative'
+                        }}
+                        className="inline-flex items-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {previewLoading ? 'Generating…' : 'Generate preview'}
                       </button>

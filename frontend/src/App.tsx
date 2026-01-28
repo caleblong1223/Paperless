@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { useEffect, useState, Suspense, lazy } from 'react'
 import Layout from './components/Layout'
 import OfflineIndicator from './components/OfflineIndicator'
@@ -8,6 +8,7 @@ import { AuthProvider } from './contexts/AuthContext'
 import { HighContrastProvider } from './contexts/HighContrastContext';
 import { SessionProvider } from './hooks/useSession';
 import { NotificationsProvider } from './hooks/useNotifications';
+import { ToastProvider } from './components/ui/ToastProvider';
 
 // Lazy load page components for code splitting
 // Station Panel Pages
@@ -25,15 +26,17 @@ const Dashboard = lazy(() => import('./pages/Dashboard'))
 const ReworkDashboard = lazy(() => import('./pages/ReworkDashboard'))
 const FinalizedPanels = lazy(() => import('./pages/FinalizedPanels'))
 const ManufacturingOrders = lazy(() => import('./pages/ManufacturingOrders'))
+const CustomerManagement = lazy(() => import('./pages/CustomerManagement'))
 const PalletManagement = lazy(() => import('./pages/PalletManagement'))
 const Inspections = lazy(() => import('./pages/Inspections'))
 const Settings = lazy(() => import('./pages/Settings'))
+const PrintSettings = lazy(() => import('./pages/PrintSettings'))
 const ManualSyncConsole = lazy(() => import('./pages/ManualSyncConsole'))
 const PerformanceMonitoringDashboard = lazy(() => import('./components/PerformanceMonitoringDashboard'))
 const Security = lazy(() => import('./pages/Security'))
 const UserManagement = lazy(() => import('./pages/UserManagement'))
 const BarcodeAuditLog = lazy(() => import('./pages/BarcodeAuditLog'))
-const LabelPrintingManagement = lazy(() => import('./pages/LabelPrintingManagement'))
+const LabelPrinting = lazy(() => import('./pages/LabelPrinting'))
 const ExportScheduleManager = lazy(() => import('./pages/ExportScheduleManager'))
 const DataImportWizard = lazy(() => import('./pages/DataImportWizard'))
 
@@ -73,6 +76,7 @@ function App() {
       <HighContrastProvider>
       <NotificationsProvider>
       <SessionProvider>
+      <ToastProvider>
       <Router>
         <div className="min-h-screen bg-gray-50">
           <div className="flex items-center justify-between px-4 pt-2">
@@ -170,15 +174,23 @@ function App() {
                     </ProtectedRoute>
                   } 
                 />
-                <Route 
-                  path="/admin/manufacturing-orders" 
+                <Route
+                  path="/admin/manufacturing-orders"
                   element={
                     <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <ManufacturingOrders />
                     </ProtectedRoute>
-                  } 
+                  }
                 />
-                <Route 
+                <Route
+                  path="/admin/customers"
+                  element={
+                    <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
+                      <CustomerManagement />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="/admin/pallet-management" 
                   element={
                     <ProtectedRoute requiredStationAccess={99} fallbackPath="/admin/login">
@@ -190,7 +202,7 @@ function App() {
                   path="/admin/label-printing" 
                   element={
                     <ProtectedRoute requiredRole="QC_MANAGER" fallbackPath="/admin/login">
-                      <LabelPrintingManagement />
+                      <LabelPrinting />
                     </ProtectedRoute>
                   } 
                 />
@@ -207,6 +219,14 @@ function App() {
                   element={
                     <ProtectedRoute requiredRole="PRODUCTION_SUPERVISOR" fallbackPath="/admin/login">
                       <Settings />
+                    </ProtectedRoute>
+                  } 
+                />
+                <Route 
+                  path="/admin/print-settings" 
+                  element={
+                    <ProtectedRoute requiredRole="QC_MANAGER" fallbackPath="/admin/login">
+                      <Navigate to="/admin/settings?tab=print-settings" replace />
                     </ProtectedRoute>
                   } 
                 />
@@ -301,6 +321,7 @@ function App() {
           </Layout>
         </div>
       </Router>
+      </ToastProvider>
       </SessionProvider>
       </NotificationsProvider>
       </HighContrastProvider>

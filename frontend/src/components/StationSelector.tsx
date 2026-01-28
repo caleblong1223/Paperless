@@ -93,7 +93,10 @@ export default function StationSelector({
       STATION_2: '📦',
       STATION_3: '🔧',
       STATION_4: '📊',
-      STATION_5: '📦',
+      STATION_5: '⚙️',
+      STATION_6: '📦',
+      STATION_7: '🔧',
+      STATION_8: '📊',
     };
     return iconMap[stationId] || '⚙️';
   };
@@ -104,7 +107,10 @@ export default function StationSelector({
       STATION_2: 'text-green-600 bg-green-50 border-green-200',
       STATION_3: 'text-purple-600 bg-purple-50 border-purple-200',
       STATION_4: 'text-orange-600 bg-orange-50 border-orange-200',
-      STATION_5: 'text-gray-600 bg-gray-50 border-gray-200',
+      STATION_5: 'text-blue-600 bg-blue-50 border-blue-200',
+      STATION_6: 'text-green-600 bg-green-50 border-green-200',
+      STATION_7: 'text-purple-600 bg-purple-50 border-purple-200',
+      STATION_8: 'text-orange-600 bg-orange-50 border-orange-200',
     };
     return colorMap[stationId] || 'text-gray-600 bg-gray-50 border-gray-200';
   };

@@ -15,7 +15,7 @@ const router = express.Router();
  */
 router.get('/', asyncHandler(async (req, res) => {
   const { databaseManager } = await import('../config/database.js');
-  const { station, status, search, from, limit = 100, offset = 0 } = req.query;
+  const { station, status, search, from, to, limit = 100, offset = 0 } = req.query;
   
   try {
     // Build WHERE conditions
@@ -37,21 +37,66 @@ router.get('/', asyncHandler(async (req, res) => {
       values.push(`%${search}%`);
     }
     if (from) {
-      conditions.push(`i.created_at >= $${paramIndex++}`);
-      values.push(from);
+      // Handle date filtering - ensure proper date comparison
+      // If from is just a date (YYYY-MM-DD), convert to timestamp at start of day
+      let fromDate = from;
+      if (!from.includes('T') && !from.includes(' ')) {
+        // It's just a date (YYYY-MM-DD), add time to make it start of day
+        fromDate = `${from} 00:00:00`;
+      }
+      // Use direct timestamp comparison - this is more efficient and accurate
+      // Cast the input to timestamp to ensure proper comparison
+      conditions.push(`i.created_at >= $${paramIndex++}::timestamp`);
+      values.push(fromDate);
+    }
+    if (to) {
+      // Handle end date filtering - convert to end of day if only a date is provided
+      let toDate = to;
+      if (!to.includes('T') && !to.includes(' ')) {
+        // It's just a date (YYYY-MM-DD), set time to end of day
+        toDate = `${to} 23:59:59`;
+      }
+      conditions.push(`i.created_at <= $${paramIndex++}::timestamp`);
+      values.push(toDate);
     }
     
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     
-    // Get total count
+    // Create a copy of values array for statistics query (before adding LIMIT/OFFSET)
+    const statisticsValues = [...values];
+    
+    // Debug: Log the query and values for troubleshooting
+    if (process.env.NODE_ENV === 'development' && (from || to)) {
+      console.log('[Inspections API] Date filter applied:', {
+        from,
+        fromDate: from
+          ? (from.includes('T') || from.includes(' ') ? from : `${from} 00:00:00`)
+          : null,
+        to,
+        toDate: to
+          ? (to.includes('T') || to.includes(' ') ? to : `${to} 23:59:59`)
+          : null,
+        whereClause,
+        filterValues: statisticsValues
+      });
+    }
+    
+    // Get total count and statistics
+    // IMPORTANT: Use the same whereClause but a copy of values array (before LIMIT/OFFSET are added)
+    // This ensures statistics match the filtered date range exactly
     const countQuery = `
-      SELECT COUNT(*) as total
+      SELECT 
+        COUNT(*) as total,
+        COUNT(CASE WHEN i.overall_result = true THEN 1 END) as passed,
+        COUNT(CASE WHEN i.overall_result = false THEN 1 END) as failed
       FROM inspections i
       LEFT JOIN panels p ON i.panel_id = p.id
       ${whereClause}
     `;
-    const countResult = await databaseManager.query(countQuery, values);
+    const countResult = await databaseManager.query(countQuery, statisticsValues);
     const total = parseInt(countResult.rows[0]?.total || 0);
+    const passed = parseInt(countResult.rows[0]?.passed || 0);
+    const failed = parseInt(countResult.rows[0]?.failed || 0);
     
     // Get inspections with pagination
     const query = `
@@ -101,6 +146,11 @@ router.get('/', asyncHandler(async (req, res) => {
         limit: parseInt(limit),
         offset: parseInt(offset),
         hasMore: parseInt(offset) + inspections.length < total
+      },
+      statistics: {
+        total,
+        passed,
+        failed
       }
     });
   } catch (err) {

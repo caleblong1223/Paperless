@@ -23,11 +23,12 @@ export const PANEL_STATUS = {
  * Panel type enumeration
  */
 export const PANEL_TYPE = {
-  TYPE_36: 'TYPE_36',
-  TYPE_40: 'TYPE_40',
-  TYPE_60: 'TYPE_60',
-  TYPE_72: 'TYPE_72',
-  TYPE_144: 'TYPE_144'
+  '200WT': '200WT',
+  '220WT': '220WT',
+  '220M6': '220M6',
+  '330WT': '330WT',
+  '450WT': '450WT',
+  '450BT': '450BT'
 };
 
 /**

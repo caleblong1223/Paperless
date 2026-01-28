@@ -5,6 +5,7 @@ import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { authenticateToken } from '../middleware/auth.js';
 import palletController from '../controllers/pallets/index.js';
+import { excelPalletSheetService, ExcelPalletSheetError } from '../services/excelPalletSheetService.js';
 
 const router = express.Router();
 
@@ -74,7 +75,7 @@ router.get('/:id/summary', asyncHandler(palletController.getPalletSummary));
 
 /**
  * @route   POST /api/v1/pallets/:palletId/generate-sheet
- * @desc    Generate pallet sheet PDF
+ * @desc    Generate pallet sheet Excel file using template
  * @access  Private (All roles)
  * @param   palletId - Pallet ID (numeric)
  * @body    { options?: object } - Optional generation options
@@ -83,7 +84,7 @@ router.post('/:id/generate-sheet', asyncHandler(palletController.generatePalletS
 
 /**
  * @route   GET /api/v1/pallets/:palletId/sheet
- * @desc    Get pallet sheet PDF (download)
+ * @desc    Get pallet sheet Excel file (download)
  * @access  Private (All roles)
  * @param   palletId - Pallet ID (numeric)
  */
@@ -134,5 +135,82 @@ router.delete('/:id', asyncHandler(palletController.deletePallet));
  * @access  Private (All roles)
  */
 router.get('/statistics', asyncHandler(palletController.getPalletStatistics));
+
+/**
+ * @route   POST /api/v1/pallets/:id/sheet/excel
+ * @desc    Generate Excel pallet sheet with sun simulator data
+ * @access  Private (All roles)
+ * @param   {number} id - Pallet ID
+ * @body    {Object} options - Generation options
+ * @returns {Object} Generation result with file path and download URL
+ */
+router.post('/:id/sheet/excel', asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const options = req.body || {};
+
+  try {
+    const result = await excelPalletSheetService.generatePalletSheet(parseInt(id), options);
+
+    res.status(200).json({
+      success: true,
+      data: result,
+      message: 'Excel pallet sheet generated successfully'
+    });
+  } catch (error) {
+    if (error instanceof ExcelPalletSheetError) {
+      return res.status(400).json({
+        success: false,
+        error: error.message,
+        code: error.code,
+        details: error.details
+      });
+    }
+
+    res.status(500).json({
+      success: false,
+      error: 'Internal server error',
+      details: error.message
+    });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/pallets/:id/sheet/excel/download
+ * @desc    Download generated Excel pallet sheet
+ * @access  Private (All roles)
+ * @param   {number} id - Pallet ID
+ */
+router.get('/:id/sheet/excel/download', asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    // Get pallet info to find the Excel file
+    const palletData = await palletController.getPalletById({ params: { id }, user: req.user });
+
+    if (!palletData || !palletData.excelPath) {
+      return res.status(404).json({
+        success: false,
+        error: 'Excel pallet sheet not found for this pallet'
+      });
+    }
+
+    // Stream the file to the response
+    res.download(palletData.excelPath, `pallet-${palletData.pallet_number}.xlsx`, (err) => {
+      if (err) {
+        res.status(500).json({
+          success: false,
+          error: 'Error downloading Excel pallet sheet',
+          details: err.message
+        });
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: 'Internal server error',
+      details: error.message
+    });
+  }
+}));
 
 export default router;

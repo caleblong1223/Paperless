@@ -79,6 +79,18 @@ router.get('/queue',
 );
 
 /**
+ * TODO: REMOVE AFTER TESTING - Direct print endpoint (Testing Feature)
+ * @route   POST /api/v1/label-printing/direct-print
+ * @desc    Send ZPL directly to printer without using print server or job queue
+ * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
+ * @body    { printerId, panelId, templateId?, copies? }
+ */
+router.post('/direct-print',
+  authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+  asyncHandler(labelPrintingController.directPrint)
+);
+
+/**
  * @route   POST /api/v1/label-printing/jobs
  * @desc    Add print job to queue
  * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
@@ -209,6 +221,29 @@ router.post('/categories',
 );
 
 // Enhanced Template Management
+// IMPORTANT: Specific routes must come BEFORE parameterized routes to avoid route conflicts
+/**
+ * @route   POST /api/v1/label-printing/templates/extract-variables
+ * @desc    Extract variables from ZPL content
+ * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
+ * @body    { zpl_content }
+ */
+router.post('/templates/extract-variables',
+  authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+  asyncHandler(labelPrintingController.extractVariables)
+);
+
+/**
+ * @route   GET /api/v1/label-printing/templates/system-fields
+ * @desc    Get available system data fields for mapping
+ * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
+ * @query   labelType - Type of label (PANEL_LABEL, PALLET_SHEET, etc.)
+ */
+router.get('/templates/system-fields',
+  authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+  asyncHandler(labelPrintingController.getSystemFields)
+);
+
 /**
  * @route   GET /api/v1/label-printing/templates/:id
  * @desc    Get template by ID with full details
@@ -336,6 +371,17 @@ router.put('/printer-configurations/:id',
 );
 
 /**
+ * @route   DELETE /api/v1/label-printing/printer-configurations/:id
+ * @desc    Delete printer configuration
+ * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
+ * @param   id - Printer configuration ID
+ */
+router.delete('/printer-configurations/:id',
+  authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+  asyncHandler(labelPrintingController.deletePrinterConfiguration)
+);
+
+/**
  * @route   PUT /api/v1/label-printing/printer-configurations/:id/status
  * @desc    Update printer status
  * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
@@ -391,6 +437,37 @@ router.post('/printer-configurations/:id/alerts',
 router.put('/alerts/:id/resolve',
   authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
   asyncHandler(labelPrintingController.resolvePrinterAlert)
+);
+
+/**
+ * @route   GET /api/v1/label-printing/settings
+ * @desc    Get system-wide print settings
+ * @access  Private (All authenticated users)
+ */
+router.get('/settings',
+  asyncHandler(labelPrintingController.getPrintSettings)
+);
+
+/**
+ * @route   PUT /api/v1/label-printing/settings
+ * @desc    Update system-wide print settings
+ * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
+ * @body    { primaryPrintServer?, fallbackPrintServer?, printTimeout?, maxRetries?, retryDelay?, defaultPrinterId? }
+ */
+router.put('/settings',
+  authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+  asyncHandler(labelPrintingController.updatePrintSettings)
+);
+
+/**
+ * @route   GET /api/v1/label-printing/manufacturing-orders/:moId/panels
+ * @desc    Get all panels for a manufacturing order (for batch printing)
+ * @access  Private (QC_MANAGER, SYSTEM_ADMIN)
+ * @param   moId - Manufacturing Order ID
+ */
+router.get('/manufacturing-orders/:moId/panels',
+  authorizeRole('QC_MANAGER', 'SYSTEM_ADMIN'),
+  asyncHandler(labelPrintingController.getPanelsByManufacturingOrder)
 );
 
 export default router;

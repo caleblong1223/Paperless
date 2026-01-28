@@ -115,7 +115,41 @@ class ApiClient {
 
     try {
       const response = await fetch(url, config);
-      const data = await response.json();
+      
+      let data: any = null;
+      
+      // Handle empty responses gracefully (204 No Content, 304 Not Modified, etc.)
+      if (response.status === 204 || response.status === 304) {
+        // No Content or Not Modified - empty response is expected
+        data = null;
+      } else {
+        // Try to parse JSON response
+        try {
+          const text = await response.text();
+          // Only parse if we have content
+          if (text.trim().length > 0) {
+            data = JSON.parse(text);
+          }
+        } catch (jsonError) {
+          // If JSON parsing fails, check if it's an expected empty response
+          const contentType = response.headers.get('content-type');
+          const isJsonExpected = contentType && contentType.includes('application/json');
+          
+          // For JSON content type that fails to parse, this is an error
+          // For non-JSON or empty responses, null data is acceptable
+          if (isJsonExpected && response.ok) {
+            console.warn('[ApiClient] Failed to parse JSON response:', {
+              endpoint,
+              error: jsonError instanceof Error ? jsonError.message : 'Unknown error',
+              contentType,
+              status: response.status
+            });
+            // Re-throw only if we expected JSON and got an error
+            throw jsonError;
+          }
+          // For non-JSON responses or expected empty responses, data remains null
+        }
+      }
 
       if (!response.ok) {
         const apiError = {
@@ -136,11 +170,38 @@ class ApiClient {
         });
         
         // Only handle 401 if we're not already on a login page
-        // Use a small delay to allow logs to be visible before redirect
+        // Check for valid 12-hour local auth cache ONLY when OFFLINE
         if (apiError.status === 401 && !window.location.pathname.includes('/login')) {
+          const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+          
+          // Only check 12-hour cache if OFFLINE (cache only works when system is down)
+          if (isOffline) {
+            const localExpiry = localStorage.getItem('auth_local_expiry');
+            
+            if (localExpiry) {
+              const expiryDate = new Date(localExpiry);
+              const now = new Date();
+              
+              if (expiryDate > now) {
+                // OFFLINE with valid 12-hour cache - allow operation to continue/queue
+                console.warn('[ApiClient] ⚠️ Token expired but OFFLINE with valid 12-hour cache', {
+                  endpoint,
+                  localExpiry: expiryDate.toISOString(),
+                  remainingHours: ((expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60)).toFixed(2),
+                  isOffline: true,
+                  message: 'Operation will queue offline - 12-hour cache allows continued work'
+                });
+                // Don't force logout - allow operation to queue offline
+                throw apiError; // Throw error but don't logout (caller can handle)
+              }
+            }
+          }
+          
+          // ONLINE with expired token OR OFFLINE with expired cache - normal 401 handling (logout)
           console.error('[ApiClient] ============================================');
           console.error('[ApiClient] 401 UNAUTHORIZED - Request Details:');
           console.error('[ApiClient] Endpoint:', endpoint);
+          console.error('[ApiClient] Status:', isOffline ? 'OFFLINE (no valid cache)' : 'ONLINE (token expired)');
           console.error('[ApiClient] Full URL:', url);
           console.error('[ApiClient] Token was present:', !!this.authToken);
           console.error('[ApiClient] Auth header was sent:', !!config.headers?.['Authorization']);
@@ -229,6 +290,9 @@ class ApiClient {
       console.log('[ApiClient] Already on login page, skipping redirect');
       return;
     }
+    
+    // Clear 12-hour local auth cache when unauthorized
+    localStorage.removeItem('auth_local_expiry');
 
     this.isRedirecting = true;
     
@@ -241,6 +305,7 @@ class ApiClient {
     localStorage.removeItem('auth_tokens');
     localStorage.removeItem('auth_user');
     localStorage.removeItem('auth_session');
+    localStorage.removeItem('auth_local_expiry'); // Clear 12-hour local auth cache
     this.clearAuthToken();
 
     // Redirect to appropriate login page based on current route

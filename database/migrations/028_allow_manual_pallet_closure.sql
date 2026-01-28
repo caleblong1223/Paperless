@@ -14,10 +14,6 @@ BEGIN
     
     -- Allow manual closure: If status is being set to FULL or CLOSED manually,
     -- allow it regardless of capacity (for partial shipments)
-    -- Only prevent if status is being set to COMPLETED (deprecated status)
-    IF NEW.status = 'COMPLETED' AND NEW.current_panel_count < NEW.max_capacity THEN
-        RAISE EXCEPTION 'Cannot set status to COMPLETED for partial pallet. Use FULL or CLOSED instead.';
-    END IF;
     
     -- Set completed_at when manually closing (FULL or CLOSED)
     IF NEW.status IN ('FULL', 'CLOSED') AND OLD.status = 'OPEN' AND NEW.completed_at IS NULL THEN

@@ -52,11 +52,12 @@ export const barcodeFormatValidation = (req, res, next) => {
 
     // Validate barcode format using regex - Updated to support:
     // - 2-3 digit year codes (YY or YYY)
+    // - Optional "M" modifier for 220M6 panels (e.g., CRS26WT72M00001)
     // - 4-6 character alphanumeric sequences
-    const barcodeRegex = /^CRS(\d{2,3})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/;
+    const barcodeRegex = /^CRS(\d{2,3})([WB])([TWB])(36|40|60|72|144)(M)?([A-Z0-9]{4,6})$/;
     if (!barcodeRegex.test(barcode)) {
       // Try more flexible pattern for validation
-      const flexibleRegex = /^CRS(\d{2,3})([WB])([TWB])(\d{2,3})([A-Z0-9]{4,6})$/;
+      const flexibleRegex = /^CRS(\d{2,3})([WB])([TWB])(\d{2,3})(M)?([A-Z0-9]{4,6})$/;
       if (!flexibleRegex.test(barcode)) {
         return res.status(400).json({
           success: false,
@@ -93,12 +94,21 @@ export const barcodeFormatValidation = (req, res, next) => {
     // Find panel type by matching against valid types (longest first)
     let panelType = '';
     let sequenceNumber = '';
+    let hasModifier = false;
     const sortedPanelTypes = BARCODE_CONFIG.VALID_PANEL_TYPES.sort((a, b) => b.length - a.length);
     
     for (const validPanelType of sortedPanelTypes) {
       if (remainingPart.startsWith(validPanelType)) {
         panelType = validPanelType;
-        sequenceNumber = remainingPart.substring(validPanelType.length);
+        let afterPanelType = remainingPart.substring(validPanelType.length);
+        
+        // Check for "M" modifier (for 220M6 panels)
+        if (afterPanelType.startsWith('M')) {
+          hasModifier = true;
+          sequenceNumber = afterPanelType.substring(1); // Skip the "M"
+        } else {
+          sequenceNumber = afterPanelType;
+        }
         break;
       }
     }

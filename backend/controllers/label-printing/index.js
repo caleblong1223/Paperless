@@ -8,7 +8,12 @@ import { printerService } from '../../services/printerService.js';
 import { zplGeneratorService } from '../../services/zplGeneratorService.js';
 import { templateManagementService } from '../../services/templateManagementService.js';
 import { printerManagementService } from '../../services/printerManagementService.js';
+import { labelPrintingService } from '../../services/labelPrintingService.js';
+import { panelService } from '../../services/panelService.js';
 import { PrinterServiceError, ZPLGeneratorError } from '../../utils/printerErrors.js';
+import { LabelPrintingError } from '../../services/labelPrintingService.js';
+import { databaseManager } from '../../config/database.js';
+import axios from 'axios';
 
 /**
  * Label Printing Controller
@@ -321,6 +326,331 @@ class LabelPrintingController {
    * Add print job
    * POST /api/v1/label-printing/jobs
    */
+  /**
+   * TODO: REMOVE AFTER TESTING - Direct print endpoint (Testing Feature)
+   * Sends ZPL directly to printer without using print server or job queue
+   */
+  async directPrint(req, res) {
+    try {
+      const { printerId, panelId, templateId, copies = 1 } = req.body;
+
+      if (!printerId || !panelId) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'MISSING_REQUIRED_FIELDS',
+            message: 'printerId and panelId are required'
+          }
+        });
+      }
+
+      this.logger.warn('[TESTING FEATURE] Direct print requested', {
+        printerId,
+        panelId,
+        templateId,
+        copies,
+        userId: req.user?.id
+      });
+
+      // Normalize barcode to uppercase for case-insensitive lookup
+      const normalizedPanelId = panelId ? panelId.toUpperCase().trim() : '';
+      
+      // Get panel data - first try panels table, then mo_barcodes for draft MOs
+      let panel = await panelService.findByBarcode(normalizedPanelId);
+      
+      this.logger.info('Direct print panel lookup', {
+        panelId: normalizedPanelId,
+        originalPanelId: panelId,
+        foundInPanels: !!panel,
+        mo_order_number: panel?.mo_order_number,
+        mo_id: panel?.mo_id
+      });
+      
+      // If panel not found, check if it's a barcode from mo_barcodes (for draft MOs)
+      if (!panel) {
+        this.logger.info('Panel not found in panels table, checking mo_barcodes', { panelId: normalizedPanelId });
+        const barcodeResult = await databaseManager.query(
+          `SELECT 
+            mb.id,
+            mb.barcode,
+            mb.sequence_number,
+            mb.mo_id,
+            mo.order_number as mo_order_number,
+            mo.status as mo_status,
+            mo.panel_type,
+            mo.frame_type,
+            mo.backsheet_type,
+            mo.label_template_id as mo_label_template_id
+          FROM mo_barcodes mb
+          INNER JOIN manufacturing_orders mo ON mb.mo_id = mo.id
+          WHERE UPPER(TRIM(mb.barcode)) = $1 
+            AND mb.deleted_at IS NULL
+            AND mb.panel_id IS NULL
+          LIMIT 1`,
+          [normalizedPanelId]
+        );
+        
+        this.logger.info('Barcode lookup in mo_barcodes', {
+          panelId,
+          found: barcodeResult.rows.length > 0,
+          rows: barcodeResult.rows.length
+        });
+        
+        if (barcodeResult.rows.length > 0) {
+          const barcodeRow = barcodeResult.rows[0];
+          this.logger.info('Creating panel object from barcode data', {
+            barcode: barcodeRow.barcode,
+            mo_id: barcodeRow.mo_id,
+            mo_order_number: barcodeRow.mo_order_number,
+            panel_type: barcodeRow.panel_type
+          });
+          
+          // Create a panel-like object from barcode data
+          panel = {
+            id: barcodeRow.id,
+            barcode: barcodeRow.barcode,
+            mo_id: barcodeRow.mo_id,
+            mo_order_number: barcodeRow.mo_order_number || null,
+            mo_status: barcodeRow.mo_status,
+            panel_type: barcodeRow.panel_type,
+            frame_type: barcodeRow.frame_type,
+            backsheet_type: barcodeRow.backsheet_type,
+            mo_label_template_id: barcodeRow.mo_label_template_id,
+            status: 'GENERATED',
+            line_assignment: null, // Will be determined by panel type
+            created_at: null,
+            serial_number: barcodeRow.barcode
+          };
+          
+          // Determine line assignment based on panel type
+          if (barcodeRow.panel_type === '450W') {
+            panel.line_assignment = 'LINE_2';
+          } else if (['200W', '220W', '220M6', '330W'].includes(barcodeRow.panel_type)) {
+            panel.line_assignment = 'LINE_1';
+          }
+        }
+      }
+      
+      if (!panel) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            code: 'PANEL_NOT_FOUND',
+            message: `Panel not found: ${panelId}`
+          }
+        });
+      }
+
+      // Get template ID (use provided templateId, panel's MO default template, or MO's label_template_id)
+      let finalTemplateId = null;
+      if (templateId) {
+        finalTemplateId = parseInt(templateId, 10);
+      } else if (panel.mo_default_template_id) {
+        // Use the default template ID from the panel's MO (already joined in findByBarcode)
+        finalTemplateId = parseInt(panel.mo_default_template_id, 10);
+      } else if (panel.mo_label_template_id) {
+        // Use the label template ID from the MO (for barcodes from mo_barcodes)
+        finalTemplateId = parseInt(panel.mo_label_template_id, 10);
+      } else if (panel.mo_id) {
+        // Fallback: Try to get template from MO directly
+        // Ensure mo_id is an integer
+        const moIdNum = typeof panel.mo_id === 'number' ? panel.mo_id : parseInt(String(panel.mo_id), 10);
+        if (!isNaN(moIdNum) && moIdNum > 0) {
+          try {
+            const mo = await databaseManager.query(
+              'SELECT label_template_id FROM manufacturing_orders WHERE id = $1',
+              [moIdNum]
+            );
+            if (mo.rows[0]?.label_template_id) {
+              finalTemplateId = parseInt(mo.rows[0].label_template_id, 10);
+            }
+          } catch (moError) {
+            this.logger.error('Failed to get template from MO', {
+              moId: moIdNum,
+              error: moError.message
+            });
+          }
+        }
+      }
+
+      if (!finalTemplateId || isNaN(finalTemplateId)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'TEMPLATE_NOT_FOUND',
+            message: 'No template found. Please provide templateId or ensure panel has an associated MO with a template.'
+          }
+        });
+      }
+
+      // Verify template exists
+      const templateResult = await templateManagementService.getTemplateById(finalTemplateId);
+      if (!templateResult.success) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            code: 'TEMPLATE_NOT_FOUND',
+            message: templateResult.error || 'Template not found'
+          }
+        });
+      }
+
+      // Generate ZPL
+      // Always ensure we have the correct MO order number
+      // Always fetch from database to ensure we have the latest/correct value
+      let moNumber = '';
+      
+      this.logger.info('MO number resolution - START', {
+        panelId: normalizedPanelId,
+        originalPanelId: panelId,
+        panel_mo_order_number: panel.mo_order_number,
+        panel_mo_id: panel.mo_id,
+        panel_mo_id_type: typeof panel.mo_id,
+        has_mo_id: !!panel.mo_id,
+        mo_order_number_type: typeof panel.mo_order_number,
+        mo_order_number_length: panel.mo_order_number?.length,
+        panel_keys: Object.keys(panel).slice(0, 20) // First 20 keys
+      });
+      
+      // Always fetch MO order number from database if we have mo_id
+      const moId = panel.mo_id || panel.moId; // Check both possible property names
+      
+      if (moId) {
+        this.logger.info('Fetching MO order number from database', { 
+          mo_id: moId,
+          mo_id_type: typeof moId,
+          panel_mo_id: panel.mo_id,
+          panel_moId: panel.moId
+        });
+        try {
+          const moResult = await databaseManager.query(
+            'SELECT order_number FROM manufacturing_orders WHERE id = $1',
+            [moId]
+          );
+          
+          this.logger.info('MO query result', {
+            rowCount: moResult.rows.length,
+            firstRow: moResult.rows[0] || null
+          });
+          
+          if (moResult.rows.length > 0 && moResult.rows[0].order_number) {
+            moNumber = moResult.rows[0].order_number;
+            this.logger.info('✅ Successfully fetched MO order number', { 
+              mo_id: moId, 
+              order_number: moNumber 
+            });
+          } else {
+            this.logger.warn('⚠️ MO order number not found in database, using fallback', { 
+              mo_id: moId,
+              queryResult: moResult.rows 
+            });
+            moNumber = `MO-${moId}`;
+          }
+        } catch (error) {
+          this.logger.error('❌ Failed to fetch MO order number, using fallback', {
+            mo_id: moId,
+            error: error.message,
+            stack: error.stack
+          });
+          moNumber = `MO-${moId}`;
+        }
+      } else {
+        // Fallback: try to use panel.mo_order_number if available
+        const hasValidMoNumber = panel.mo_order_number && typeof panel.mo_order_number === 'string' && panel.mo_order_number.trim().length > 0;
+        if (hasValidMoNumber) {
+          moNumber = panel.mo_order_number;
+          this.logger.info('Using mo_order_number from panel object', { mo_order_number: moNumber });
+        } else {
+          this.logger.warn('⚠️ No mo_order_number and no mo_id available', { 
+            panel_mo_id: panel.mo_id,
+            panel_moId: panel.moId,
+            panel_mo_order_number: panel.mo_order_number
+          });
+          moNumber = '';
+        }
+      }
+      
+      this.logger.info('MO number resolution - FINAL', {
+        final_mo_number: moNumber,
+        will_use_in_zpl: moNumber || '(empty)'
+      });
+      
+      const systemData = {
+        panel_barcode: panel.barcode || panelId,
+        panel_serial: panel.serial_number || '',
+        mo_number: moNumber || '',
+        manufacturing_date: panel.created_at ? new Date(panel.created_at).toLocaleDateString() : new Date().toLocaleDateString(),
+        line_number: panel.line_assignment === 'LINE_1' ? '1' : (panel.line_assignment === 'LINE_2' ? '2' : ''),
+      };
+
+      const zpl = await labelPrintingService.generateLabelZPL(finalTemplateId, systemData);
+
+      // Send directly to printer
+      const result = await printerService.directPrint(printerId, zpl, copies);
+
+      res.json({
+        success: true,
+        data: result,
+        warning: 'This is a TESTING FEATURE and will be removed after testing is complete.'
+      });
+    } catch (error) {
+      this.logger.error('Direct print failed', { 
+        error: error.message, 
+        stack: error.stack,
+        printerId: req.body?.printerId,
+        panelId: req.body?.panelId
+      });
+      
+      // Handle specific error types
+      if (error.code === 'PRINTER_NOT_FOUND' || error.code === 'PRINTER_NO_IP') {
+        return res.status(404).json({
+          success: false,
+          error: {
+            code: error.code,
+            message: error.message || 'Printer not found or not configured',
+            details: error.details || null
+          }
+        });
+      }
+      
+      if (error.code === 'PANEL_NOT_FOUND' || error.code === 'TEMPLATE_NOT_FOUND') {
+        return res.status(404).json({
+          success: false,
+          error: {
+            code: error.code,
+            message: error.message || 'Resource not found',
+            details: error.details || null
+          }
+        });
+      }
+      
+      // Handle connection/timeout errors with 503 (Service Unavailable)
+      if (error.message && (error.message.includes('timeout') || error.message.includes('Connection') || error.message.includes('ECONNREFUSED') || error.message.includes('ENETUNREACH'))) {
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'PRINTER_UNAVAILABLE',
+            message: `Cannot connect to printer: ${error.message}. Please check that the printer is online and the IP address is correct.`,
+            details: {
+              printerId: req.body?.printerId,
+              originalError: error.message,
+              suggestion: 'Verify the printer is powered on, connected to the network, and the IP address is correct in the printer configuration.'
+            }
+          }
+        });
+      }
+      
+      res.status(500).json({
+        success: false,
+        error: {
+          code: error.code || 'DIRECT_PRINT_FAILED',
+          message: error.message || 'Direct print failed',
+          details: error.details || null
+        }
+      });
+    }
+  }
+
   async addPrintJob(req, res) {
     try {
       const jobData = {
@@ -492,12 +822,35 @@ class LabelPrintingController {
       });
       
       const filters = {};
-      if (category_id) filters.category_id = parseInt(category_id);
+      if (category_id) {
+        const parsedCategoryId = parseInt(category_id, 10);
+        if (!isNaN(parsedCategoryId)) {
+          filters.category_id = parsedCategoryId;
+        } else {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'INVALID_CATEGORY_ID',
+              message: 'Invalid category_id parameter',
+              details: `category_id must be a valid number, got: ${category_id}`
+            }
+          });
+        }
+      }
       if (template_type) filters.template_type = template_type;
       if (label_type) filters.label_type = label_type;
       if (is_active !== undefined) filters.is_active = is_active === 'true';
       
       const result = await templateManagementService.getTemplates(filters);
+      
+      // Ensure result has data property
+      if (!result || !result.data) {
+        this.logger.warn('Template service returned unexpected format', { result });
+        return res.json({
+          success: true,
+          data: []
+        });
+      }
       
       res.json({
         success: true,
@@ -505,7 +858,28 @@ class LabelPrintingController {
       });
       
     } catch (error) {
-      this.logger.error('Failed to get templates', { error: error.message, userId: req.user?.id });
+      this.logger.error('Failed to get templates', { 
+        error: error.message, 
+        errorCode: error.code,
+        errorName: error.name,
+        stack: error.stack,
+        userId: req.user?.id,
+        query: req.query,
+        filters: req.query
+      });
+      
+      // Check if this is a validation or constraint error (should return 400)
+      if (error.name === 'ValidationError' || error.code?.startsWith('23')) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'GET_TEMPLATES_FAILED',
+            message: 'Invalid request parameters',
+            details: error.message
+          }
+        });
+      }
+      
       res.status(500).json({
         success: false,
         error: {
@@ -527,10 +901,19 @@ class LabelPrintingController {
       
       this.logger.info('Creating custom template', { templateName: templateData.name, userId: req.user?.id });
       
-      // Validate template content
+      // Validate template content - check both top-level and initial_version content fields
+      // This supports both old payloads (top-level content) and new payloads (initial_version.content)
+      const content = 
+        templateData.zpl_content || 
+        templateData.html_content || 
+        templateData.custom_content ||
+        templateData.initial_version?.zpl_content ||
+        templateData.initial_version?.html_content ||
+        templateData.initial_version?.custom_content;
+      
       const validation = await templateManagementService.validateTemplate(
         templateData.template_type, 
-        templateData.zpl_content || templateData.html_content || templateData.custom_content
+        content
       );
       
       if (!validation.isValid) {
@@ -640,39 +1023,52 @@ class LabelPrintingController {
   async deleteTemplate(req, res) {
     try {
       const { id } = req.params;
+      const templateId = parseInt(id);
       
-      this.logger.info('Deleting template', { templateId: id, userId: req.user?.id });
+      if (isNaN(templateId)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_TEMPLATE_ID',
+            message: 'Invalid template ID',
+            details: 'Template ID must be a number'
+          }
+        });
+      }
       
-      await zplGeneratorService.deleteTemplate(id);
+      this.logger.info('Deleting template', { templateId, userId: req.user?.id });
+      
+      const result = await templateManagementService.deleteTemplate(templateId);
+      
+      if (!result.success) {
+        const statusCode = result.error === 'Template not found' ? 404 : 400;
+        return res.status(statusCode).json({
+          success: false,
+          error: {
+            code: result.error === 'Template not found' ? 'TEMPLATE_NOT_FOUND' : 'DELETE_TEMPLATE_FAILED',
+            message: result.error,
+            details: result.error
+          }
+        });
+      }
       
       res.json({
         success: true,
-        message: 'Template deleted successfully'
+        message: 'Template deleted successfully',
+        data: result.data
       });
       
     } catch (error) {
       this.logger.error('Failed to delete template', { error: error.message, templateId: req.params.id, userId: req.user?.id });
       
-      if (error instanceof ZPLGeneratorError) {
-        const statusCode = error.code === 'TEMPLATE_NOT_FOUND' ? 404 : 400;
-        res.status(statusCode).json({
-          success: false,
-          error: {
-            code: error.code,
-            message: error.message,
-            details: error.details
-          }
-        });
-      } else {
-        res.status(500).json({
-          success: false,
-          error: {
-            code: 'DELETE_TEMPLATE_FAILED',
-            message: 'Failed to delete template',
-            details: error.message
-          }
-        });
-      }
+      res.status(500).json({
+        success: false,
+        error: {
+          code: 'DELETE_TEMPLATE_FAILED',
+          message: 'Failed to delete template',
+          details: error.message
+        }
+      });
     }
   }
 
@@ -687,24 +1083,212 @@ class LabelPrintingController {
       this.logger.info('Generating ZPL preview', { type, template, userId: req.user?.id });
       
       let zpl;
-      if (type === 'panel') {
-        zpl = zplGeneratorService.generatePanelLabel(data, template);
-      } else if (type === 'pallet') {
-        zpl = zplGeneratorService.generatePalletSheet(data, template);
-      } else if (type === 'custom') {
-        zpl = zplGeneratorService.generateCustomLabel(data, template);
+      
+      // Check if template is a template ID (numeric string or number)
+      const isTemplateId = template && (
+        (typeof template === 'string' && /^\d+$/.test(template)) || 
+        (typeof template === 'number' && !isNaN(template))
+      );
+      
+      if (isTemplateId) {
+        // Use database template with variable substitution
+        const templateId = typeof template === 'string' ? parseInt(template, 10) : template;
+        zpl = await labelPrintingService.generateLabelZPL(templateId, data);
       } else {
-        return res.status(400).json({
-          success: false,
-          error: {
-            code: 'INVALID_TYPE',
-            message: 'Invalid label type',
-            details: `Type must be 'panel', 'pallet', or 'custom'`
-          }
-        });
+        // Use hardcoded templates from zplGeneratorService
+        if (type === 'panel') {
+          zpl = zplGeneratorService.generatePanelLabel(data, template);
+        } else if (type === 'pallet') {
+          zpl = zplGeneratorService.generatePalletSheet(data, template);
+        } else if (type === 'custom') {
+          zpl = zplGeneratorService.generateCustomLabel(data, template);
+        } else {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'INVALID_TYPE',
+              message: 'Invalid label type',
+              details: `Type must be 'panel', 'pallet', or 'custom'`
+            }
+          });
+        }
       }
       
       const preview = zplGeneratorService.getZPLPreview(zpl);
+      
+      // Generate preview image using Labelary API (free ZPL preview service)
+      // Labelary API: POST http://api.labelary.com/v1/printers/{dpmm}/labels/{width}x{height}/{index}
+      // Note: Labelary has a 15-inch maximum dimension limit
+      // Convert 203 DPI to dpmm: 203 DPI = 8 dpmm (203/25.4 ≈ 8)
+      const dpmm = 8; // 203 DPI = 8 dots per millimeter
+      let labelWidth = 4; // inches (default)
+      let labelHeight = 6; // inches (default)
+      
+      // Try to extract dimensions from ZPL
+      const pwMatch = zpl.match(/\^PW(\d+)/);
+      const llMatch = zpl.match(/\^LL(\d+)/);
+      
+      if (pwMatch && llMatch) {
+        const widthDots = parseInt(pwMatch[1], 10);
+        const heightDots = parseInt(llMatch[1], 10);
+        // Convert dots to inches (assuming 203 DPI)
+        const calculatedWidth = widthDots / 203;
+        const calculatedHeight = heightDots / 203;
+        
+        // Clamp to Labelary's limits (15 inches max) and minimum 1 inch
+        labelWidth = Math.max(1, Math.min(15, Math.ceil(calculatedWidth)));
+        labelHeight = Math.max(1, Math.min(15, Math.ceil(calculatedHeight)));
+        
+        this.logger.debug('Extracted label dimensions from ZPL', {
+          widthDots,
+          heightDots,
+          calculatedWidth: calculatedWidth.toFixed(2),
+          calculatedHeight: calculatedHeight.toFixed(2),
+          labelWidth,
+          labelHeight,
+          clamped: calculatedHeight > 15 || calculatedWidth > 15
+        });
+      }
+      
+      let previewImageUrl = null;
+      let pdfUrl = null;
+      
+      // Labelary API: Try multiple formats and endpoints
+      // Note: Labelary has a 1MB request size limit and may have rate limits
+      // Try HTTPS first, then HTTP, and different URL formats
+      const labelaryFormats = [
+        { url: `https://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'image/png', note: 'HTTPS with Accept header' },
+        { url: `http://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'image/png', note: 'HTTP with Accept header' },
+      ];
+      
+      // Check if ZPL is too large (Labelary limit is 1MB)
+      const zplSizeKB = Buffer.byteLength(zpl, 'utf8') / 1024;
+      if (zplSizeKB > 1000) {
+        this.logger.warn('ZPL content exceeds Labelary 1MB limit', { 
+          zplSizeKB: zplSizeKB.toFixed(2),
+          note: 'Will try anyway but likely to fail with 413 error'
+        });
+      }
+      
+      // Try PNG generation with different formats
+      for (const format of labelaryFormats) {
+        try {
+          this.logger.debug('Trying Labelary API for PNG', { 
+            url: format.url, 
+            zplLength: zpl.length,
+            zplSizeKB: zplSizeKB.toFixed(2),
+            format: format.note,
+            dimensions: `${labelWidth}x${labelHeight}`
+          });
+          
+          const pngResponse = await axios.post(format.url, zpl, {
+            responseType: 'arraybuffer',
+            timeout: 20000,
+            maxContentLength: 10 * 1024 * 1024, // 10MB max response
+            maxBodyLength: 2 * 1024 * 1024, // 2MB max request
+            headers: {
+              'Content-Type': 'text/plain',
+              'Accept': format.accept
+            }
+          });
+          
+          if (pngResponse.status === 200 && pngResponse.data && pngResponse.data.length > 0) {
+            // Convert arraybuffer to base64 data URL
+            const base64 = Buffer.from(pngResponse.data).toString('base64');
+            previewImageUrl = `data:image/png;base64,${base64}`;
+            this.logger.info('Successfully generated PNG preview from Labelary', { 
+              size: pngResponse.data.length,
+              dimensions: `${labelWidth}x${labelHeight}`,
+              format: format.note,
+              url: format.url
+            });
+            break; // Success, stop trying other formats
+          }
+        } catch (error) {
+          const errorDetails = {
+            format: format.note,
+            url: format.url,
+            status: error.response?.status,
+            statusText: error.response?.statusText,
+            error: error.message,
+            zplLength: zpl.length,
+            zplSizeKB: zplSizeKB.toFixed(2),
+            dimensions: `${labelWidth}x${labelHeight}`
+          };
+          
+          // Log full error details for debugging
+          if (error.response?.data) {
+            try {
+              const errorText = Buffer.from(error.response.data).toString('utf8').substring(0, 200);
+              errorDetails.responseData = errorText;
+            } catch (e) {
+              // Ignore parsing errors
+            }
+          }
+          
+          this.logger.warn('Labelary PNG API attempt failed', errorDetails);
+          
+          // If this is a 413 (payload too large), skip remaining attempts
+          if (error.response?.status === 413) {
+            this.logger.warn('ZPL content too large for Labelary API (1MB limit)', { 
+              zplSizeKB: zplSizeKB.toFixed(2),
+              note: 'ZPL exceeds Labelary 1MB request limit. Preview image generation not available.'
+            });
+            break;
+          }
+        }
+      }
+      
+      // Try PDF if PNG failed
+      if (!previewImageUrl) {
+        const pdfFormats = [
+          { url: `https://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'application/pdf', note: 'HTTPS with Accept header' },
+          { url: `http://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'application/pdf', note: 'HTTP with Accept header' },
+        ];
+        
+        for (const format of pdfFormats) {
+          try {
+            this.logger.debug('Trying Labelary API for PDF', { url: format.url, format: format.note });
+            
+            const pdfResponse = await axios.post(format.url, zpl, {
+              responseType: 'arraybuffer',
+              timeout: 20000,
+              maxContentLength: 10 * 1024 * 1024,
+              maxBodyLength: 2 * 1024 * 1024,
+              headers: {
+                'Content-Type': 'text/plain',
+                'Accept': format.accept
+              }
+            });
+            
+            if (pdfResponse.status === 200 && pdfResponse.data && pdfResponse.data.length > 0) {
+              // Convert arraybuffer to base64 data URL
+              const base64 = Buffer.from(pdfResponse.data).toString('base64');
+              pdfUrl = `data:application/pdf;base64,${base64}`;
+              this.logger.info('Successfully generated PDF preview from Labelary', { 
+                size: pdfResponse.data.length,
+                dimensions: `${labelWidth}x${labelHeight}`,
+                format: format.note
+              });
+              break;
+            }
+          } catch (error) {
+            this.logger.debug('Labelary PDF API attempt failed', { 
+              format: format.note,
+              status: error.response?.status,
+              error: error.message
+            });
+            if (error.response?.status === 413) {
+              break; // Payload too large
+            }
+          }
+        }
+      }
+      
+      // Generate a Labelary online viewer URL as fallback
+      // The Labelary viewer accepts ZPL via URL parameters
+      const encodedZPL = encodeURIComponent(zpl);
+      const labelaryViewerUrl = `https://labelary.com/viewer.html?dpmm=${dpmm}&width=${labelWidth}&height=${labelHeight}&zpl=${encodedZPL}`;
       
       res.json({
         success: true,
@@ -712,20 +1296,35 @@ class LabelPrintingController {
           zpl,
           preview,
           type,
-          template
+          template,
+          previewImage: previewImageUrl,
+          pdfUrl: pdfUrl,
+          labelaryViewerUrl: (!previewImageUrl && !pdfUrl) ? labelaryViewerUrl : null,
+          warnings: (!previewImageUrl && !pdfUrl) ? [
+            'Preview image generation failed. The Labelary API may be unavailable or the label dimensions may not be supported. You can view the label using the external viewer link below.'
+          ] : []
         }
       });
       
     } catch (error) {
-      this.logger.error('Failed to generate ZPL preview', { error: error.message, requestBody: req.body, userId: req.user?.id });
+      this.logger.error('Failed to generate ZPL preview', { 
+        error: error.message, 
+        errorCode: error.code,
+        errorName: error.name,
+        stack: error.stack,
+        requestBody: req.body, 
+        userId: req.user?.id 
+      });
       
-      if (error instanceof ZPLGeneratorError) {
-        res.status(400).json({
+      // Handle specific error types
+      if (error instanceof ZPLGeneratorError || error instanceof LabelPrintingError) {
+        const statusCode = error.code === 'TEMPLATE_NOT_FOUND' || error.code === 'TEMPLATE_NO_CONTENT' ? 404 : 400;
+        return res.status(statusCode).json({
           success: false,
           error: {
-            code: error.code,
+            code: error.code || 'PREVIEW_GENERATION_FAILED',
             message: error.message,
-            details: error.details
+            details: error.details || error.message
           }
         });
       } else {
@@ -1208,6 +1807,47 @@ class LabelPrintingController {
   }
 
   /**
+   * Delete printer configuration
+   * DELETE /api/v1/label-printing/printer-configurations/:id
+   */
+  async deletePrinterConfiguration(req, res) {
+    try {
+      const { id } = req.params;
+      
+      this.logger.info('Deleting printer configuration', { configId: id, userId: req.user?.id });
+      
+      const result = await printerManagementService.deletePrinterConfiguration(id);
+      
+      if (!result.success) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'DELETE_PRINTER_CONFIG_FAILED',
+            message: result.error
+          }
+        });
+      }
+      
+      res.json({
+        success: true,
+        data: result.data,
+        message: 'Printer configuration deleted successfully'
+      });
+      
+    } catch (error) {
+      this.logger.error('Failed to delete printer configuration', { error: error.message, configId: req.params.id, userId: req.user?.id });
+      res.status(500).json({
+        success: false,
+        error: {
+          code: 'DELETE_PRINTER_CONFIG_FAILED',
+          message: 'Failed to delete printer configuration',
+          details: error.message
+        }
+      });
+    }
+  }
+
+  /**
    * Update printer status
    * PUT /api/v1/label-printing/printer-configurations/:id/status
    */
@@ -1389,7 +2029,483 @@ class LabelPrintingController {
       });
     }
   }
+
+  /**
+   * Extract variables from ZPL content
+   * POST /api/v1/label-printing/templates/extract-variables
+   */
+  async extractVariables(req, res) {
+    try {
+      const { zpl_content } = req.body;
+      
+      if (!zpl_content) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'MISSING_ZPL_CONTENT',
+            message: 'ZPL content is required'
+          }
+        });
+      }
+      
+      this.logger.info('Extracting variables from ZPL', { userId: req.user?.id });
+      
+      const variables = templateManagementService.extractVariablesFromZPL(zpl_content);
+      
+      res.json({
+        success: true,
+        variables
+      });
+      
+    } catch (error) {
+      this.logger.error('Failed to extract variables', { error: error.message, userId: req.user?.id });
+      res.status(500).json({
+        success: false,
+        error: {
+          code: 'EXTRACT_VARIABLES_FAILED',
+          message: 'Failed to extract variables from ZPL',
+          details: error.message
+        }
+      });
+    }
+  }
+
+  /**
+   * Get available system data fields for mapping
+   * GET /api/v1/label-printing/templates/system-fields
+   */
+  async getSystemFields(req, res) {
+    try {
+      const { labelType } = req.query;
+      
+      this.logger.info('Getting system fields', { labelType, userId: req.user?.id });
+      
+      const fields = templateManagementService.getSystemDataFields(labelType || 'PANEL_LABEL');
+      
+      res.json({
+        success: true,
+        fields
+      });
+      
+    } catch (error) {
+      this.logger.error('Failed to get system fields', { error: error.message, userId: req.user?.id });
+      res.status(500).json({
+        success: false,
+        error: {
+          code: 'GET_SYSTEM_FIELDS_FAILED',
+          message: 'Failed to get system fields',
+          details: error.message
+        }
+      });
+    }
+  }
+
+  /**
+   * Get print settings
+   * GET /api/v1/label-printing/settings
+   */
+  async getPrintSettings(req, res) {
+    try {
+      this.logger.info('Getting print settings', { userId: req.user?.id });
+
+      if (!databaseManager || !databaseManager.isConnected) {
+        // Return defaults if database not available
+        return res.json({
+          success: true,
+        data: {
+          primaryPrintServer: process.env.PRIMARY_PRINT_SERVER || 'http://print.crossroads.local:4177',
+          fallbackPrintServer: process.env.FALLBACK_PRINT_SERVER || 'http://localhost:4177',
+          printTimeout: 800,
+          maxRetries: 3,
+          retryDelay: 1000,
+          defaultPrinterId: '', // Legacy support
+          defaultPrinterIdForLabels: '',
+          defaultPrinterIdForPallets: '',
+          defaultPrinterIdForGeneral: ''
+        }
+        });
+      }
+
+      // Get print settings from system_configurations
+      const settingsResult = await databaseManager.query(`
+        SELECT config_key, config_value, config_value_json, config_value_numeric, data_type
+        FROM system_configurations
+        WHERE config_key LIKE 'print.%'
+          AND scope = 'GLOBAL'
+          AND is_active = true
+        ORDER BY config_key
+      `);
+
+      // Build settings object from database
+      const settings = {
+        primaryPrintServer: process.env.PRIMARY_PRINT_SERVER || 'http://print.crossroads.local:4177',
+        fallbackPrintServer: process.env.FALLBACK_PRINT_SERVER || 'http://localhost:4177',
+        printTimeout: 800,
+        maxRetries: 3,
+        retryDelay: 1000,
+        defaultPrinterId: '', // Legacy support
+        defaultPrinterIdForLabels: '',
+        defaultPrinterIdForPallets: '',
+        defaultPrinterIdForGeneral: ''
+      };
+
+      // Override with database values if they exist
+      settingsResult.rows.forEach(row => {
+        const key = row.config_key.replace('print.', '');
+        if (row.data_type === 'JSON' && row.config_value_json) {
+          // If it's JSON, merge it into settings
+          Object.assign(settings, row.config_value_json);
+        } else if (row.data_type === 'NUMERIC' && row.config_value_numeric !== null) {
+          settings[key] = Number(row.config_value_numeric);
+        } else if (row.config_value !== null) {
+          settings[key] = row.config_value;
+        }
+      });
+
+      // Check for consolidated print settings JSON
+      const consolidatedResult = await databaseManager.query(`
+        SELECT config_value_json
+        FROM system_configurations
+        WHERE config_key = 'print.settings'
+          AND scope = 'GLOBAL'
+          AND is_active = true
+          AND data_type = 'JSON'
+        ORDER BY version DESC
+        LIMIT 1
+      `);
+
+      if (consolidatedResult.rows.length > 0 && consolidatedResult.rows[0].config_value_json) {
+        // Use consolidated settings if available
+        Object.assign(settings, consolidatedResult.rows[0].config_value_json);
+      }
+
+      res.json({
+        success: true,
+        data: settings
+      });
+
+    } catch (error) {
+      this.logger.error('Failed to get print settings', { error: error.message, userId: req.user?.id });
+      res.status(500).json({
+        success: false,
+        error: {
+          code: 'GET_PRINT_SETTINGS_FAILED',
+          message: 'Failed to retrieve print settings',
+          details: error.message
+        }
+      });
+    }
+  }
+
+  /**
+   * Update print settings
+   * PUT /api/v1/label-printing/settings
+   */
+  async updatePrintSettings(req, res) {
+    try {
+      const {
+        primaryPrintServer,
+        fallbackPrintServer,
+        printTimeout,
+        maxRetries,
+        retryDelay,
+        defaultPrinterId,
+        defaultPrinterIdForLabels,
+        defaultPrinterIdForPallets,
+        defaultPrinterIdForGeneral
+      } = req.body;
+
+      this.logger.info('Updating print settings', { userId: req.user?.id });
+
+      if (!databaseManager || !databaseManager.isConnected) {
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'DATABASE_UNAVAILABLE',
+            message: 'Database not available. Settings cannot be saved.'
+          }
+        });
+      }
+
+      // Validate settings
+      if (primaryPrintServer && typeof primaryPrintServer !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_SETTINGS',
+            message: 'Invalid primaryPrintServer value'
+          }
+        });
+      }
+
+      if (fallbackPrintServer && typeof fallbackPrintServer !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_SETTINGS',
+            message: 'Invalid fallbackPrintServer value'
+          }
+        });
+      }
+
+      if (printTimeout !== undefined && (typeof printTimeout !== 'number' || printTimeout < 100 || printTimeout > 10000)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_SETTINGS',
+            message: 'printTimeout must be between 100 and 10000'
+          }
+        });
+      }
+
+      if (maxRetries !== undefined && (typeof maxRetries !== 'number' || maxRetries < 0 || maxRetries > 10)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_SETTINGS',
+            message: 'maxRetries must be between 0 and 10'
+          }
+        });
+      }
+
+      if (retryDelay !== undefined && (typeof retryDelay !== 'number' || retryDelay < 100 || retryDelay > 10000)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_SETTINGS',
+            message: 'retryDelay must be between 100 and 10000'
+          }
+        });
+      }
+
+      // Build settings object
+      const settings = {
+        primaryPrintServer: primaryPrintServer || process.env.PRIMARY_PRINT_SERVER || 'http://print.crossroads.local:4177',
+        fallbackPrintServer: fallbackPrintServer || process.env.FALLBACK_PRINT_SERVER || 'http://localhost:4177',
+        printTimeout: printTimeout !== undefined ? printTimeout : 800,
+        maxRetries: maxRetries !== undefined ? maxRetries : 3,
+        retryDelay: retryDelay !== undefined ? retryDelay : 1000,
+        defaultPrinterId: defaultPrinterId || '', // Legacy support
+        defaultPrinterIdForLabels: defaultPrinterIdForLabels || '',
+        defaultPrinterIdForPallets: defaultPrinterIdForPallets || '',
+        defaultPrinterIdForGeneral: defaultPrinterIdForGeneral || ''
+      };
+
+      // Check if print.settings already exists
+      const existingResult = await databaseManager.query(`
+        SELECT id, version
+        FROM system_configurations
+        WHERE config_key = 'print.settings'
+          AND scope = 'GLOBAL'
+          AND is_active = true
+        ORDER BY version DESC
+        LIMIT 1
+      `);
+
+      if (existingResult.rows.length > 0) {
+        // Deactivate old version
+        await databaseManager.query(`
+          UPDATE system_configurations
+          SET is_active = false,
+              effective_to = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP,
+              updated_by = $1
+          WHERE id = $2
+        `, [req.user?.id, existingResult.rows[0].id]);
+
+        // Create new version
+        const newVersion = existingResult.rows[0].version + 1;
+        await databaseManager.query(`
+          INSERT INTO system_configurations (
+            config_key, config_name, config_description, config_category,
+            config_subcategory, data_type, config_value_json, scope, version,
+            is_active, effective_from, created_by, updated_by
+          ) VALUES (
+            'print.settings', 'Print Settings', 'System-wide print configuration settings',
+            'INTEGRATION', 'PRINTING', 'JSON', $1::jsonb, 'GLOBAL', $2,
+            true, CURRENT_TIMESTAMP, $3, $3
+          )
+        `, [JSON.stringify(settings), newVersion, req.user?.id]);
+      } else {
+        // Create new configuration
+        await databaseManager.query(`
+          INSERT INTO system_configurations (
+            config_key, config_name, config_description, config_category,
+            config_subcategory, data_type, config_value_json, scope, version,
+            is_active, effective_from, created_by, updated_by
+          ) VALUES (
+            'print.settings', 'Print Settings', 'System-wide print configuration settings',
+            'INTEGRATION', 'PRINTING', 'JSON', $1::jsonb, 1,
+            true, CURRENT_TIMESTAMP, $2, $2
+          )
+        `, [JSON.stringify(settings), req.user?.id]);
+      }
+
+      this.logger.info('Print settings updated', { userId: req.user?.id, settings });
+
+      res.json({
+        success: true,
+        message: 'Print settings updated successfully',
+        data: settings
+      });
+
+    } catch (error) {
+      this.logger.error('Failed to update print settings', { error: error.message, userId: req.user?.id });
+      res.status(500).json({
+        success: false,
+        error: {
+          code: 'UPDATE_PRINT_SETTINGS_FAILED',
+          message: 'Failed to update print settings',
+          details: error.message
+        }
+      });
+    }
+  }
+
+  /**
+   * Get all panels for a manufacturing order
+   * GET /api/v1/label-printing/manufacturing-orders/:moId/panels
+   */
+  async getPanelsByManufacturingOrder(req, res) {
+    try {
+      const moId = parseInt(req.params.moId, 10);
+      
+      if (isNaN(moId)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_MO_ID',
+            message: 'Invalid manufacturing order ID',
+            details: 'Manufacturing order ID must be a valid number'
+          }
+        });
+      }
+
+      // Get MO status to determine if we should include barcodes from mo_barcodes
+      const moResult = await databaseManager.query(
+        'SELECT status FROM manufacturing_orders WHERE id = $1',
+        [moId]
+      );
+
+      if (moResult.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            code: 'MO_NOT_FOUND',
+            message: 'Manufacturing order not found'
+          }
+        });
+      }
+
+      const moStatus = moResult.rows[0].status;
+      const isDraft = moStatus === 'DRAFT';
+
+      // Get panels that have been created
+      const result = await panelService.getPanelsByMO(moId, { limit: 10000 });
+      const panels = result.panels || [];
+      
+      // Extract barcodes from panels
+      const panelData = panels.map(panel => ({
+        id: panel.id,
+        barcode: panel.barcode,
+        panel_barcode: panel.barcode, // Include both for compatibility
+        status: panel.status,
+        panel_type: panel.panel_type,
+        mo_id: panel.mo_id,
+        has_panel: true // Indicates this barcode has an associated panel
+      }));
+
+      // For draft MOs (or if no panels exist), also include barcodes from mo_barcodes
+      // that don't have panels yet - this allows printing labels for draft MOs
+      let barcodeData = [];
+      if (isDraft || panelData.length === 0) {
+        const barcodesQuery = `
+          SELECT 
+            mb.id,
+            mb.barcode,
+            mb.sequence_number,
+            mb.status as barcode_status,
+            mb.panel_id,
+            mo.panel_type,
+            mo.frame_type,
+            mo.backsheet_type
+          FROM mo_barcodes mb
+          INNER JOIN manufacturing_orders mo ON mb.mo_id = mo.id
+          WHERE mb.mo_id = $1 
+            AND mb.deleted_at IS NULL
+            AND mb.panel_id IS NULL
+          ORDER BY mb.sequence_number ASC
+          LIMIT 10000
+        `;
+        
+        const barcodesResult = await databaseManager.query(barcodesQuery, [moId]);
+        barcodeData = barcodesResult.rows.map(barcode => ({
+          id: barcode.id,
+          barcode: barcode.barcode,
+          panel_barcode: barcode.barcode,
+          status: 'GENERATED', // Barcode status from mo_barcodes
+          panel_type: barcode.panel_type,
+          mo_id: moId,
+          has_panel: false, // Indicates this barcode doesn't have an associated panel yet
+          sequence_number: barcode.sequence_number
+        }));
+      }
+
+      // Combine panel data and barcode data, avoiding duplicates
+      const allBarcodes = new Map();
+      
+      // Add panels first (these take precedence)
+      panelData.forEach(panel => {
+        allBarcodes.set(panel.barcode, panel);
+      });
+      
+      // Add barcodes that don't have panels
+      barcodeData.forEach(barcode => {
+        if (!allBarcodes.has(barcode.barcode)) {
+          allBarcodes.set(barcode.barcode, barcode);
+        }
+      });
+
+      const combinedData = Array.from(allBarcodes.values());
+
+      res.json({
+        success: true,
+        data: {
+          panels: combinedData,
+          total: combinedData.length,
+          moId: moId,
+          moStatus: moStatus,
+          includesDraftBarcodes: isDraft && barcodeData.length > 0
+        }
+      });
+    } catch (error) {
+      this.logger.error('Failed to get panels by manufacturing order', {
+        error: error.message,
+        moId: req.params.moId,
+        stack: error.stack
+      });
+
+      res.status(500).json({
+        success: false,
+        error: {
+          code: 'GET_PANELS_BY_MO_FAILED',
+          message: 'Failed to get panels for manufacturing order',
+          details: error.message
+        }
+      });
+    }
+  }
 }
 
-// Export singleton instance
-export default new LabelPrintingController();
+// Create controller instance
+const labelPrintingController = new LabelPrintingController();
+
+// Bind all methods to preserve 'this' context when passed as callbacks
+const methods = Object.getOwnPropertyNames(Object.getPrototypeOf(labelPrintingController))
+  .filter(name => name !== 'constructor' && typeof labelPrintingController[name] === 'function');
+
+methods.forEach(method => {
+  labelPrintingController[method] = labelPrintingController[method].bind(labelPrintingController);
+});
+
+export default labelPrintingController;

@@ -41,6 +41,7 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { StatusIndicator } from '../ui/StatusIndicator';
 import { LoadingSpinner } from '../ui/LoadingSpinner';
+import PanelHistoryModal from '../barcode/PanelHistoryModal';
 
 interface PalletSummary {
   id: number;
@@ -110,6 +111,8 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const [isBatchPrinting, setIsBatchPrinting] = useState(false);
   const [palletPanels, setPalletPanels] = useState<PalletPanel[]>([]);
   const [isLoadingPanels, setIsLoadingPanels] = useState(false);
+  const [selectedBarcode, setSelectedBarcode] = useState<string | null>(null);
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const { isAuthenticated, isLoading: authLoading, tokens } = useAuth() as {
     isAuthenticated: boolean;
     isLoading: boolean;
@@ -127,7 +130,12 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
         createdAt: pallet.createdAt,
       }));
 
-    const existingIds = new Set(orderedPalletEntries.map((entry) => entry.id));
+    // Deduplicate by MO ID - keep the first occurrence (most recent by sort)
+    const uniquePalletEntries = Array.from(
+      new Map(orderedPalletEntries.map((entry) => [entry.id, entry])).values()
+    );
+
+    const existingIds = new Set(uniquePalletEntries.map((entry) => entry.id));
 
     const additionalOrders = manufacturingOrders
       .filter((order) => !existingIds.has(order.id))
@@ -142,7 +150,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
         createdAt: new Date(order.createdAt ?? Date.now()).toISOString(),
       }));
 
-    return [...orderedPalletEntries, ...additionalOrders];
+    return [...uniquePalletEntries, ...additionalOrders];
   }, [pallets, manufacturingOrders]);
 
   const displayedPallets = useMemo(() => {
@@ -224,61 +232,134 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     }
   }, [authReady]);
 
-  const getAccessToken = () => {
-    try {
-      const tokens = localStorage.getItem('auth_tokens');
-      if (tokens) {
-        const parsed = JSON.parse(tokens);
-        return parsed.accessToken;
-      }
-    } catch (error) {
-      console.warn('Failed to parse auth tokens from localStorage', error);
-    }
-    return null;
-  };
-
   const downloadPalletSheet = useCallback(async (palletId: number, palletNumber: string) => {
-    const token = getAccessToken();
+    const token = tokens?.accessToken;
     if (!token) {
-      alert('Authentication required to download pallet sheet.');
+      alert('Authentication required to download pallet sheet. Please log in again.');
       return;
     }
 
     try {
       setDownloadingPalletId(palletId);
+      console.log('Starting Excel download for pallet:', palletId);
+      
+      // Add timeout to prevent hanging (increased to 2 minutes for large pallets)
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 120000); // 120 second timeout
+      
       const response = await fetch(`/api/v1/pallets/${palletId}/sheet`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${token}`
-        }
+        },
+        signal: controller.signal
       });
+
+      clearTimeout(timeoutId);
+      console.log('Fetch response received, status:', response.status);
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || 'Failed to download pallet sheet');
+        console.error('Download failed:', errorData);
+        throw new Error(errorData.message || `Failed to download pallet sheet: ${response.status} ${response.statusText}`);
       }
 
+      console.log('Response OK, creating blob...');
       const blob = await response.blob();
+      console.log('Blob created, size:', blob.size, 'type:', blob.type);
+
+      if (blob.size === 0) {
+        throw new Error('Downloaded file is empty');
+      }
+
+      // Extract filename from Content-Disposition header if available
+      // Chrome requires proper handling of the header format
+      const contentDisposition = response.headers.get('Content-Disposition');
+      console.log('📋 Content-Disposition header:', contentDisposition);
+      console.log('📋 Pallet number from props:', palletNumber);
+      
+      let filename = `${palletNumber}.xlsx`; // Fallback
+      
+      if (contentDisposition) {
+        // Try multiple patterns to extract filename (Chrome-compatible)
+        // Pattern 1: filename="value" (quoted, most common)
+        let filenameMatch = contentDisposition.match(/filename="([^"]+)"/);
+        if (!filenameMatch) {
+          // Pattern 2: filename='value' (single quotes)
+          filenameMatch = contentDisposition.match(/filename='([^']+)'/);
+        }
+        if (!filenameMatch) {
+          // Pattern 3: filename*=UTF-8''value (RFC 5987 format)
+          filenameMatch = contentDisposition.match(/filename\*=UTF-8''([^;]+)/);
+          if (filenameMatch) {
+            try {
+              filename = decodeURIComponent(filenameMatch[1]);
+            } catch (e) {
+              console.warn('Failed to decode UTF-8 filename, using as-is');
+              filename = filenameMatch[1];
+            }
+            console.log('✅ Using filename from Content-Disposition (UTF-8):', filename);
+          }
+        } else {
+          // For quoted filenames, use the captured group directly
+          filename = filenameMatch[1];
+          console.log('✅ Using filename from Content-Disposition (quoted):', filename);
+        }
+        
+        // If no match found, try unquoted format
+        if (!filenameMatch) {
+          filenameMatch = contentDisposition.match(/filename=([^;]+)/);
+          if (filenameMatch) {
+            filename = filenameMatch[1].trim();
+            // Remove any remaining quotes
+            filename = filename.replace(/^["']|["']$/g, '');
+            console.log('✅ Using filename from Content-Disposition (unquoted):', filename);
+          } else {
+            console.warn('⚠️ Could not extract filename from Content-Disposition, using fallback');
+          }
+        }
+      } else {
+        console.warn('⚠️ No Content-Disposition header found, using fallback filename');
+      }
+      
+      // Ensure filename has .xlsx extension
+      if (!filename.endsWith('.xlsx')) {
+        filename = `${filename}.xlsx`;
+      }
+      
+      console.log('📥 Final filename for download:', filename);
+
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `pallet-${palletNumber}-sheet.pdf`;
+      a.download = filename;
+      a.style.display = 'none';
       document.body.appendChild(a);
       a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
+      
+      // Clean up after a short delay
+      setTimeout(() => {
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+      
+      console.log('Download completed successfully');
     } catch (error: any) {
       console.error('Failed to download pallet sheet:', error);
-      alert(error.message || 'Failed to download pallet sheet');
+      if (error.name === 'AbortError') {
+        alert('Download timed out. The pallet sheet may be too large or the server is taking too long to generate it.');
+      } else {
+        alert(error.message || 'Failed to download pallet sheet');
+      }
     } finally {
       setDownloadingPalletId(null);
     }
-  }, []);
+  }, [tokens]);
 
   const printPalletSheet = useCallback(async (palletId: number) => {
-    const token = getAccessToken();
+    const token = tokens?.accessToken;
     if (!token) {
-      alert('Authentication required to print pallet sheet.');
+      alert('Authentication required to print pallet sheet. Please log in again.');
       return;
     }
 
@@ -314,11 +395,11 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     } finally {
       setPrintingPalletId(null);
     }
-  }, []);
+  }, [tokens]);
 
   // Load panels for a specific pallet
   const loadPalletPanels = useCallback(async (palletId: number) => {
-    const token = getAccessToken();
+    const token = tokens?.accessToken;
     if (!token) {
       return;
     }
@@ -356,7 +437,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     } finally {
       setIsLoadingPanels(false);
     }
-  }, []);
+  }, [tokens]);
 
   // Handle opening pallet details modal
   const handleViewPallet = useCallback((pallet: PalletSummary) => {
@@ -364,6 +445,12 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     setShowPalletDetails(true);
     loadPalletPanels(pallet.id);
   }, [loadPalletPanels]);
+
+  // Handle barcode click to show history
+  const handleBarcodeClick = useCallback((barcode: string) => {
+    setSelectedBarcode(barcode);
+    setIsHistoryModalOpen(true);
+  }, [tokens]);
 
   // Toggle pallet selection for batch operations
   const togglePalletSelection = useCallback((palletId: number) => {
@@ -376,7 +463,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       }
       return newSet;
     });
-  }, []);
+  }, [tokens]);
 
   // Select/deselect all visible pallets
   const toggleSelectAll = useCallback(() => {
@@ -389,9 +476,9 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
 
   // Batch print selected pallets
   const batchPrintPalletSheets = useCallback(async () => {
-    const token = getAccessToken();
+    const token = tokens?.accessToken;
     if (!token) {
-      alert('Authentication required to print pallet sheets.');
+      alert('Authentication required to print pallet sheets. Please log in again.');
       return;
     }
 
@@ -440,15 +527,15 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     } finally {
       setIsBatchPrinting(false);
     }
-  }, [selectedPalletIds, displayedPallets]);
+  }, [selectedPalletIds, displayedPallets, tokens]);
 
   // Print all pallet sheets for the selected manufacturing order
   const [isPrintingAllForMO, setIsPrintingAllForMO] = useState(false);
   
   const printAllPalletsForMO = useCallback(async () => {
-    const token = getAccessToken();
+    const token = tokens?.accessToken;
     if (!token) {
-      alert('Authentication required to print pallet sheets.');
+      alert('Authentication required to print pallet sheets. Please log in again.');
       return;
     }
 
@@ -496,7 +583,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     } finally {
       setIsPrintingAllForMO(false);
     }
-  }, [selectedOrderId, displayedPallets, orderOptions]);
+  }, [selectedOrderId, displayedPallets, orderOptions, tokens]);
 
   // Load manufacturing orders for manual pallet creation
   // Only load ACTIVE manufacturing orders for pallet creation
@@ -740,7 +827,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                       <Button
                         variant="secondary"
                         size="sm"
-                        title="Download pallet sheet PDF"
+                        title="Download pallet sheet Excel"
                         onClick={() => downloadPalletSheet(pallet.id, pallet.palletNumber)}
                         disabled={downloadingPalletId === pallet.id}
                       >
@@ -858,7 +945,18 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                       {palletPanels.map((panel, index) => (
                         <tr key={panel.id || index} className="hover:bg-gray-50">
                           <td className="p-2 text-gray-500">{panel.position || index + 1}</td>
-                          <td className="p-2 font-mono text-xs">{panel.barcode}</td>
+                          <td className="p-2">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleBarcodeClick(panel.barcode);
+                              }}
+                              className="text-xs font-mono font-medium text-primary-600 hover:text-primary-800 hover:underline cursor-pointer"
+                              title="Click to view full barcode history"
+                            >
+                              {panel.barcode}
+                            </button>
+                          </td>
                           <td className="p-2">
                             {panel.grade ? (
                               <span className={`px-2 py-0.5 rounded text-xs font-medium ${
@@ -910,6 +1008,17 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
         onPalletCreated={loadPallets}
       />
 
+      {/* Panel History Modal */}
+      {selectedBarcode && (
+        <PanelHistoryModal
+          isOpen={isHistoryModalOpen}
+          barcode={selectedBarcode}
+          onClose={() => {
+            setIsHistoryModalOpen(false);
+            setSelectedBarcode(null);
+          }}
+        />
+      )}
     </div>
   );
 }

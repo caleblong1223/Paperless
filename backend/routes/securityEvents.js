@@ -389,6 +389,77 @@ router.get('/stream', (req, res) => {
 });
 
 /**
+ * GET /api/v1/security-events/dashboard/metrics
+ * Get aggregated security metrics for dashboard
+ */
+router.get('/dashboard/metrics', async (req, res) => {
+  try {
+    const metrics = await securityEventService.getSecurityMetrics();
+    
+    res.json({
+      success: true,
+      data: metrics,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    console.error('Error getting security dashboard metrics:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to retrieve security dashboard metrics',
+      message: error.message
+    });
+  }
+});
+
+/**
+ * GET /api/v1/security-events/manufacturing-security
+ * Get manufacturing security status
+ */
+router.get('/manufacturing-security', async (req, res) => {
+  try {
+    const manufacturingSecurity = await securityEventService.getManufacturingSecurity();
+    
+    res.json({
+      success: true,
+      data: manufacturingSecurity,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    console.error('Error getting manufacturing security:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to retrieve manufacturing security status',
+      message: error.message
+    });
+  }
+});
+
+/**
+ * GET /api/v1/security-events/alerts
+ * Get security alerts (high-priority events)
+ */
+router.get('/alerts', async (req, res) => {
+  try {
+    const { limit = 50 } = req.query;
+    const alerts = await securityEventService.getSecurityAlerts(parseInt(limit));
+    
+    res.json({
+      success: true,
+      data: alerts,
+      count: alerts.length,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    console.error('Error getting security alerts:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to retrieve security alerts',
+      message: error.message
+    });
+  }
+});
+
+/**
  * POST /api/v1/security-events/test-alert-generation
  * Test endpoint for generating security alerts
  */

@@ -23,8 +23,6 @@ interface PerformanceAlert {
 }
 
 const PerformanceMonitoringDashboard: React.FC = () => {
-  console.log('🔍 [PerformanceMonitoringDashboard] Component rendering');
-  
   const [metrics, setMetrics] = useState<PerformanceMetrics>({
     lcp: null,
     fid: null,
@@ -46,8 +44,6 @@ const PerformanceMonitoringDashboard: React.FC = () => {
 
   // Get network status - hooks must be called unconditionally
   const networkStatus = useNetworkStatus();
-  console.log('✅ [PerformanceMonitoringDashboard] Network status loaded');
-  
   const { pwaStatus, webVitals, syncStatus } = networkStatus;
 
   // Web Vitals thresholds for production floor reliability
@@ -286,7 +282,6 @@ const PerformanceMonitoringDashboard: React.FC = () => {
   useEffect(() => {
     // Start monitoring automatically
     try {
-      console.log('🚀 [PerformanceMonitoringDashboard] Starting monitoring');
       startMonitoring();
     } catch (error: any) {
       console.error('❌ [PerformanceMonitoringDashboard] Failed to start monitoring:', error);
@@ -369,15 +364,8 @@ const PerformanceMonitoringDashboard: React.FC = () => {
     );
   }
 
-  console.log('🎨 [PerformanceMonitoringDashboard] Rendering UI');
-  
   return (
     <div className="max-w-7xl mx-auto p-6 space-y-6">
-      {/* Debug: Remove this after confirming component renders */}
-      <div className="bg-blue-100 border-2 border-blue-500 p-4 mb-4 rounded">
-        <p className="text-blue-800 font-bold">✅ Performance Dashboard Component Loaded Successfully</p>
-      </div>
-      
       <div className="bg-white rounded-lg shadow-lg p-6">
         <div className="flex items-center justify-between mb-6">
           <h1 className="text-3xl font-bold text-gray-900">Production Performance Monitor</h1>

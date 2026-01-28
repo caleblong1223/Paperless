@@ -22,6 +22,7 @@ import securityDashboardService from '../services/securityDashboardService';
 import { alertService } from '../services/alertService';
 import AlertManager from './AlertManager';
 import { useRBAC } from '../hooks/useRBAC';
+import { rbacService } from '../services/rbacService';
 import PermissionGate from './PermissionGate';
 import UserRoleSelector from './UserRoleSelector';
 import type { 
@@ -35,136 +36,87 @@ import type { AlertThresholds, SecurityAlert } from '../services/alertService';
 
 // Use imported types from the service
 
-// Mock data for development (will be replaced with real API calls)
-const mockSecurityMetrics: SecurityMetrics = {
-  totalEvents: 1247,
-  criticalEvents: 3,
-  warningEvents: 12,
-  errorEvents: 8,
-  infoEvents: 1224,
-  riskScore: 65,
-  riskLevel: 'medium',
-  complianceScore: 87,
-  activeIncidents: 2,
-  resolvedIncidents: 15,
+// Default empty values for initial state
+const defaultSecurityMetrics: SecurityMetrics = {
+  totalEvents: 0,
+  criticalEvents: 0,
+  warningEvents: 0,
+  errorEvents: 0,
+  infoEvents: 0,
+  riskScore: 0,
+  riskLevel: 'low',
+  complianceScore: 0,
+  activeIncidents: 0,
+  resolvedIncidents: 0,
   lastUpdated: new Date().toISOString()
 };
 
-const mockComplianceStatus: ComplianceStatus = {
+const defaultComplianceStatus: ComplianceStatus = {
   isa99: {
-    status: 'compliant',
-    score: 92,
-    lastAssessment: '2025-01-27T10:00:00Z',
-    nextAssessment: '2025-04-27T10:00:00Z',
-    requirements: ['Access Control', 'Network Segmentation', 'Incident Response'],
-    gaps: ['Advanced Threat Detection']
+    status: 'non-compliant',
+    score: 0,
+    lastAssessment: '',
+    nextAssessment: '',
+    requirements: [],
+    gaps: []
   },
   nist: {
-    status: 'partial',
-    score: 78,
-    lastAssessment: '2025-01-27T10:00:00Z',
-    nextAssessment: '2025-02-11T10:00:00Z',
+    status: 'non-compliant',
+    score: 0,
+    lastAssessment: '',
+    nextAssessment: '',
     framework: {
-      identify: 85,
-      protect: 90,
-      detect: 65,
-      respond: 70,
-      recover: 80
+      identify: 0,
+      protect: 0,
+      detect: 0,
+      respond: 0,
+      recover: 0
     }
   },
   gdpr: {
-    status: 'compliant',
-    score: 95,
-    lastAssessment: '2025-01-27T10:00:00Z',
-    nextAssessment: '2025-07-27T10:00:00Z',
+    status: 'non-compliant',
+    score: 0,
+    lastAssessment: '',
+    nextAssessment: '',
     dataProtection: {
-      consent: true,
-      dataMinimization: true,
-      rightToErasure: true,
-      dataPortability: true
+      consent: false,
+      dataMinimization: false,
+      rightToErasure: false,
+      dataPortability: false
     }
   }
 };
 
-const mockManufacturingSecurity: ManufacturingSecurity = {
+const defaultManufacturingSecurity: ManufacturingSecurity = {
   productionLines: {
     line1: { 
       status: 'secure', 
       incidents: 0, 
-      securityScore: 95,
+      securityScore: 0,
       lastIncident: undefined
     },
     line2: { 
-      status: 'warning', 
-      incidents: 2, 
-      securityScore: 78,
-      lastIncident: '2025-01-27T14:25:00Z'
+      status: 'secure', 
+      incidents: 0, 
+      securityScore: 0,
+      lastIncident: undefined
     }
   },
   stations: {
-    total: 8,
-    secure: 6,
-    warning: 1,
-    critical: 1,
-    details: [
-      { id: 'station-1', name: 'Assembly & EL', status: 'secure', lastActivity: '2025-01-27T14:30:00Z', securityEvents: 0 },
-      { id: 'station-2', name: 'Framing', status: 'secure', lastActivity: '2025-01-27T14:28:00Z', securityEvents: 0 },
-      { id: 'station-3', name: 'Junction Box', status: 'secure', lastActivity: '2025-01-27T14:25:00Z', securityEvents: 0 },
-      { id: 'station-4', name: 'Performance & Final', status: 'warning', lastActivity: '2025-01-27T14:20:00Z', securityEvents: 1 },
-      { id: 'station-5', name: 'Assembly & EL', status: 'secure', lastActivity: '2025-01-27T14:32:00Z', securityEvents: 0 },
-      { id: 'station-6', name: 'Framing', status: 'secure', lastActivity: '2025-01-27T14:29:00Z', securityEvents: 0 },
-      { id: 'station-7', name: 'Junction Box', status: 'critical', lastActivity: '2025-01-27T14:15:00Z', securityEvents: 3 },
-      { id: 'station-8', name: 'Performance & Final', status: 'secure', lastActivity: '2025-01-27T14:35:00Z', securityEvents: 0 }
-    ]
+    total: 0,
+    secure: 0,
+    warning: 0,
+    critical: 0,
+    details: []
   },
   equipment: {
-    total: 24,
-    secure: 20,
-    warning: 3,
-    critical: 1,
-    criticalEquipment: [
-      {
-        id: 'eq-001',
-        name: 'EL Test Equipment',
-        type: 'Testing',
-        issue: 'Communication timeout',
-        lastUpdate: '2025-01-27T14:25:00Z'
-      }
-    ]
+    total: 0,
+    secure: 0,
+    warning: 0,
+    critical: 0,
+    criticalEquipment: []
   }
 };
-
-const mockRecentEvents: SecurityEvent[] = [
-  {
-    id: '1',
-    eventType: 'user.login.failed',
-    severity: 'warning',
-    timestamp: '2025-01-27T14:30:00Z',
-    userId: 'user-123',
-    source: 'api',
-    message: 'Multiple failed login attempts detected',
-    context: { ip: '192.168.1.100', attempts: 5 }
-  },
-  {
-    id: '2',
-    eventType: 'equipment.status.error',
-    severity: 'critical',
-    timestamp: '2025-01-27T14:25:00Z',
-    source: 'equipment-monitor',
-    message: 'Critical equipment failure detected',
-    context: { equipmentId: 'eq-001', error: 'communication_timeout' }
-  },
-  {
-    id: '3',
-    eventType: 'data.access.unauthorized',
-    severity: 'error',
-    timestamp: '2025-01-27T14:20:00Z',
-    userId: 'user-456',
-    source: 'api',
-    message: 'Unauthorized access attempt to sensitive data',
-    context: { endpoint: '/api/panel-data', resource: 'panel-789' }
-  }
-];
 
 export default function SecurityDashboard() {
   // RBAC hook
@@ -183,10 +135,10 @@ export default function SecurityDashboard() {
   } = useRBAC();
 
   const [activeTab, setActiveTab] = useState('overview');
-  const [securityMetrics, setSecurityMetrics] = useState<SecurityMetrics>(mockSecurityMetrics);
-  const [complianceStatus, setComplianceStatus] = useState<ComplianceStatus>(mockComplianceStatus);
-  const [manufacturingSecurity, setManufacturingSecurity] = useState<ManufacturingSecurity>(mockManufacturingSecurity);
-  const [recentEvents, setRecentEvents] = useState<SecurityEvent[]>(mockRecentEvents);
+  const [securityMetrics, setSecurityMetrics] = useState<SecurityMetrics>(defaultSecurityMetrics);
+  const [complianceStatus, setComplianceStatus] = useState<ComplianceStatus>(defaultComplianceStatus);
+  const [manufacturingSecurity, setManufacturingSecurity] = useState<ManufacturingSecurity>(defaultManufacturingSecurity);
+  const [recentEvents, setRecentEvents] = useState<SecurityEvent[]>([]);
   const [securityAlerts, setSecurityAlerts] = useState<SecurityAlert[]>([]);
   const [dashboardConfig, setDashboardConfig] = useState<DashboardConfig | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -207,28 +159,6 @@ export default function SecurityDashboard() {
     canExportData: false
   });
 
-  // Initialize mock user for demonstration
-  useEffect(() => {
-    if (!isAuthenticated) {
-      // Create a mock user with security-analyst role for demonstration
-      const mockUser = {
-        id: 'user-123',
-        username: 'security-analyst',
-        email: 'analyst@company.com',
-        role: {
-          id: 'security-analyst',
-          name: 'Security Analyst',
-          description: 'Access to security monitoring, alerts, and analysis tools',
-          level: 80,
-          permissions: []
-        },
-        permissions: [],
-        isActive: true,
-        lastLogin: new Date().toISOString()
-      };
-      setCurrentUser(mockUser);
-    }
-  }, [isAuthenticated, setCurrentUser]);
 
   // Legacy permission check function (for backward compatibility)
   const canPerformLegacyAction = (action: keyof typeof userPermissions) => {
@@ -1074,34 +1004,28 @@ export default function SecurityDashboard() {
         </div>
         <div className="p-6">
           <div className="space-y-4">
-            {/* Mock data for recent threats */}
-            <div className="flex items-start space-x-3 p-3 bg-gray-50 rounded-lg">
-              <ExclamationCircleIcon className="w-5 h-5 text-red-500" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-900">Ransomware Attack on Production Line 1</p>
-                <p className="text-sm text-gray-500">
-                  Source: Threat Intelligence Feed • 2 hours ago
-                </p>
+            {recentEvents.length === 0 ? (
+              <div className="text-center py-8">
+                <InformationCircleIcon className="mx-auto h-12 w-12 text-gray-400" />
+                <p className="mt-2 text-sm text-gray-500">No recent threats detected</p>
               </div>
-            </div>
-            <div className="flex items-start space-x-3 p-3 bg-gray-50 rounded-lg">
-              <ExclamationTriangleIcon className="w-5 h-5 text-yellow-500" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-900">Suspicious Login Attempt from China</p>
-                <p className="text-sm text-gray-500">
-                  Source: Threat Intelligence Feed • 1 day ago
-                </p>
-              </div>
-            </div>
-            <div className="flex items-start space-x-3 p-3 bg-gray-50 rounded-lg">
-              <ShieldCheckIcon className="w-5 h-5 text-blue-500" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-900">Potential Data Leak Detected</p>
-                <p className="text-sm text-gray-500">
-                  Source: Threat Intelligence Feed • 3 days ago
-                </p>
-              </div>
-            </div>
+            ) : (
+              recentEvents.map((event) => (
+                <div key={event.id} className="flex items-start space-x-3 p-3 bg-gray-50 rounded-lg">
+                  {event.severity === 'critical' ? (
+                    <ExclamationCircleIcon className="w-5 h-5 text-red-500" />
+                  ) : (
+                    <ExclamationTriangleIcon className="w-5 h-5 text-yellow-500" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-900">{event.message || event.eventType}</p>
+                    <p className="text-sm text-gray-500">
+                      {event.source} • {new Date(event.timestamp).toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
@@ -1429,29 +1353,43 @@ export default function SecurityDashboard() {
       <div className="bg-white border-b border-gray-200">
         <div className="px-6">
           <nav className="flex space-x-8">
-            {[
-              { id: 'overview', name: 'Overview', icon: EyeIcon, permission: 'dashboard:view' },
-              { id: 'compliance', name: 'Compliance', icon: DocumentTextIcon, permission: 'compliance:view' },
-              { id: 'analytics', name: 'Analytics', icon: ChartBarIcon, permission: 'metrics:view' },
-              { id: 'threat-intelligence', name: 'Threat Intelligence', icon: FireIcon, permission: 'events:view' },
-              { id: 'settings', name: 'Settings', icon: CogIcon, permission: 'settings:view' }
-            ].filter(tab => hasPermission(tab.permission)).map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`py-4 px-1 border-b-2 font-medium text-sm flex items-center space-x-2 ${
-                    activeTab === tab.id
-                      ? 'border-blue-500 text-blue-600'
-                      : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                  }`}
-                >
-                  <Icon className="w-5 h-5" />
-                  <span>{tab.name}</span>
-                </button>
+            {(() => {
+              const availableTabs = [
+                { id: 'overview', name: 'Overview', icon: EyeIcon, permission: 'dashboard:view', alwaysShow: true },
+                { id: 'compliance', name: 'Compliance', icon: DocumentTextIcon, permission: 'compliance:view', alwaysShow: false },
+                { id: 'analytics', name: 'Analytics', icon: ChartBarIcon, permission: 'metrics:view', alwaysShow: false },
+                { id: 'threat-intelligence', name: 'Threat Intelligence', icon: FireIcon, permission: 'events:view', alwaysShow: false },
+                { id: 'settings', name: 'Settings', icon: CogIcon, permission: 'settings:view', alwaysShow: false }
+              ].filter(tab => 
+                tab.alwaysShow || 
+                hasPermission(tab.permission) || 
+                isAdmin() || 
+                isAnalystOrHigher()
               );
-            })}
+              
+              // If no tabs available, ensure overview shows as fallback
+              if (availableTabs.length === 0) {
+                availableTabs.push({ id: 'overview', name: 'Overview', icon: EyeIcon, permission: 'dashboard:view', alwaysShow: true });
+              }
+              
+              return availableTabs.map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`py-4 px-1 border-b-2 font-medium text-sm flex items-center space-x-2 ${
+                      activeTab === tab.id
+                        ? 'border-blue-500 text-blue-600'
+                        : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" />
+                    <span>{tab.name}</span>
+                  </button>
+                );
+              });
+            })()}
           </nav>
         </div>
       </div>
@@ -1472,11 +1410,20 @@ export default function SecurityDashboard() {
           </div>
         ) : (
           <>
-            {activeTab === 'overview' && hasPermission('dashboard:view') && <OverviewTab />}
-            {activeTab === 'compliance' && hasPermission('compliance:view') && <ComplianceTab />}
-            {activeTab === 'analytics' && hasPermission('metrics:view') && <AnalyticsTab />}
-            {activeTab === 'threat-intelligence' && hasPermission('events:view') && <ThreatIntelligenceTab />}
-            {activeTab === 'settings' && hasPermission('settings:view') && <SettingsTab />}
+            {activeTab === 'overview' && <OverviewTab />}
+            {activeTab === 'compliance' && (hasPermission('compliance:view') || isAdmin() || isAnalystOrHigher()) && <ComplianceTab />}
+            {activeTab === 'analytics' && (hasPermission('metrics:view') || isAdmin() || isAnalystOrHigher()) && <AnalyticsTab />}
+            {activeTab === 'threat-intelligence' && (hasPermission('events:view') || isAdmin() || isAnalystOrHigher()) && <ThreatIntelligenceTab />}
+            {activeTab === 'settings' && (hasPermission('settings:view') || isAdmin()) && <SettingsTab />}
+            {activeTab === 'overview' && !hasPermission('dashboard:view') && !isAdmin() && !isAnalystOrHigher() && (
+              <div className="text-center py-12">
+                <ExclamationTriangleIcon className="mx-auto h-12 w-12 text-gray-400" />
+                <h3 className="mt-2 text-sm font-medium text-gray-900">Limited Access</h3>
+                <p className="mt-1 text-sm text-gray-500">
+                  You have limited access to the security dashboard. Contact your administrator for full access.
+                </p>
+              </div>
+            )}
           </>
         )}
       </div>

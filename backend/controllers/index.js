@@ -8,6 +8,12 @@ export { default as inspectionController } from './inspections/index.js';
 export { default as palletController } from './pallets/index.js';
 export { default as authController } from './auth/index.js';
 
+// Label management controllers
+export { default as labelRulesController } from './label-rules/index.js';
+
+// Customer management controllers
+export { default as customerController } from './customerController.js';
+
 // Export advanced security controller
 export { default as advancedSecurityController } from './auth/advancedSecurityController.js';
 

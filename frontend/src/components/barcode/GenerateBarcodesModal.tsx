@@ -72,7 +72,27 @@ export default function GenerateBarcodesModal({
       // Log the full error details
       if (error.data) {
         console.error('Error details:', error.data)
-        setError(error.data.error?.message || error.data.message || 'Failed to generate barcodes')
+        const errorObj = error.data.error || error.data
+        let errorMessage = errorObj?.message || error.data.message || 'Failed to generate barcodes'
+        
+        // Add context details if available (validation errors include field info)
+        if (errorObj?.context) {
+          const context = errorObj.context
+          if (context.field) {
+            errorMessage += `\n\nField: ${context.field}`
+            if (context.value) {
+              errorMessage += `\nValue: ${context.value}`
+            }
+            if (context.allowedValues) {
+              errorMessage += `\nAllowed values: ${Array.isArray(context.allowedValues) ? context.allowedValues.join(', ') : context.allowedValues}`
+            }
+            if (context.moId || context.orderNumber) {
+              errorMessage += `\nMO: ${context.orderNumber || `ID ${context.moId}`}`
+            }
+          }
+        }
+        
+        setError(errorMessage)
       } else {
         setError(error.message || 'Failed to generate barcodes')
       }
@@ -154,7 +174,7 @@ export default function GenerateBarcodesModal({
 
         {error && (
           <div className="p-3 bg-red-50 border border-red-200 rounded-md">
-            <p className="text-sm text-red-800">{error}</p>
+            <p className="text-sm text-red-800 whitespace-pre-line">{error}</p>
           </div>
         )}
 

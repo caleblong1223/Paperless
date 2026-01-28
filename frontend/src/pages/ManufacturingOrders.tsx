@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon, ClockIcon, QrCodeIcon, ArrowDownTrayIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline'
 // @ts-ignore - apiClient is a JavaScript file without type declarations
 import apiClient from '../services/apiClient'
+// @ts-ignore - labelPrintingApi is a TypeScript file
+import { labelPrintingApi } from '../services/labelPrintingApi'
 
 // Helper to get access token from localStorage
 const getAccessToken = () => {
@@ -21,6 +23,7 @@ import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
 import MOBarcodeManagement from '../components/barcode/MOBarcodeManagement'
+import { PANEL_TYPE_OPTIONS, getInternalValue, getDisplayValue } from '../utils/panelTypeMapping'
 
 // Interfaces
 interface ManufacturingOrder {
@@ -29,6 +32,10 @@ interface ManufacturingOrder {
   panelType: string
   targetQuantity: number
   completedQuantity: number
+  customerId?: number
+  customerName?: string
+  customerBusiness?: string | null
+  customerPO?: string
   status: string
   createdAt: string
   updatedAt: string
@@ -76,9 +83,17 @@ interface FailedPanelsReport {
   }
 }
 
+interface Customer {
+  id: number
+  name: string
+  business: string | null
+  displayName: string
+}
+
 export default function ManufacturingOrders() {
   const { isAuthenticated, isLoading: authLoading } = useAuth()
   const [orders, setOrders] = useState<ManufacturingOrder[]>([])
+  const [customers, setCustomers] = useState<Customer[]>([])
   const [statistics, setStatistics] = useState<MOStatistics>({
     totalOrders: 0,
     activeOrders: 0,
@@ -87,6 +102,7 @@ export default function ManufacturingOrders() {
     totalCompletedQuantity: 0
   })
   const [isLoading, setIsLoading] = useState(true)
+  const [isLoadingCustomers, setIsLoadingCustomers] = useState(false)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
   const [showBarcodeManagement, setShowBarcodeManagement] = useState(false)
@@ -140,6 +156,10 @@ export default function ManufacturingOrders() {
           panelType: order.panel_type,
           targetQuantity: order.target_quantity,
           completedQuantity: order.completed_quantity || 0,
+          customerId: order.customer_id,
+          customerName: order.customer_name,
+          customerBusiness: order.customer_business,
+          customerPO: order.customer_po,
           status: order.status,
           createdAt: order.created_at,
           updatedAt: order.updated_at
@@ -182,6 +202,33 @@ export default function ManufacturingOrders() {
     }
   }, [])
 
+  // Load customers
+  const loadCustomers = useCallback(async () => {
+    try {
+      setIsLoadingCustomers(true)
+      const token = getAccessToken()
+      const response = await fetch('/api/v1/customers', {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      })
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`)
+      }
+
+      const data = await response.json()
+      if (data.success) {
+        setCustomers(data.data)
+      }
+    } catch (error) {
+      console.error('Failed to load customers:', error)
+    } finally {
+      setIsLoadingCustomers(false)
+    }
+  }, [])
+
   // Simple refresh function
   const forceRefresh = useCallback(async () => {
     setIsRefreshing(true)
@@ -206,10 +253,11 @@ export default function ManufacturingOrders() {
       return
     }
 
-    console.log('🟢 [MO useEffect] Auth ready, calling loadOrders() for current filter')
+    console.log('🟢 [MO useEffect] Auth ready, calling loadOrders() and loadCustomers() for current filter')
     loadOrders()
+    loadCustomers()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterStatus, isAuthenticated])
+  }, [filterStatus, isAuthenticated, loadCustomers])
 
 
   const handleCreateOrder = () => {
@@ -471,6 +519,9 @@ export default function ManufacturingOrders() {
                   Panel
                 </th>
                 <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Customer
+                </th>
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Target
                 </th>
                 <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
@@ -502,7 +553,19 @@ export default function ManufacturingOrders() {
                     </td>
                     <td className="px-3 py-3 text-sm text-gray-500">
                       <div className="truncate max-w-[100px]" title={order.panelType}>
-                        {order.panelType.replace('TYPE_', '')}
+                        {order.panelType}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 text-sm text-gray-500">
+                      <div className="truncate max-w-[150px]" title={
+                        order.customerName && order.customerBusiness
+                          ? `${order.customerName} | ${order.customerBusiness}`
+                          : order.customerName || 'No customer'
+                      }>
+                        {order.customerName && order.customerBusiness
+                          ? `${order.customerName} | ${order.customerBusiness}`
+                          : order.customerName || '—'
+                        }
                       </div>
                     </td>
                     <td className="px-3 py-3 text-sm text-gray-500">
@@ -594,6 +657,7 @@ export default function ManufacturingOrders() {
             // Force refresh with cache-busting to get fresh data
             await loadOrders(true)
           }}
+          customers={customers}
         />
       )}
 
@@ -615,6 +679,7 @@ export default function ManufacturingOrders() {
             // Force refresh with cache-busting to get fresh data
             await loadOrders(true)
           }}
+          customers={customers}
         />
       )}
 
@@ -792,15 +857,77 @@ interface CreateOrderModalProps {
   isOpen: boolean
   onClose: () => void
   onOrderCreated: () => void
+  customers: Customer[]
 }
 
-function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalProps) {
+function CreateOrderModal({ isOpen, onClose, onOrderCreated, customers }: CreateOrderModalProps) {
   const [orderNumber, setOrderNumber] = useState('')
   const [panelType, setPanelType] = useState('')
   const [targetQuantity, setTargetQuantity] = useState('')
+  const [selectedCustomerId, setSelectedCustomerId] = useState('')
   const [frameType, setFrameType] = useState('SILVER')
   const [backsheetType, setBacksheetType] = useState('TRANSPARENT')
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
+  const [availableTemplates, setAvailableTemplates] = useState<any[]>([])
   const [isCreating, setIsCreating] = useState(false)
+  
+  // Map MO panel types to database panel_type enum values
+  const mapPanelTypeToEnum = (moPanelType: string): string | null => {
+    // Convert display value to internal if needed
+    const internalType = getInternalValue(moPanelType);
+    
+    // Database uses: TYPE_36, TYPE_40, TYPE_60, TYPE_72, TYPE_144
+    const mapping: Record<string, string> = {
+      '200WT': 'TYPE_36',
+      '220WT': 'TYPE_40',
+      '220M6': 'TYPE_40',
+      '330WT': 'TYPE_60',
+      '450WT': 'TYPE_72',
+      '450BT': 'TYPE_72'
+    };
+    return mapping[internalType] || null;
+  };
+  
+  // Load templates when panel type changes
+  useEffect(() => {
+    if (panelType) {
+      loadTemplatesForPanelType(panelType);
+    } else {
+      setAvailableTemplates([]);
+      setSelectedTemplateId('');
+    }
+  }, [panelType]);
+  
+  const loadTemplatesForPanelType = async (moPanelType: string) => {
+    try {
+      // Convert display value to internal format (e.g., "220 M6" -> "220M6")
+      const internalPanelType = getInternalValue(moPanelType);
+      
+      // Get all templates for PANEL_LABEL type
+      const allTemplates = await labelPrintingApi.getTemplates({
+        label_type: 'PANEL_LABEL',
+        is_active: true
+      });
+      
+      // Filter: show templates that match panel type OR universal templates (no panel_type)
+      // Templates store panel_type in internal format (e.g., "220M6", "220WT"), not database enum format
+      const filtered = allTemplates.filter(t => 
+        !t.panel_type || (internalPanelType && t.panel_type === internalPanelType)
+      );
+      
+      setAvailableTemplates(filtered);
+      
+      // Auto-select if only one template matches
+      if (filtered.length === 1) {
+        setSelectedTemplateId(String(filtered[0].id));
+      } else {
+        setSelectedTemplateId('');
+      }
+    } catch (error) {
+      console.error('Failed to load templates', error);
+      setAvailableTemplates([]);
+    }
+  };
 
   const buildFallbackOrderNumber = () => {
     const now = new Date()
@@ -839,10 +966,10 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
     e.preventDefault()
     console.log('🚀 [CreateOrderModal] Form submitted')
     const quantity = parseInt(targetQuantity)
-    
-    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0) {
-      console.error('❌ [CreateOrderModal] Validation failed:', { orderNumber, panelType, quantity })
-      alert('Please fill in all fields correctly')
+
+    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0 || !selectedCustomerId || !frameType || !backsheetType || !selectedTemplateId) {
+      console.error('❌ [CreateOrderModal] Validation failed:', { orderNumber, panelType, quantity, selectedCustomerId, frameType, backsheetType, selectedTemplateId })
+      alert('Please fill in all required fields correctly. All fields are necessary for correct serial number generation.')
       return
     }
 
@@ -851,22 +978,30 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
       // Get current year for year_code
       const currentYear = new Date().getFullYear().toString().slice(-2)
       
+      const customerId = selectedCustomerId ? parseInt(selectedCustomerId) : null
+
       console.log('📤 [CreateOrderModal] Sending create request:', {
         order_number: orderNumber,
         panel_type: panelType,
         target_quantity: quantity,
+        customer_id: customerId,
         frame_type: frameType,
         backsheet_type: backsheetType,
         year_code: currentYear
       })
+
+      // For 450W panels, determine 450WT vs 450BT based on frame type
+      const resolvedPanelType = getInternalValue(panelType, frameType);
       
       const response = await apiClient.createManufacturingOrder({
         order_number: orderNumber,
-        panel_type: panelType,
+        panel_type: resolvedPanelType, // Convert display value to internal, considering frame type for 450W
         target_quantity: quantity,
+        customer_id: customerId,
         frame_type: frameType,
         backsheet_type: backsheetType,
         year_code: currentYear,
+        default_template_id: selectedTemplateId || null,
         status: 'DRAFT'
       })
       
@@ -927,11 +1062,11 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
             required
           >
             <option value="">Select Panel Type</option>
-            <option value="TYPE_36">36-cell (300W)</option>
-            <option value="TYPE_40">40-cell (320W)</option>
-            <option value="TYPE_60">60-cell (350W)</option>
-            <option value="TYPE_72">72-cell (400W)</option>
-            <option value="TYPE_144">144-cell (500W)</option>
+            {PANEL_TYPE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </div>
         
@@ -948,6 +1083,28 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
             min="1"
             required
           />
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Customer *
+          </label>
+          <select
+            value={selectedCustomerId}
+            onChange={(e) => setSelectedCustomerId(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            required
+          >
+            <option value="">Select Customer</option>
+            {customers.map((customer) => (
+              <option key={customer.id} value={customer.id.toString()}>
+                {customer.displayName}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-gray-500 mt-1">
+            Customers are managed in the Customer Management page
+          </p>
         </div>
         
         <div>
@@ -981,6 +1138,34 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated }: CreateOrderModalP
           </select>
         </div>
         
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Label Template <span className="text-red-500">*</span>
+          </label>
+          <select
+            value={selectedTemplateId}
+            onChange={(e) => setSelectedTemplateId(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            disabled={!panelType}
+            required
+          >
+            <option value="">
+              {panelType ? 'Select Template (Required)' : 'Select Panel Type First'}
+            </option>
+            {availableTemplates.map((template) => (
+              <option key={template.id} value={template.id.toString()}>
+                {template.name} {template.panel_type ? `(${getDisplayValue(template.panel_type)})` : '(Universal)'}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-gray-500 mt-1">
+            {panelType 
+              ? 'Select a label template to use for all panels in this order. This template will be automatically used when printing labels for panels from this MO.'
+              : 'Select a panel type first to see available templates'
+            }
+          </p>
+        </div>
+        
         <div className="flex justify-end space-x-3 pt-4">
           <Button
             type="button"
@@ -1009,30 +1194,47 @@ interface EditOrderModalProps {
   order: ManufacturingOrder
   onClose: () => void
   onOrderUpdated: (updated: ManufacturingOrder) => void
+  customers: Customer[]
 }
 
-function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderModalProps) {
+function EditOrderModal({ isOpen, order, onClose, onOrderUpdated, customers }: EditOrderModalProps) {
   const [orderNumber, setOrderNumber] = useState(order.orderNumber)
-  const [panelType, setPanelType] = useState(order.panelType)
+  const [panelType, setPanelType] = useState(getDisplayValue(order.panelType)) // Convert internal to display
   const [targetQuantity, setTargetQuantity] = useState(String(order.targetQuantity))
+  const [selectedCustomerId, setSelectedCustomerId] = useState(order.customerId?.toString() || '')
   const [status, setStatus] = useState(order.status)
   const [isUpdating, setIsUpdating] = useState(false)
+  
+  // Preserve original panel type if it's 450BT (since edit modal doesn't have frame/backsheet fields)
+  const getResolvedPanelType = (displayValue: string): string => {
+    // If changing to 450W and original was 450BT, preserve 450BT
+    if (displayValue === '450W' && order.panelType === '450BT') {
+      return '450BT';
+    }
+    // Otherwise use standard conversion (defaults to 450WT for 450W without frame type)
+    return getInternalValue(displayValue);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const quantity = parseInt(targetQuantity)
-    
-    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0) {
-      alert('Please fill in all fields correctly')
+
+    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0 || !selectedCustomerId) {
+      alert('Please fill in all required fields correctly')
       return
     }
 
     try {
       setIsUpdating(true)
+      const customerId = parseInt(selectedCustomerId)
+      // For 450W, preserve 450BT if original was 450BT, otherwise default to 450WT
+      const resolvedPanelType = getResolvedPanelType(panelType);
+      
       const response = await apiClient.put(`/api/v1/manufacturing-orders/${order.id}`, {
         order_number: orderNumber,
-        panel_type: panelType,
+        panel_type: resolvedPanelType, // Convert display value to internal, preserving 450BT if applicable
         target_quantity: quantity,
+        customer_id: customerId,
         status: status
       })
       
@@ -1052,6 +1254,7 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
               targetQuantity: response.data.target_quantity ?? quantity,
               completedQuantity: response.data.completed_quantity ?? order.completedQuantity,
               status: response.data.status ?? status, // Use API response status if available
+              customerId: response.data.customer_id ?? parseInt(selectedCustomerId),
               createdAt: response.data.created_at ?? order.createdAt,
               updatedAt: response.data.updated_at ?? new Date().toISOString()
             }
@@ -1062,6 +1265,7 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
               targetQuantity: quantity,
               completedQuantity: order.completedQuantity,
               status, // Use form status as fallback
+              customerId: parseInt(selectedCustomerId),
               createdAt: order.createdAt,
               updatedAt: new Date().toISOString()
             }
@@ -1106,11 +1310,12 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
             required
           >
             <option value="">Select Panel Type</option>
-            <option value="TYPE_36">36-cell (300W)</option>
-            <option value="TYPE_40">40-cell (320W)</option>
-            <option value="TYPE_60">60-cell (350W)</option>
-            <option value="TYPE_72">72-cell (400W)</option>
-            <option value="TYPE_144">144-cell (500W)</option>
+            <option value="200WT">200WT</option>
+            <option value="220WT">220WT</option>
+            <option value="220M6">220M6</option>
+            <option value="330WT">330WT</option>
+            <option value="450WT">450WT</option>
+            <option value="450BT">450BT</option>
           </select>
         </div>
         
@@ -1127,7 +1332,29 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated }: EditOrderMod
             required
           />
         </div>
-        
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Customer *
+          </label>
+          <select
+            value={selectedCustomerId}
+            onChange={(e) => setSelectedCustomerId(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            required
+          >
+            <option value="">Select Customer</option>
+            {customers.map((customer) => (
+              <option key={customer.id} value={customer.id.toString()}>
+                {customer.displayName}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-gray-500 mt-1">
+            Customers are managed in the Customer Management page
+          </p>
+        </div>
+
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
             Status

@@ -68,8 +68,10 @@ export class PalletDataService {
    */
   async compilePalletData(palletId) {
     try {
+      console.log('🔄 Compiling pallet data for pallet:', palletId);
       // Get pallet basic information
       const palletInfo = await this.getPalletBasicInfo(palletId);
+      console.log('✅ Pallet basic info:', !!palletInfo);
       if (!palletInfo) {
         throw new PalletDataError('Pallet not found', 'PALLET_NOT_FOUND', { palletId });
       }
@@ -128,14 +130,15 @@ export class PalletDataService {
    */
   async getPalletBasicInfo(palletId) {
     const query = `
-      SELECT 
+      SELECT
         p.id, p.pallet_number, p.mo_id, p.max_capacity, p.current_panel_count,
         p.status, p.panel_type, p.line_assignment, p.total_wattage, p.avg_wattage,
         p.min_wattage, p.max_wattage, p.first_panel_added_at, p.last_panel_added_at,
         p.target_completion_date, p.shipping_address, p.shipping_notes,
         p.tracking_number, p.shipped_at, p.created_at, p.updated_at, p.completed_at,
         p.created_by, p.completed_by, p.shipped_by,
-        mo.order_number, mo.target_quantity, mo.completed_quantity, mo.failed_quantity
+        mo.order_number, mo.target_quantity, mo.completed_quantity, mo.failed_quantity,
+        mo.customer_name, mo.customer_po
       FROM pallets p
       LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
       WHERE p.id = $1
@@ -175,7 +178,9 @@ export class PalletDataService {
       orderNumber: row.order_number,
       targetQuantity: row.target_quantity,
       completedQuantity: row.completed_quantity,
-      failedQuantity: row.failed_quantity
+      failedQuantity: row.failed_quantity,
+      customerName: row.customer_name,
+      customerPO: row.customer_po
     };
   }
 
@@ -183,14 +188,16 @@ export class PalletDataService {
    * Get pallet panel data
    */
   async getPalletPanelData(palletId) {
+    console.log('🔍 Getting panel data for pallet:', palletId);
     const query = `
       SELECT 
         pp.id, pp.pallet_id, pp.panel_id, pp.position, pp.panel_barcode,
         pp.panel_wattage, pp.panel_vmp, pp.panel_imp, pp.assigned_at,
         pp.assigned_by, pp.assignment_notes,
-        p.status, p.current_station_id, p.station_4_completed_at as completed_at, 
+        p.status, p.current_station_id, p.station_4_completed_at as completed_at,
         p.mo_id as manufacturing_order_id, p.panel_type,
         p.wattage_pmax, p.vmp, p.imp,
+        p.isc_measured, p.voc_measured, p.isc_theoretical, p.voc_theoretical,
         bal.metadata as final_grade_metadata,
         mo.order_number as manufacturing_order_number
       FROM pallet_panels pp
@@ -230,6 +237,10 @@ export class PalletDataService {
         panel_wattage: row.wattage_pmax || row.panel_wattage,
         panel_vmp: row.vmp || row.panel_vmp,
         panel_imp: row.imp || row.panel_imp,
+        panel_isc_measured: row.isc_measured,
+        panel_voc_measured: row.voc_measured,
+        panel_isc_theoretical: row.isc_theoretical,
+        panel_voc_theoretical: row.voc_theoretical,
         final_grade: finalGrade || 'A', // Default to 'A' if no grade found (panels on pallet should have grade)
         manufacturing_order_number: row.manufacturing_order_number
       };

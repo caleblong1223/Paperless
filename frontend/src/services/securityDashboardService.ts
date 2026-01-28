@@ -389,8 +389,15 @@ export class SecurityDashboardService {
 
   // API Methods
   async getSecurityMetrics(): Promise<SecurityMetrics> {
-    // No backend endpoint yet; return mock for now
+    try {
+      const response = await fetch(`${this.baseUrl}/api/v1/security-events/dashboard/metrics`);
+      if (!response.ok) throw new Error('Failed to fetch security metrics');
+      const data = await response.json();
+      return data.data;
+    } catch (error) {
+      console.warn('Using mock security metrics:', error);
       return this.getMockSecurityMetrics();
+    }
   }
 
   async getComplianceStatus(): Promise<ComplianceStatus> {
@@ -406,7 +413,15 @@ export class SecurityDashboardService {
   }
 
   async getManufacturingSecurity(): Promise<ManufacturingSecurity> {
+    try {
+      const response = await fetch(`${this.baseUrl}/api/v1/security-events/manufacturing-security`);
+      if (!response.ok) throw new Error('Failed to fetch manufacturing security');
+      const data = await response.json();
+      return data.data;
+    } catch (error) {
+      console.warn('Using mock manufacturing security:', error);
       return this.getMockManufacturingSecurity();
+    }
   }
 
   async getRecentSecurityEvents(limit: number = 10): Promise<SecurityEvent[]> {
@@ -435,8 +450,16 @@ export class SecurityDashboardService {
   }
 
   async getSecurityAlerts(): Promise<SecurityAlert[]> {
+    try {
+      const response = await fetch(`${this.baseUrl}/api/v1/security-events/alerts`);
+      if (!response.ok) throw new Error('Failed to fetch security alerts');
+      const data = await response.json();
+      return data.data || [];
+    } catch (error) {
+      console.warn('Using mock security alerts:', error);
       return this.getMockSecurityAlerts();
     }
+  }
 
   async acknowledgeAlert(_alertId: string, _userId: string): Promise<boolean> {
     // No backend endpoint yet

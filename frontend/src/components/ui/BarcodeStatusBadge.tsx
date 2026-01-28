@@ -32,6 +32,12 @@ const statusConfig: Record<string, { label: string; color: string; bgColor: stri
     bgColor: 'bg-green-100',
     icon: CheckCircleIcon
   },
+  ON_PALLET: {
+    label: 'On Pallet',
+    color: 'text-purple-800',
+    bgColor: 'bg-purple-100',
+    icon: CheckCircleIcon
+  },
   FAILED: {
     label: 'Failed',
     color: 'text-red-800',

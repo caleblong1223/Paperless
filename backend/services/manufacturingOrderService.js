@@ -95,10 +95,14 @@ class ManufacturingOrderService {
         panel_type,
         target_quantity,
         created_by,
+        customer_id = null,
+        customer_name = null,
+        customer_po = null,
         frame_type = null,
         backsheet_type = null,
         year_code = null,
         notes = null,
+        default_template_id = null,
         status = 'DRAFT'
       } = moData;
 
@@ -133,6 +137,9 @@ class ManufacturingOrderService {
           target_quantity: parseInt(target_quantity),
           completed_quantity: 0,
           created_by,
+          customer_id,
+          customer_name,
+          customer_po,
           frame_type,
           backsheet_type,
           year_code,
@@ -148,21 +155,26 @@ class ManufacturingOrderService {
 
       const query = `
         INSERT INTO manufacturing_orders (
-          order_number, panel_type, target_quantity, created_by, 
-          frame_type, backsheet_type, year_code, notes, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          order_number, panel_type, target_quantity, created_by,
+          customer_id, customer_name, customer_po, frame_type, backsheet_type, 
+          year_code, notes, default_template_id, status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         RETURNING *
       `;
 
       const values = [
-        finalOrderNumber, 
-        panel_type, 
-        target_quantity, 
-        created_by, 
+        finalOrderNumber,
+        panel_type,
+        target_quantity,
+        created_by,
+        customer_id,
+        customer_name,
+        customer_po,
         frame_type,
         backsheet_type,
         year_code,
         notes,
+        default_template_id,
         status
       ];
       const result = await databaseManager.query(query, values);
@@ -263,9 +275,23 @@ class ManufacturingOrderService {
         return mockMOs;
       }
 
-      let query = 'SELECT * FROM manufacturing_orders WHERE 1=1';
+      let query = `
+        SELECT
+          mo.*,
+          c.name as customer_name,
+          c.business as customer_business
+        FROM manufacturing_orders mo
+        LEFT JOIN customers c ON mo.customer_id = c.id
+        WHERE 1=1
+      `;
       const values = [];
       let paramCount = 1;
+
+      // Exclude test MOs: validation test MOs and customer test MOs
+      // Filter by customer_name field (if exists) or joined customer name, and order_number
+      query += ` AND (mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`;
+      query += ` AND (c.name IS NULL OR (c.name NOT ILIKE '%test%' AND c.name NOT ILIKE '%validation%'))`;
+      query += ` AND (mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`;
 
       // Apply filters
       if (filters.status) {
@@ -344,7 +370,7 @@ class ManufacturingOrderService {
    */
   async updateManufacturingOrder(moId, updateData) {
     try {
-      const allowedFields = ['status', 'target_quantity', 'notes', 'completed_quantity', 'failed_quantity'];
+      const allowedFields = ['status', 'target_quantity', 'notes', 'completed_quantity', 'failed_quantity', 'customer_id'];
       const updates = [];
       const values = [];
       let paramCount = 1;

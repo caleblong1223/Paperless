@@ -90,6 +90,7 @@ export default function BarcodeListTable({
               <option value="SCANNED">Scanned</option>
               <option value="IN_PROGRESS">In Progress</option>
               <option value="COMPLETED">Completed</option>
+              <option value="ON_PALLET">On Pallet</option>
               <option value="FAILED">Failed</option>
             </select>
           </div>

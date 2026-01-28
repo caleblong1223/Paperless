@@ -17,6 +17,8 @@ export interface QueuedInspection {
   retryCount: number;
   lastAttempt?: string;
   errorMessage?: string;
+  needsSequenceVerification?: boolean; // Flag to indicate sequence needs verification
+  previousStationId?: number; // Track which previous station needs verification
 }
 
 export interface SyncResult {
@@ -86,13 +88,18 @@ class OfflineInspectionService {
       id: `insp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
       syncStatus: 'pending',
       retryCount: 0,
+      needsSequenceVerification: inspection.needsSequenceVerification || false,
+      previousStationId: inspection.previousStationId,
     };
 
     const queue = this.getQueue();
     queue.push(queuedInspection);
     this.saveQueue(queue);
 
-    console.log('[OfflineInspection] Inspection queued:', queuedInspection.id);
+    console.log('[OfflineInspection] Inspection queued:', queuedInspection.id, {
+      needsSequenceVerification: queuedInspection.needsSequenceVerification,
+      previousStationId: queuedInspection.previousStationId
+    });
     this.notifyListeners();
 
     return queuedInspection;
@@ -108,7 +115,9 @@ class OfflineInspectionService {
     result: 'PASS' | 'FAIL',
     criteria: any[],
     notes?: string,
-    wattage?: number
+    wattage?: number,
+    needsSequenceVerification?: boolean,
+    previousStationId?: number
   ): Promise<{ success: boolean; queued: boolean; inspection?: QueuedInspection }> {
     this.checkOnline();
 
@@ -121,6 +130,8 @@ class OfflineInspectionService {
       notes,
       wattage,
       timestamp: new Date().toISOString(),
+      needsSequenceVerification: needsSequenceVerification || false,
+      previousStationId,
     };
 
     // If browser thinks we're online, try to submit directly
@@ -153,6 +164,7 @@ class OfflineInspectionService {
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        'X-Requires-Sequence-Verification': inspection.needsSequenceVerification ? 'true' : 'false',
       },
       body: JSON.stringify({
         panelId: inspection.panelId,
@@ -161,6 +173,8 @@ class OfflineInspectionService {
         notes: inspection.notes,
         wattage: inspection.wattage,
         timestamp: inspection.timestamp,
+        needsSequenceVerification: inspection.needsSequenceVerification,
+        previousStationId: inspection.previousStationId,
       }),
     });
 
@@ -208,13 +222,33 @@ class OfflineInspectionService {
         await this.submitToServer(inspection);
         inspection.syncStatus = 'synced';
         synced++;
-        console.log(`[OfflineInspection] Synced: ${inspection.id}`);
+        
+        if (inspection.needsSequenceVerification) {
+          console.log(`[OfflineInspection] Synced with deferred verification: ${inspection.id} - sequence verification will be handled by supervisor`);
+        } else {
+          console.log(`[OfflineInspection] Synced: ${inspection.id}`);
+        }
       } catch (error: any) {
-        inspection.syncStatus = 'failed';
-        inspection.retryCount++;
-        inspection.errorMessage = error.message;
-        failed++;
-        console.error(`[OfflineInspection] Failed to sync ${inspection.id}:`, error.message);
+        // Check if error is due to sequence validation (even with deferred verification)
+        const isSequenceError = error.message?.includes('previous station') || 
+                                error.message?.includes('MISSING_PREVIOUS') ||
+                                error.message?.includes('sequence');
+        
+        if (isSequenceError && inspection.needsSequenceVerification) {
+          // Sequence verification failed - still mark as failed but with specific message
+          inspection.syncStatus = 'failed';
+          inspection.retryCount++;
+          inspection.errorMessage = `Sequence verification needed: ${error.message}`;
+          failed++;
+          console.warn(`[OfflineInspection] Sequence verification needed for ${inspection.id}: ${error.message}`);
+        } else {
+          // Other errors - standard failure handling
+          inspection.syncStatus = 'failed';
+          inspection.retryCount++;
+          inspection.errorMessage = error.message;
+          failed++;
+          console.error(`[OfflineInspection] Failed to sync ${inspection.id}:`, error.message);
+        }
       }
 
       this.saveQueue(queue);

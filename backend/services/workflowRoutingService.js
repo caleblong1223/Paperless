@@ -36,11 +36,11 @@ export const STATION_MAPPING = {
 
 // Line assignment based on panel type
 export const LINE_ASSIGNMENT = {
-  '36': 'LINE_1',
-  '40': 'LINE_1', 
-  '60': 'LINE_1',
-  '72': 'LINE_1',
-  '144': 'LINE_2'
+  '200W': 'LINE_1',
+  '220W': 'LINE_1',
+  '220M6': 'LINE_1',
+  '330W': 'LINE_1',
+  '450W': 'LINE_2'
 };
 
 /**

@@ -58,11 +58,79 @@ router.get('/:barcode', asyncHandler(async (req, res) => {
   const { barcode } = req.params;
   
   try {
-    const panel = await panelService.findByBarcode(barcode);
+    // Normalize barcode to uppercase for case-insensitive lookup
+    const normalizedBarcode = barcode ? barcode.toUpperCase().trim() : '';
+    let panel = await panelService.findByBarcode(normalizedBarcode);
+    
+    // If panel not found, check if it's a barcode from mo_barcodes (for draft MOs)
+    if (!panel) {
+      const barcodeResult = await databaseManager.query(
+        `SELECT 
+          mb.id,
+          mb.barcode,
+          mb.sequence_number,
+          mb.mo_id,
+          mo.order_number as mo_order_number,
+          mo.status as mo_status,
+          mo.panel_type,
+          mo.frame_type,
+          mo.backsheet_type,
+          mo.label_template_id as mo_label_template_id
+        FROM mo_barcodes mb
+        INNER JOIN manufacturing_orders mo ON mb.mo_id = mo.id
+        WHERE UPPER(TRIM(mb.barcode)) = $1 
+          AND mb.deleted_at IS NULL
+          AND mb.panel_id IS NULL
+        LIMIT 1`,
+        [normalizedBarcode]
+      );
+      
+      if (barcodeResult.rows.length > 0) {
+        const barcodeRow = barcodeResult.rows[0];
+        // Create a panel-like object from barcode data
+        panel = {
+          id: barcodeRow.id,
+          barcode: barcodeRow.barcode,
+          mo_id: barcodeRow.mo_id,
+          mo_order_number: barcodeRow.mo_order_number,
+          mo_status: barcodeRow.mo_status,
+          panel_type: barcodeRow.panel_type,
+          frame_type: barcodeRow.frame_type,
+          backsheet_type: barcodeRow.backsheet_type,
+          mo_label_template_id: barcodeRow.mo_label_template_id,
+          status: 'GENERATED',
+          line_assignment: null,
+          created_at: null,
+          serial_number: barcodeRow.barcode,
+          foundAt: new Date().toISOString(),
+          hasOverrides: false,
+          lineAssignment: {
+            lineName: null,
+            lineNumber: null
+          },
+          mo_default_template_id: barcodeRow.mo_label_template_id || null
+        };
+        
+        // Determine line assignment based on panel type
+        if (barcodeRow.panel_type === '450W') {
+          panel.line_assignment = 'LINE_2';
+          panel.lineAssignment = {
+            lineName: 'LINE_2',
+            lineNumber: 2
+          };
+        } else if (['200W', '220W', '220M6', '330W'].includes(barcodeRow.panel_type)) {
+          panel.line_assignment = 'LINE_1';
+          panel.lineAssignment = {
+            lineName: 'LINE_1',
+            lineNumber: 1
+          };
+        }
+      }
+    }
     
     if (!panel) {
       return res.status(404).json(errorResponse(
-        `Panel not found with barcode: ${barcode}`,
+        `Panel not found with barcode: ${normalizedBarcode}`,
         'PANEL_NOT_FOUND'
       ));
     }
@@ -163,6 +231,74 @@ router.get('/:barcode/history', asyncHandler(async (req, res) => {
     message: 'Panel inspection history will be implemented in Task 5',
     requestedBarcode: req.params.barcode
   });
+}));
+
+/**
+ * @route   GET /api/v1/panels/:barcode/sun-sim-history
+ * @desc    Get all sun simulator test history for a panel
+ * @access  Private (All roles)
+ * @param   barcode - Panel barcode
+ */
+router.get('/:barcode/sun-sim-history', asyncHandler(async (req, res) => {
+  const { barcode } = req.params;
+  
+  try {
+    const sunSimulatorService = (await import('../services/sunSimulatorService.js')).default;
+    const history = await sunSimulatorService.getSunSimulatorHistory(barcode);
+    
+    res.json({
+      success: true,
+      data: history
+    });
+    
+  } catch (error) {
+    logger.error('Failed to get sun simulator history', {
+      barcode,
+      error: error.message
+    });
+    
+    res.status(500).json({
+      success: false,
+      error: 'Failed to get sun simulator history',
+      code: 'SUN_SIM_HISTORY_ERROR',
+      message: error.message
+    });
+  }
+}));
+
+/**
+ * @route   GET /api/v1/panels/:barcode/el-history
+ * @desc    Get all EL test history for a panel
+ * @access  Private (All roles)
+ * @param   barcode - Panel barcode
+ */
+router.get('/:barcode/el-history', asyncHandler(async (req, res) => {
+  const { barcode } = req.params;
+  
+  try {
+    const elImportService = (await import('../services/elImportService.js')).default;
+    const history = await elImportService.getELHistory(barcode);
+    
+    res.json({
+      success: true,
+      data: {
+        tests: history
+      }
+    });
+    
+  } catch (error) {
+    logger.error('Failed to get EL history', {
+      barcode,
+      error: error.message
+    });
+    
+    res.status(500).json({
+      success: false,
+      error: 'Failed to get EL history',
+      code: 'EL_HISTORY_ERROR',
+      message: error.message
+    });
+  }
 }));
 
 /**

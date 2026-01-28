@@ -88,10 +88,11 @@ export const OfflineDataQueueManager: React.FC<OfflineDataQueueManagerProps> = (
   const [filteredItems, setFilteredItems] = useState<QueueItem[]>([]);
   const [availableTables, setAvailableTables] = useState<string[]>([]);
 
-  // Load queue items
+  // Load queue items - use getAll directly to avoid dependency on whole object
+  const getAllQueueItems = syncQueueOperations.getAll;
   const loadQueueItems = useCallback(async () => {
     try {
-      const items = await syncQueueOperations.getAll();
+      const items = await getAllQueueItems();
       setQueueItems(items);
       
       // Extract unique tables
@@ -102,7 +103,7 @@ export const OfflineDataQueueManager: React.FC<OfflineDataQueueManagerProps> = (
     } catch (error) {
       console.error('Failed to load queue items:', error);
     }
-  }, [syncQueueOperations, onQueueUpdate]);
+  }, [getAllQueueItems, onQueueUpdate]);
 
   // Filter and sort items
   useEffect(() => {

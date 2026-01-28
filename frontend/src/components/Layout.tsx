@@ -66,8 +66,9 @@ const stationNavigation: NavigationItem[] = [
 
 // Admin Panel Navigation
 const adminNavigation: NavigationItem[] = [
-  { name: 'Dashboard', href: '/admin/dashboard', icon: HomeIcon },  
+  { name: 'Dashboard', href: '/admin/dashboard', icon: HomeIcon },
   { name: 'Manufacturing Orders', href: '/admin/manufacturing-orders', icon: ClipboardDocumentCheckIcon },
+  { name: 'Customer Management', href: '/admin/customers', icon: BuildingOfficeIcon },
   { name: 'User Management', href: '/admin/users', icon: UserGroupIcon },
   { name: 'Pallet Management', href: '/admin/pallet-management', icon: Squares2X2Icon },
   { name: 'Label Printing', href: '/admin/label-printing', icon: PrinterIcon },

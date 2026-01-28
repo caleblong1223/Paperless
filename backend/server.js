@@ -127,6 +127,15 @@ if (printerService && typeof printerService.initialize === 'function') {
   console.log('ℹ️ Printer service loaded without initialize()');
 }
 
+// Initialize import watch service (Sun Simulator & EL folder watchers)
+import importWatchService from './services/importWatchService.js';
+if (importWatchService && typeof importWatchService.initialize === 'function') {
+  await importWatchService.initialize();
+  console.log('✅ Import watch service initialized');
+} else {
+  console.log('ℹ️ Import watch service loaded without initialize()');
+}
+
 
 console.log('Step 6: Adding security middleware stack...');
 // Add Helmet security headers (optimized for PWA tablets)
@@ -304,8 +313,10 @@ const startServer = async () => {
         console.warn('⚠️ HTTPS enforcement enabled without SSL certificates. Ensure TLS is terminated by a reverse proxy.');
       }
 
-      httpServer = app.listen(PORT, () => {
+      // Listen on all interfaces (0.0.0.0) to allow access from other computers
+      httpServer = app.listen(PORT, '0.0.0.0', () => {
         console.log(`🚀 Manufacturing server running on port ${PORT}`);
+        console.log(`🌐 Server accessible at: http://0.0.0.0:${PORT} (all network interfaces)`);
         console.log(`📊 Ready for ${config.manufacturing.maxConcurrentStations} concurrent station connections`);
         console.log(`🔄 Environment: ${config.environment}`);
         console.log(`🏭 Dual-line production: Line 1 (${config.manufacturing.dualLineConfig.line1.panelTypes.join(',')}) | Line 2 (${config.manufacturing.dualLineConfig.line2.panelTypes.join(',')})`);

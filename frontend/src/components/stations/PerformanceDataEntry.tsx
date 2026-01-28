@@ -35,37 +35,36 @@ interface PerformanceDataEntryProps {
   className?: string;
 }
 
-// Default validation rules based on panel type
+// Validation rules based on panel type - wattage ranges from PANEL_SPECIFICATION_CONFIG
 const getValidationRules = (panelType: string): ValidationRules => {
-  const rules: Record<string, ValidationRules> = {
-    '36': {
-      wattage: { min: 300, max: 400, unit: 'W' },
-      vmp: { min: 30, max: 40, unit: 'V' },
-      imp: { min: 8, max: 12, unit: 'A' }
-    },
-    '40': {
-      wattage: { min: 350, max: 450, unit: 'W' },
-      vmp: { min: 32, max: 42, unit: 'V' },
-      imp: { min: 9, max: 13, unit: 'A' }
-    },
-    '60': {
-      wattage: { min: 500, max: 650, unit: 'W' },
-      vmp: { min: 35, max: 45, unit: 'V' },
-      imp: { min: 12, max: 18, unit: 'A' }
-    },
-    '72': {
-      wattage: { min: 600, max: 750, unit: 'W' },
-      vmp: { min: 38, max: 48, unit: 'V' },
-      imp: { min: 14, max: 20, unit: 'A' }
-    },
-    '144': {
-      wattage: { min: 1200, max: 1500, unit: 'W' },
-      vmp: { min: 76, max: 96, unit: 'V' },
-      imp: { min: 28, max: 40, unit: 'A' }
-    }
+  // Wattage ranges from panel specification config
+  const wattageRanges: Record<string, { min: number; max: number }> = {
+    '200WT': { min: 195, max: 206 },
+    '220WT': { min: 214, max: 227 },
+    '220M6': { min: 214, max: 227 },
+    '330WT': { min: 320, max: 340 },
+    '450WT': { min: 439, max: 463.5 },
+    '450BT': { min: 439, max: 463.5 }
   };
 
-  return rules[panelType] || rules['72']; // Default to 72W rules
+  const wattageRange = wattageRanges[panelType];
+  
+  if (!wattageRange) {
+    // Fallback for unknown panel types - use wide ranges but still validate
+    return {
+      wattage: { min: 100, max: 1000, unit: 'W' },
+      vmp: { min: 5, max: 100, unit: 'V' },
+      imp: { min: 0.1, max: 20, unit: 'A' }
+    };
+  }
+
+  // Return validation rules with actual wattage range for the panel type
+  // Vmp and Imp ranges are kept generic as they vary by panel construction
+  return {
+    wattage: { min: wattageRange.min, max: wattageRange.max, unit: 'W' },
+    vmp: { min: 5, max: 100, unit: 'V' },
+    imp: { min: 0.1, max: 20, unit: 'A' }
+  };
 };
 
 interface ValidationError {
@@ -108,11 +107,11 @@ export default function PerformanceDataEntry({
   const validateData = useCallback((testData: PerformanceData): ValidationError[] => {
     const validationErrors: ValidationError[] = [];
 
-    // Validate wattage
+    // Validate wattage against panel type acceptable range
     if (testData.wattage < validationRules.wattage.min || testData.wattage > validationRules.wattage.max) {
       validationErrors.push({
         field: 'wattage',
-        message: `Wattage must be between ${validationRules.wattage.min}-${validationRules.wattage.max}${validationRules.wattage.unit}`
+        message: `Wattage ${testData.wattage}W is outside acceptable range (${validationRules.wattage.min}-${validationRules.wattage.max}W) for ${panelType} panel. Please verify the measurement.`
       });
     }
 

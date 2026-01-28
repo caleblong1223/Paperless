@@ -43,14 +43,14 @@ const stations = [
   },
   // Line 2
   {
-    name: 'Assembly-EL-3',
+    name: 'Assembly-EL-2',
     stationType: 'ASSEMBLY_EL',
     line: 'LINE_2',
     stationNumber: 1,
     description: 'Assembly & EL - Station 1 (Line 2)'
   },
   {
-    name: 'Framing-3',
+    name: 'Framing-2',
     stationType: 'FRAMING',
     line: 'LINE_2',
     stationNumber: 2,

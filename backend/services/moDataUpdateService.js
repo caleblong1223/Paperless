@@ -7,6 +7,7 @@ import { PanelService } from './panelService.js';
 import manufacturingOrderService from './manufacturingOrderService.js';
 import { databaseManager } from '../config/index.js';
 import { processBarcodeComplete } from '../utils/barcodeProcessor.js';
+import { PANEL_SPECIFICATION_CONFIG } from '../utils/panelSpecificationOverride.js';
 
 const logger = new ManufacturingLogger('MODataUpdateService');
 const panelService = new PanelService();
@@ -40,6 +41,7 @@ export class MODataUpdateService {
    * Update or create panel with electrical values
    * @param {Object} data - Panel data with electrical values
    * @param {Object} options - Update options
+   *   - source: string (e.g. 'SUN_SIMULATOR') to control additional side effects
    * @returns {Promise<Object>} Update result
    */
   async updatePanelData(data, options = {}) {
@@ -131,6 +133,7 @@ export class MODataUpdateService {
    * @param {Object} data - Panel data
    * @param {Object} barcodeResult - Parsed barcode result
    * @param {Object} options - Creation options
+   *   - source: string (e.g. 'SUN_SIMULATOR')
    * @returns {Promise<Object>} Created panel
    */
   async createNewPanel(data, barcodeResult, options = {}) {
@@ -179,6 +182,15 @@ export class MODataUpdateService {
       const result = await client.query(insertQuery, insertValues);
       const createdPanel = result.rows[0];
 
+      // Record sun simulator measurement when import source is sun simulator
+      await this.recordSunSimulatorMeasurementIfNeeded({
+        data,
+        panel: createdPanel,
+        client,
+        source: options.source,
+        machineIdentifier: options.machineIdentifier
+      });
+
       // Update MO progress
       await this.updateMOProgress(moId, 'PANEL_CREATED', client);
 
@@ -208,6 +220,7 @@ export class MODataUpdateService {
    * @param {Object} existingPanel - Existing panel record
    * @param {Object} data - New panel data
    * @param {Object} options - Update options
+   *   - source: string (e.g. 'SUN_SIMULATOR')
    * @returns {Promise<Object>} Updated panel
    */
   async updateExistingPanel(existingPanel, data, options = {}) {
@@ -274,6 +287,15 @@ export class MODataUpdateService {
       const result = await client.query(updateQuery, values);
       const updatedPanel = result.rows[0];
 
+      // Record sun simulator measurement when import source is sun simulator
+      await this.recordSunSimulatorMeasurementIfNeeded({
+        data,
+        panel: updatedPanel,
+        client,
+        source: options.source,
+        machineIdentifier: options.machineIdentifier
+      });
+
       // Update MO progress if status changed
       if (newStatus && newStatus !== existingPanel.status && existingPanel.mo_id) {
         await this.updateMOProgress(existingPanel.mo_id, 'PANEL_UPDATED', client);
@@ -296,6 +318,109 @@ export class MODataUpdateService {
       if (shouldReleaseClient) {
         client.release();
       }
+    }
+  }
+
+  /**
+   * Record a sun simulator measurement when data originates from the sun simulator import
+   * This keeps a full history of test runs in sun_simulator_measurements.
+   *
+   * @param {Object} params
+   * @param {Object} params.data - Mapped import data (barcode, wattage_pmax, vmp, imp, voc, isc, test_date, panel_type)
+   * @param {Object} params.panel - Panel record that was created/updated
+   * @param {Object} params.client - Database client (within current transaction)
+   * @param {string} params.source - Import source (expects 'SUN_SIMULATOR' for sun sim files)
+   * @param {string} [params.machineIdentifier] - Machine identifier (e.g., "Sun Simulator 1", "Sun Simulator 2")
+   */
+  async recordSunSimulatorMeasurementIfNeeded({ data, panel, client, source, machineIdentifier }) {
+    try {
+      if (source !== 'SUN_SIMULATOR') {
+        return;
+      }
+
+      const barcode = data.barcode || panel?.barcode;
+      const wattage = data.wattage_pmax;
+
+      // Require at minimum a barcode and wattage to record a measurement
+      if (!barcode || wattage === null || wattage === undefined) {
+        return;
+      }
+
+      // Derive panel type: prefer import data, then panel record
+      let panelType = data.panel_type || panel?.panel_type || null;
+
+      // Compute within_spec based on configured wattage ranges when possible
+      let withinSpec = null;
+      if (panelType && PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[panelType]) {
+        const { min, max } = PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[panelType];
+        withinSpec = wattage >= min && wattage <= max;
+      }
+
+      // Use provided test_date when available, otherwise current timestamp
+      const testDate = data.test_date ? new Date(data.test_date) : new Date();
+
+      const vmp = data.vmp ?? null;
+      const imp = data.imp ?? null;
+      const vocMeasured = data.voc ?? null;
+      const iscMeasured = data.isc ?? null;
+
+      const insertQuery = `
+        INSERT INTO sun_simulator_measurements (
+          barcode,
+          panel_type,
+          wattage_pmax,
+          vmp,
+          imp,
+          voc_measured,
+          isc_measured,
+          test_date,
+          within_spec,
+          notes,
+          tester_name
+        ) VALUES (
+          $1,
+          $2::panel_type_enum,
+          $3,
+          $4,
+          $5,
+          $6,
+          $7,
+          $8,
+          $9,
+          $10,
+          $11
+        )
+      `;
+
+      const insertValues = [
+        barcode,
+        panelType,
+        wattage,
+        vmp,
+        imp,
+        vocMeasured,
+        iscMeasured,
+        testDate,
+        withinSpec,
+        'Imported from Sun Simulator file',
+        machineIdentifier || null
+      ];
+
+      await client.query(insertQuery, insertValues);
+
+      this.logger.info('Sun simulator measurement recorded', {
+        barcode,
+        panelType,
+        wattage,
+        withinSpec
+      });
+    } catch (error) {
+      // Never fail panel updates because of sun simulator history insert issues
+      this.logger.warn('Failed to record sun simulator measurement (non-fatal)', {
+        error: error.message,
+        barcode: data?.barcode || panel?.barcode,
+        source
+      });
     }
   }
 

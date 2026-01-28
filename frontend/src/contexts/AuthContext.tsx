@@ -52,6 +52,8 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
   try {
     const rawUser = localStorage.getItem('auth_user');
     const rawTokens = localStorage.getItem('auth_tokens');
+    const rawLocalExpiry = localStorage.getItem('auth_local_expiry'); // 12-hour local auth cache
+    
     if (rawUser && rawTokens) {
       const parsedUser = JSON.parse(rawUser);
       const parsed = JSON.parse(rawTokens);
@@ -75,17 +77,52 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
         expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + 15 * 60 * 1000),
       };
       
-      // Check if token is expired
       const now = new Date();
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      
+      // Check if token is expired
       if (tokens.expiresAt && tokens.expiresAt < now) {
-        console.warn('[AuthContext] Token expired, not loading from localStorage', {
+        // Token expired - check if we're OFFLINE AND have valid 12-hour cache
+        if (isOffline && rawLocalExpiry) {
+          const localExpiry = new Date(rawLocalExpiry);
+          
+          if (localExpiry > now) {
+            // OFFLINE with valid 12-hour cache - allow continued work
+            const remainingHours = ((localExpiry.getTime() - now.getTime()) / (1000 * 60 * 60)).toFixed(2);
+            console.log('[AuthContext] ✅ Using 12-hour local auth cache (OFFLINE MODE)', {
+              username: user.username,
+              tokenExpiresAt: tokens.expiresAt,
+              localExpiry: localExpiry,
+              remainingHours: `${remainingHours} hours`,
+              isOffline: true
+            });
+            // Allow authentication when offline with valid cache
+            return { user, tokens, isAuthenticated: true };
+          } else {
+            // 12-hour cache expired - clear everything
+            console.warn('[AuthContext] ❌ 12-hour local auth cache expired (offline), clearing auth', {
+              localExpiry: localExpiry,
+              now: now,
+              expiredHoursAgo: ((now.getTime() - localExpiry.getTime()) / (1000 * 60 * 60)).toFixed(2)
+            });
+            localStorage.removeItem('auth_user');
+            localStorage.removeItem('auth_tokens');
+            localStorage.removeItem('auth_local_expiry');
+            localStorage.removeItem('auth_session');
+            return { user: null, tokens: null, isAuthenticated: false };
+          }
+        }
+        
+        // ONLINE with expired token - enforce token expiry (normal behavior, no cache)
+        console.warn('[AuthContext] ❌ Token expired (ONLINE) - enforcing expiry (12-hour cache only works offline)', {
           expiresAt: tokens.expiresAt,
-          now: now
+          now: now,
+          isOffline: false
         });
         return { user: null, tokens: null, isAuthenticated: false };
       }
       
-      console.log('[AuthContext] Loaded auth from localStorage:', {
+      console.log('[AuthContext] ✅ Loaded auth from localStorage:', {
         username: user.username,
         role: user.role,
         station_assignments: user.station_assignments,
@@ -94,7 +131,7 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
       return { user, tokens, isAuthenticated: true };
     }
   } catch (error) {
-    console.error('[AuthContext] Failed to load initial auth:', error);
+    console.error('[AuthContext] ❌ Failed to load initial auth:', error);
   }
   return { user: null, tokens: null, isAuthenticated: false };
 };
@@ -396,16 +433,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // Persist to localStorage
       try {
+        const localExpiry = new Date(Date.now() + 12 * 60 * 60 * 1000); // 12 hours from now
+        
         localStorage.setItem('auth_user', JSON.stringify(normalizedUser));
         localStorage.setItem('auth_tokens', JSON.stringify({
           accessToken: authTokens.accessToken,
           refreshToken: authTokens.refreshToken,
           expiresAt: authTokens.expiresAt.toISOString(),
         }));
+        localStorage.setItem('auth_local_expiry', localExpiry.toISOString()); // 12-hour local auth cache
         console.log('[AuthContext] ✅ Saved to localStorage:', {
           user: normalizedUser.username,
           hasAccessToken: !!authTokens.accessToken,
-          hasRefreshToken: !!authTokens.refreshToken
+          hasRefreshToken: !!authTokens.refreshToken,
+          localAuthExpiry: localExpiry.toISOString(),
+          localAuthExpiresIn: '12 hours'
         });
         
         // Verify it was saved
@@ -470,6 +512,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('auth_user');
         localStorage.removeItem('auth_tokens');
         localStorage.removeItem('auth_session');
+        localStorage.removeItem('auth_local_expiry'); // Clear 12-hour local auth cache
       } catch {}
     }
   }, [state.tokens]);
@@ -479,6 +522,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       if (!state.tokens?.refreshToken) {
         throw new Error('No refresh token available');
+      }
+
+      // Check if offline - don't attempt refresh if offline
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        console.warn('[AuthContext] Token refresh skipped - offline');
+        // Don't logout when offline, allow grace period
+        return;
       }
 
       const response = await fetch(`${apiBaseUrl}/api/v1/auth/refresh`, {
@@ -514,7 +564,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (error) {
       if (!isMountedRef.current) return;
       
-      // If refresh fails, logout user
+      // If refresh fails and we're offline, allow grace period
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      if (isOffline) {
+        console.warn('[AuthContext] Token refresh failed but offline - allowing grace period');
+        // Don't logout when offline - user can continue working
+        return;
+      }
+      
+      // If refresh fails and online, logout user
       console.error('Token refresh failed:', error);
       dispatch({ type: 'AUTH_LOGOUT' });
     }

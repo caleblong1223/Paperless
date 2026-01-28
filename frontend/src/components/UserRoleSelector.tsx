@@ -5,7 +5,7 @@
 
 import React, { useState } from 'react';
 import { useRBAC } from '../hooks/useRBAC';
-import { UserRole } from '../services/rbacService';
+import type { UserRole } from '../services/rbacService';
 
 export interface UserRoleSelectorProps {
   currentUserId?: string;

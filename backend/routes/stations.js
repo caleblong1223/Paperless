@@ -180,7 +180,7 @@ router.get('/daily-stats', asyncHandler(async (req, res) => {
         AND DATE(i.inspection_completed_at) = CURRENT_DATE
       WHERE s.station_number IS NOT NULL
       GROUP BY s.id, s.name, s.station_number, s.line
-      ORDER BY s.line, s.station_number
+      ORDER BY s.station_number, s.line
     `;
     
     const result = await db.query(query);
@@ -1107,6 +1107,10 @@ router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
  * @body    { panelId: string, result: 'PASS'|'FAIL', criteria: object, notes?: string }
  */
 router.post('/:id/inspect', asyncHandler(async (req, res) => {
+  // Check for deferred verification flag from offline sync
+  const deferredVerification = req.headers['x-requires-sequence-verification'] === 'true' || req.body.needsSequenceVerification === true;
+  const previousStationId = req.body.previousStationId;
+  
   const stationId = String(req.params.id).trim();
   const { panelId, result, criteria = {}, notes, wattage, vmp, imp, measurements } = req.body || {};
   if (!panelId || !result) {
@@ -1232,6 +1236,9 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       }
       
       const numericStationId = stationIdResult.rows[0].id;
+      
+      // Store verification note if needed (will be appended to notes later)
+      let verificationNote = '';
       
       // Guard: ensure previous stations have been completed before allowing this inspection (prevents DB trigger 500)
       if (numericId > 1) {
@@ -1360,12 +1367,26 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
               if (insp.rows.length === 0) stillMissing.push(prev);
             }
             if (stillMissing.length > 0) {
-              return res.status(409).json({
-                success: false,
-                error: 'Previous station inspections missing',
-                code: 'MISSING_PREVIOUS_INSPECTIONS',
-                details: { missingStations: stillMissing }
-              });
+              // If this is from an offline sync with deferred verification, log warning but allow with flag
+              if (deferredVerification) {
+                logger.warn('Sequence verification failed for offline inspection - accepting with verification flag', {
+                  panelId,
+                  stationId: numericId,
+                  missingStations: stillMissing,
+                  previousStationId
+                });
+                // Continue with inspection but add note about verification needed
+                // Note: Only added when validation fails - shows this went through offline
+                verificationNote = `\n[OFFLINE SYNC - Verification Needed] Previous stations ${stillMissing.join(', ')} missing inspection. Sequence will be verified by supervisor.`;
+              } else {
+                // Online operation - enforce sequence validation
+                return res.status(409).json({
+                  success: false,
+                  error: 'Previous station inspections missing',
+                  code: 'MISSING_PREVIOUS_INSPECTIONS',
+                  details: { missingStations: stillMissing }
+                });
+              }
             }
           } catch (bfErr) {
             return res.status(500).json({
@@ -1663,6 +1684,9 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         }
       }
 
+      // Append verification note if needed (from offline sync with deferred verification)
+      const finalNotes = verificationNote ? ((notes || '') + verificationNote) : notes;
+
       // Build inspection parameters - include wattage for Station 4, requires_rework and failure_reason for FAIL
       const inspectionParams = numericId === 4 || stationType === 'PERFORMANCE_FINAL' ? [
         panelId,
@@ -1670,7 +1694,7 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         inspectorId,
         overallResult,
         JSON.stringify(criteriaResults),
-        notes || null,
+        finalNotes || null,
         nextStationDbId || null,
         wattagePmax,
         requiresRework,
@@ -1681,7 +1705,7 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
         inspectorId,
         overallResult,
         JSON.stringify(criteriaResults),
-        notes || null,
+        finalNotes || null,
         nextStationDbId || null,
         requiresRework,
         failureReason
@@ -3714,12 +3738,49 @@ router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
     
     console.log('[PANEL HISTORY] hasRelevantHistory:', hasRelevantHistory, 'filteredCount:', filteredHistory.length);
 
+    // Get sun simulator summary (selected Pm only)
+    let sunSimulatorSummary = null;
+    try {
+      const sunSimulatorService = (await import('../services/sunSimulatorService.js')).default;
+      const summary = await sunSimulatorService.getSunSimulatorSummary(barcode);
+      if (summary) {
+        sunSimulatorSummary = {
+          pmSelected: summary.pm,
+          testDate: summary.testDate,
+          source: summary.source,
+          withinSpec: summary.withinSpec
+        };
+      }
+    } catch (error) {
+      logger.warn('Failed to get sun simulator summary for panel history', {
+        barcode,
+        error: error.message
+      });
+      // Don't fail the whole request if sun sim lookup fails
+    }
+
+    // Check if EL history exists
+    let hasElHistory = false;
+    try {
+      const elImportService = (await import('../services/elImportService.js')).default;
+      const elHistory = await elImportService.getELHistory(barcode);
+      hasElHistory = elHistory.length > 0;
+    } catch (error) {
+      logger.warn('Failed to check EL history for panel history', {
+        barcode,
+        error: error.message
+      });
+      // Don't fail the whole request if EL lookup fails
+    }
+
     const response = {
       success: true,
       data: {
         barcode,
         panelId: String(panelId),
         hasRelevantHistory,
+        sunSimulatorSummary,
+        hasElHistory,
         history: filteredHistory.map(row => ({
           id: String(row.id || ''),
           eventType: row.event_type || 'UNKNOWN',

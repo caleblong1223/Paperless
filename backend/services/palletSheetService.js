@@ -342,7 +342,7 @@ export class PalletSheetService {
     
     // Pallet information box
     const infoBoxTop = headerStartY + 110;
-    const infoBoxHeight = 90;
+    const infoBoxHeight = 110; // Increased height to accommodate customer info
     const infoBoxLeft = 50;
     const infoBoxWidth = 500;
     doc.rect(infoBoxLeft, infoBoxTop, infoBoxWidth, infoBoxHeight)
@@ -373,6 +373,14 @@ export class PalletSheetService {
        .text(`Panel Type: ${derivedInfo.panelType}`, infoTextX, infoTextY + 30)
        .text(`Total Panels: ${derivedInfo.totalPanels}`, infoTextX + 240, infoTextY)
        .text(`Generated: ${generatedAt.toLocaleDateString()}`, infoTextX + 240, infoTextY + 15);
+
+    // Add customer information if available
+    if (palletInfo.customerName) {
+      doc.text(`Customer: ${palletInfo.customerName}`, infoTextX, infoTextY + 45);
+    }
+    if (palletInfo.customerPO) {
+      doc.text(`PO Number: ${palletInfo.customerPO}`, infoTextX + 240, infoTextY + 30);
+    }
     
     const lineText = palletInfo.lineAssignment
       ? `Line Assignment: ${palletInfo.lineAssignment}`
@@ -542,11 +550,28 @@ export class PalletSheetService {
       
       for (const file of files) {
         const filePath = path.join(this.config.output.directory, file);
-        const stats = await fs.stat(filePath);
         
-        if (stats.mtime < cutoffDate) {
-          await fs.unlink(filePath);
-          this.logger.info('Cleaned up old pallet sheet', { file });
+        try {
+          const stats = await fs.stat(filePath);
+          
+          // Skip directories - only clean up files
+          if (stats.isDirectory()) {
+            this.logger.debug('Skipping directory in cleanup', { file });
+            continue;
+          }
+          
+          // Only delete files older than retention period
+          if (stats.isFile() && stats.mtime < cutoffDate) {
+            await fs.unlink(filePath);
+            this.logger.info('Cleaned up old pallet sheet', { file });
+          }
+        } catch (statError) {
+          // If we can't stat the file (permissions, doesn't exist, etc.), skip it
+          this.logger.warn('Skipping file in cleanup (cannot access)', { 
+            file, 
+            error: statError.message 
+          });
+          continue;
         }
       }
     } catch (error) {

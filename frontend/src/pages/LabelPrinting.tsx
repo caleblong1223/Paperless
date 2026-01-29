@@ -24,6 +24,7 @@ import { labelPrintingApi } from '../services/labelPrintingApi';
 import type { PrintJob, TemplatePreviewResponse } from '../services/labelPrintingApi';
 import apiClient from '../services/apiClient';
 import { PANEL_TYPE_OPTIONS, getInternalValue, getDisplayValue } from '../utils/panelTypeMapping';
+import { requestDeduplication } from '../utils/requestDeduplication';
 
 interface ActiveJob {
   id: string;
@@ -135,29 +136,7 @@ export default function LabelPrinting() {
   const [activeJobs, setActiveJobs] = useState<Map<string, ActiveJob>>(new Map());
   const pollingIntervals = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   
-  // Prevent duplicate API calls on multiple mounts
-  // Use module-level flag that persists across component mounts (for React StrictMode)
-  const isLoadingPrinters = useRef(false);
-  const isLoadingTemplates = useRef(false);
-  const isLoadingOrders = useRef(false);
-  
-  // Use sessionStorage to persist "has loaded" state across mounts
-  const getHasLoadedData = () => {
-    try {
-      const loaded = sessionStorage.getItem('labelPrinting_dataLoaded');
-      return loaded === 'true';
-    } catch {
-      return false;
-    }
-  };
-  
-  const setHasLoadedData = (value: boolean) => {
-    try {
-      sessionStorage.setItem('labelPrinting_dataLoaded', String(value));
-    } catch {
-      // Ignore sessionStorage errors
-    }
-  };
+  // Request deduplication handles preventing duplicate calls across mounts
   
   // Load data
   useEffect(() => {
@@ -165,63 +144,29 @@ export default function LabelPrinting() {
     const authUser = localStorage.getItem('auth_user');
     if (!authUser) {
       console.log('[LabelPrinting] No authenticated user, skipping data load');
-      // Clear load flag when not authenticated
-      setHasLoadedData(false);
       return;
     }
     
     // Always load if templates array is empty (fresh page load or after logout)
-    // The sessionStorage flag is just to prevent rapid duplicate calls, not to prevent loading
-    const hasLoaded = getHasLoadedData();
     const hasTemplates = templates.length > 0;
     
-    // Skip only if we have loaded data AND templates exist AND not currently loading
-    // This prevents duplicate calls during React StrictMode double-renders
-    if (hasLoaded && hasTemplates && !isLoadingPrinters.current && !isLoadingTemplates.current && !isLoadingOrders.current) {
-      console.log('[LabelPrinting] Skipping duplicate data load', {
-        hasLoadedData: hasLoaded,
-        hasTemplates,
-        templateCount: templates.length,
-        isLoadingPrinters: isLoadingPrinters.current,
-        isLoadingTemplates: isLoadingTemplates.current,
-        isLoadingOrders: isLoadingOrders.current
-      });
-      return;
-    }
-    
-    // If templates are empty, always load (even if flag says we loaded before)
-    // This handles the case where user logged out and back in
+    // If templates are empty, always load (handles case where user logged out and back in)
     if (!hasTemplates) {
-      console.log('[LabelPrinting] Templates empty, forcing reload');
-      setHasLoadedData(false);
+      console.log('[LabelPrinting] Templates empty, loading initial data');
     }
     
-    console.log('[LabelPrinting] Loading initial data', {
-      hasLoaded,
-      hasTemplates,
-      templateCount: templates.length,
-      authUser: !!authUser
-    });
-    setHasLoadedData(true);
-    
-    // Small delay to batch requests and prevent rapid-fire calls
-    const loadData = () => {
-      loadPrinters();
-      // Stagger template and order loads slightly to reduce simultaneous requests
-      setTimeout(() => {
-        loadTemplates();
-        loadManufacturingOrders();
-      }, 50);
-    };
-    
-    loadData();
+    // Request deduplication will prevent duplicate calls during React StrictMode remounts
+    loadPrinters();
+    // Stagger template and order loads slightly to reduce simultaneous requests
+    setTimeout(() => {
+      loadTemplates();
+      loadManufacturingOrders();
+    }, 50);
     
     // Cleanup polling on unmount
     return () => {
       pollingIntervals.current.forEach(interval => clearInterval(interval));
       pollingIntervals.current.clear();
-      // Don't reset hasLoadedData on unmount - let it persist across mounts
-      // User can refresh page to reload if needed
     };
   }, []);
   
@@ -239,15 +184,12 @@ export default function LabelPrinting() {
   }, [activeTab]);
   
   const loadPrinters = async () => {
-    // Prevent concurrent calls
-    if (isLoadingPrinters.current) {
-      console.log('[loadPrinters] Already loading, skipping duplicate call');
-      return;
-    }
-    
     try {
-      isLoadingPrinters.current = true;
-      const data = await labelPrintingApi.getPrinters();
+      const data = await requestDeduplication.execute(
+        'label_printing_printers',
+        () => labelPrintingApi.getPrinters(),
+        { ttl: 5000 } // 5 second deduplication window
+      );
       setPrinters(data);
       if (data.length > 0) {
         setSelectedPrinter(data[0].id);
@@ -258,21 +200,16 @@ export default function LabelPrinting() {
       if (error?.status !== 429 && error?.response?.status !== 429) {
         showError('Failed to load printers');
       }
-    } finally {
-      isLoadingPrinters.current = false;
     }
   };
   
   const loadTemplates = async () => {
-    // Prevent concurrent calls
-    if (isLoadingTemplates.current) {
-      console.log('[loadTemplates] Already loading, skipping duplicate call');
-      return;
-    }
-    
     try {
-      isLoadingTemplates.current = true;
-      const data = await labelPrintingApi.getTemplates();
+      const data = await requestDeduplication.execute(
+        'label_printing_templates',
+        () => labelPrintingApi.getTemplates(),
+        { ttl: 5000 } // 5 second deduplication window
+      );
       console.log('[loadTemplates] Loaded templates', { count: data.length, templates: data.map(t => ({ id: t.id, name: t.name, is_active: t.is_active })) });
       setTemplates(data.filter(t => t.is_active));
       if (data.length > 0 && !selectedTemplate) {
@@ -293,21 +230,16 @@ export default function LabelPrinting() {
       } else {
         console.warn('[loadTemplates] Rate limited, templates not refreshed but existing templates preserved');
       }
-    } finally {
-      isLoadingTemplates.current = false;
     }
   };
   
   const loadManufacturingOrders = async () => {
-    // Prevent concurrent calls
-    if (isLoadingOrders.current) {
-      console.log('[loadManufacturingOrders] Already loading, skipping duplicate call');
-      return;
-    }
-    
     try {
-      isLoadingOrders.current = true;
-      const data = await labelPrintingApi.getManufacturingOrders({ status: 'ACTIVE' });
+      const data = await requestDeduplication.execute(
+        'label_printing_manufacturing_orders',
+        () => labelPrintingApi.getManufacturingOrders({ status: 'ACTIVE' }),
+        { ttl: 5000 } // 5 second deduplication window
+      );
       setManufacturingOrders(data);
     } catch (error: any) {
       console.error('Failed to load orders', error);
@@ -315,8 +247,6 @@ export default function LabelPrinting() {
       if (error?.status !== 429 && error?.response?.status !== 429) {
         showError('Failed to load orders');
       }
-    } finally {
-      isLoadingOrders.current = false;
     }
   };
   

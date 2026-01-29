@@ -1235,13 +1235,6 @@ class PalletController {
     }
   }
 
-  /**
-   * Update pallet status
-   * PUT /api/v1/pallets/:id/status
-   */
-  async updatePalletStatusById(req, res) {
-    return this.updatePalletStatus(req, res);
-  }
 }
 
 export default new PalletController();

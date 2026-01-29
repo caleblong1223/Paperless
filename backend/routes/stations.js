@@ -4,6 +4,7 @@
 import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { ManufacturingLogger } from '../middleware/logger.js';
+import { authenticateToken } from '../middleware/auth.js';
 import stationCriteriaConfigService from '../services/stationCriteriaConfig.js';
 import workflowRoutingService from '../services/workflowRoutingService.js';
 import stationConfigService from '../services/stationConfigService.js';
@@ -2498,28 +2499,75 @@ router.post('/:id/route-panel', asyncHandler(async (req, res) => {
  */
 router.get('/:id/queue', asyncHandler(async (req, res) => {
   const stationId = String(req.params.id).trim();
+  const { line } = req.query; // Accept line as query parameter (LINE_1 or LINE_2)
   
   try {
     // Convert numeric station ID to physical station ID
     let physicalStationId = stationId;
     const numericId = parseInt(stationId);
+    
+    // Determine which line to use
+    let stationLine = 'LINE_1'; // Default
+    if (line) {
+      const normalizedLine = String(line).toUpperCase();
+      if (['LINE_1', 'LINE_2'].includes(normalizedLine)) {
+        stationLine = normalizedLine;
+      }
+    }
+    
+    let dbStationId = null;
+    
     if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
-      physicalStationId = `STATION_${numericId}_LINE_1`;
+      // Look up the station by station_number and line
+      const stationLookupQuery = `
+        SELECT id, line FROM stations 
+        WHERE station_number = $1 AND line = $2
+        LIMIT 1
+      `;
+      const stationResult = await db.query(stationLookupQuery, [numericId, stationLine]);
+      
+      if (stationResult.rows.length > 0) {
+        dbStationId = stationResult.rows[0].id;
+        physicalStationId = `STATION_${numericId}_${stationLine}`;
+      } else {
+        // If station not found with specified line, try LINE_1 as fallback
+        const fallbackQuery = `
+          SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1
+        `;
+        const fallbackResult = await db.query(fallbackQuery, [numericId, 'LINE_1']);
+        if (fallbackResult.rows.length > 0) {
+          dbStationId = fallbackResult.rows[0].id;
+          stationLine = 'LINE_1';
+          physicalStationId = `STATION_${numericId}_LINE_1`;
+        }
+      }
+    } else {
+      // If station ID is not numeric, try to parse it or use as-is
+      const uuidMatch = stationId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+      if (uuidMatch) {
+        // It's a UUID, look it up directly
+        const uuidQuery = `SELECT id, line, station_number FROM stations WHERE id = $1 LIMIT 1`;
+        const uuidResult = await db.query(uuidQuery, [stationId]);
+        if (uuidResult.rows.length > 0) {
+          dbStationId = uuidResult.rows[0].id;
+          stationLine = uuidResult.rows[0].line || 'LINE_1';
+          const stationNum = uuidResult.rows[0].station_number;
+          physicalStationId = `STATION_${stationNum}_${stationLine}`;
+        }
+      }
     }
     
-    console.log('[QUEUE DEBUG] Getting queue status for station:', { stationId, physicalStationId });
-    
-    // Query database for actual panel counts at this station
-    const numericStationIdQuery = `
-      SELECT id FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1
-    `;
-    const stationResult = await db.query(numericStationIdQuery, [numericId, 'LINE_1']);
-    
-    if (stationResult.rows.length === 0) {
-      throw new Error(`Station ${numericId} not found in database`);
+    if (!dbStationId) {
+      throw new Error(`Station ${stationId} on ${stationLine} not found in database`);
     }
     
-    const dbStationId = stationResult.rows[0].id;
+    console.log('[QUEUE DEBUG] Getting queue status for station:', { 
+      stationId, 
+      physicalStationId, 
+      dbStationId, 
+      line: stationLine,
+      requestedLine: line
+    });
     
     // Station 1 should never show pending panels since there's no station before it
     // Panels at station 1 are either being processed or should be processed immediately
@@ -3051,8 +3099,11 @@ router.put('/:id/maintenance', asyncHandler(async (req, res) => {
  * @route   GET /api/v1/stations/events
  * @desc    Server-Sent Events stream for station and workflow updates
  * @access  Private (All roles)
+ * @query   token - Optional JWT token for SSE authentication (EventSource doesn't support headers)
  */
-router.get('/events', asyncHandler(async (req, res) => {
+router.get('/events', authenticateToken, asyncHandler(async (req, res) => {
+  // authenticateToken middleware handles token from query parameter (req.query.token)
+  // since EventSource doesn't support custom headers
   // Set SSE headers
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');

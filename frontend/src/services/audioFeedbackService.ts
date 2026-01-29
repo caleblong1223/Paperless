@@ -64,11 +64,25 @@ export class AudioFeedbackService {
     for (const [key, url] of Object.entries(soundUrls)) {
       try {
         const response = await fetch(url);
+        // Check if response is OK before trying to decode
+        if (!response.ok) {
+          console.warn(`Sound file not found: ${url} (${response.status})`);
+          continue; // Skip this sound, will use generated tone as fallback
+        }
         const arrayBuffer = await response.arrayBuffer();
+        // Check if arrayBuffer is empty
+        if (arrayBuffer.byteLength === 0) {
+          console.warn(`Sound file is empty: ${url}`);
+          continue;
+        }
         const audioBuffer = await this.audioContext.decodeAudioData(arrayBuffer);
         this.audioCache.set(key, audioBuffer);
       } catch (error) {
-        console.warn(`Failed to load sound: ${key}`, error);
+        // Silently fail - will use generated tone as fallback
+        // Only log if it's not a 404 (file not found)
+        if (error instanceof Error && !error.message.includes('404')) {
+          console.warn(`Failed to load sound: ${key}`, error);
+        }
       }
     }
   }

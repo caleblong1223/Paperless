@@ -1,3 +1,54 @@
+/**
+ * Pallet Management Dashboard Component
+ * Advanced pallet management interface for Pallet Management/Pack Out operations
+ */
+
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useAuth } from '../../contexts/AuthContext';
+import apiClient from '../../services/apiClient';
+import { requestDeduplication } from '../../utils/requestDeduplication';
+import { 
+  CubeIcon,
+  DocumentTextIcon,
+  PrinterIcon,
+  ArrowPathIcon,
+  PlusIcon,
+  EyeIcon,
+  ChartBarIcon,
+  MagnifyingGlassIcon,
+  XMarkIcon
+} from '@heroicons/react/24/outline';
+import { Card } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
+import { StatusIndicator } from '../ui/StatusIndicator';
+import { LoadingSpinner } from '../ui/LoadingSpinner';
+import PanelHistoryModal from '../barcode/PanelHistoryModal';
+
+interface ManufacturingOrder {
+  id: number;
+  orderNumber: string;
+  panelType: string;
+  targetQuantity: number;
+  completedQuantity: number;
+  status: string;
+  createdAt?: string;
+  completedAt?: string;
+}
+
+interface PalletSummary {
+  id: number;
+  palletNumber: string;
+  moId: number;
+  orderNumber: string;
+  panelCount: number;
+  maxCapacity?: number | null;
+  capacity?: number | null;
+  status: 'OPEN' | 'COMPLETE' | 'PROCESSING';
+  createdAt: string;
+  completedAt?: string;
+}
+
 const getDateFromIsoString = (value?: string | null) => {
   if (!value) return null;
   const timestamp = Date.parse(value);
@@ -19,43 +70,6 @@ const orderCompletedOrCreatedAt = (order: ManufacturingOrder & { createdAt?: str
   return Date.now();
 };
 
-/**
- * Pallet Management Dashboard Component
- * Advanced pallet management interface for Pallet Management/Pack Out operations
- */
-
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useAuth } from '../../contexts/AuthContext';
-import apiClient from '../../services/apiClient';
-import { 
-  CubeIcon,
-  DocumentTextIcon,
-  PrinterIcon,
-  ArrowPathIcon,
-  PlusIcon,
-  EyeIcon,
-  ChartBarIcon
-} from '@heroicons/react/24/outline';
-import { Card } from '../ui/Card';
-import { Button } from '../ui/Button';
-import { Modal } from '../ui/Modal';
-import { StatusIndicator } from '../ui/StatusIndicator';
-import { LoadingSpinner } from '../ui/LoadingSpinner';
-import PanelHistoryModal from '../barcode/PanelHistoryModal';
-
-interface PalletSummary {
-  id: number;
-  palletNumber: string;
-  moId: number;
-  orderNumber: string;
-  panelCount: number;
-  maxCapacity?: number | null;
-  capacity?: number | null;
-  status: 'OPEN' | 'COMPLETE' | 'PROCESSING';
-  createdAt: string;
-  completedAt?: string;
-}
-
 const formatPanelCount = (panelCount: number, capacity?: number | null, fallback = 'N/A') => {
   const capacityValue = typeof capacity === 'number' && Number.isFinite(capacity) ? capacity : null;
   const panelValue = typeof panelCount === 'number' && Number.isFinite(panelCount) ? panelCount : null;
@@ -73,17 +87,6 @@ const formatPanelCount = (panelCount: number, capacity?: number | null, fallback
 
   return String(panelValue);
 };
-
-interface ManufacturingOrder {
-  id: number;
-  orderNumber: string;
-  panelType: string;
-  targetQuantity: number;
-  completedQuantity: number;
-  status: string;
-  createdAt?: string;
-  completedAt?: string;
-}
 
 interface PalletPanel {
   id: number;
@@ -104,7 +107,6 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const [showPalletDetails, setShowPalletDetails] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [selectedOrderId, setSelectedOrderId] = useState<string>('all');
   const [downloadingPalletId, setDownloadingPalletId] = useState<number | null>(null);
   const [printingPalletId, setPrintingPalletId] = useState<number | null>(null);
   const [selectedPalletIds, setSelectedPalletIds] = useState<Set<number>>(new Set());
@@ -113,6 +115,10 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const [isLoadingPanels, setIsLoadingPanels] = useState(false);
   const [selectedBarcode, setSelectedBarcode] = useState<string | null>(null);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+  const [selectedOrderFilter, setSelectedOrderFilter] = useState<number | null>(null);
+  const [showOrderSelectModal, setShowOrderSelectModal] = useState(false);
+  const [currentOrderPage, setCurrentOrderPage] = useState(1);
+  const orderPageSize = 10;
   const { isAuthenticated, isLoading: authLoading, tokens } = useAuth() as {
     isAuthenticated: boolean;
     isLoading: boolean;
@@ -121,48 +127,127 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const authReady = isAuthenticated && !!tokens?.accessToken;
 
   const orderOptions = useMemo(() => {
-    const orderedPalletEntries = pallets
-      .filter((pallet) => pallet.moId != null)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .map((pallet) => ({
-        id: pallet.moId,
-        orderNumber: pallet.orderNumber,
-        createdAt: pallet.createdAt,
-      }));
+    console.log('[PalletManagementDashboard] Building orderOptions:', {
+      palletsCount: pallets.length,
+      manufacturingOrdersCount: manufacturingOrders.length,
+      palletsWithMoId: pallets.filter(p => p.moId != null).length,
+      samplePallets: pallets.slice(0, 3).map(p => ({ 
+        palletNumber: p.palletNumber, 
+        moId: p.moId, 
+        orderNumber: p.orderNumber,
+        moIdType: typeof p.moId 
+      })),
+      sampleOrders: manufacturingOrders.slice(0, 3).map(o => ({
+        id: o.id,
+        orderNumber: o.orderNumber,
+        idType: typeof o.id
+      }))
+    });
 
-    // Deduplicate by MO ID - keep the first occurrence (most recent by sort)
-    const uniquePalletEntries = Array.from(
-      new Map(orderedPalletEntries.map((entry) => [entry.id, entry])).values()
-    );
-
-    const existingIds = new Set(uniquePalletEntries.map((entry) => entry.id));
-
-    const additionalOrders = manufacturingOrders
-      .filter((order) => !existingIds.has(order.id))
-      .sort((a, b) => {
-        const dateA = orderCompletedOrCreatedAt(a);
-        const dateB = orderCompletedOrCreatedAt(b);
-        return dateB - dateA;
+    // Build order options from manufacturing orders (source of truth)
+    // This ensures ALL orders appear in the dropdown, even if they don't have pallets yet
+    const ordersFromManufacturing = manufacturingOrders
+      .filter((order) => {
+        // Only filter out invalid order IDs
+        const orderId = Number(order.id);
+        return !isNaN(orderId);
       })
-      .map((order) => ({
-        id: order.id,
-        orderNumber: order.orderNumber,
-        createdAt: new Date(order.createdAt ?? Date.now()).toISOString(),
-      }));
+      .map((order) => {
+        const orderId = Number(order.id);
+        if (isNaN(orderId)) {
+          console.warn('[PalletManagementDashboard] Invalid order ID:', order);
+          return null;
+        }
+        // Handle both camelCase and snake_case field names from API
+        const orderNumber = order.orderNumber || order.order_number;
+        if (!orderNumber) {
+          console.warn('[PalletManagementDashboard] Order missing order_number:', order);
+          return null;
+        }
+        return {
+          id: orderId,
+          orderNumber: orderNumber,
+          createdAt: new Date(order.createdAt || order.created_at || Date.now()).toISOString(),
+        };
+      })
+      .filter((order): order is NonNullable<typeof order> => order !== null);
 
-    return [...uniquePalletEntries, ...additionalOrders];
+    // Get order numbers from pallets (may have better data)
+    // Only use this to enhance existing manufacturing orders, not to create new ones
+    const ordersFromPallets = new Map<number, { orderNumber: string; createdAt: string }>();
+    pallets
+      .filter((pallet) => pallet.moId != null)
+      .forEach((pallet) => {
+        const moId = Number(pallet.moId);
+        if (!isNaN(moId) && pallet.orderNumber) {
+          // Only store order numbers for manufacturing orders that actually exist
+          // This prevents creating fake orders from orphaned pallets
+          const moExists = ordersFromManufacturing.some(o => o.id === moId);
+          if (moExists && !ordersFromPallets.has(moId)) {
+            ordersFromPallets.set(moId, {
+              orderNumber: pallet.orderNumber,
+              createdAt: pallet.createdAt || new Date().toISOString()
+            });
+          }
+        }
+      });
+
+    // Only show orders that actually exist in manufacturing orders
+    // Use pallet data only to enhance the orderNumber display
+    const allOptions = ordersFromManufacturing.map((order) => ({
+      ...order,
+      // Prefer orderNumber from pallets if available (might be more accurate)
+      orderNumber: ordersFromPallets.get(order.id)?.orderNumber || order.orderNumber,
+    }))
+      .sort((a, b) => {
+        const dateA = new Date(a.createdAt).getTime();
+        const dateB = new Date(b.createdAt).getTime();
+        return dateB - dateA; // Most recent first
+      });
+    
+    console.log('[PalletManagementDashboard] Order options updated:', {
+      count: allOptions.length,
+      fromManufacturingOrders: ordersFromManufacturing.length,
+      enhancedFromPallets: ordersFromPallets.size,
+      options: allOptions.map(o => ({ id: o.id, orderNumber: o.orderNumber, idType: typeof o.id }))
+    });
+    return allOptions;
   }, [pallets, manufacturingOrders]);
 
+  // Pagination for order selection modal
+  const totalOrderPages = useMemo(() => {
+    return orderOptions.length === 0 ? 1 : Math.ceil(orderOptions.length / orderPageSize);
+  }, [orderOptions.length, orderPageSize]);
+
+  const paginatedOrders = useMemo(() => {
+    const start = (currentOrderPage - 1) * orderPageSize;
+    return orderOptions.slice(start, start + orderPageSize);
+  }, [orderOptions, currentOrderPage, orderPageSize]);
+
+  // Reset to page 1 when modal opens
+  useEffect(() => {
+    if (showOrderSelectModal) {
+      setCurrentOrderPage(1);
+    }
+  }, [showOrderSelectModal]);
+
+  // Get selected order display name
+  const selectedOrderName = useMemo(() => {
+    if (!selectedOrderFilter) return null;
+    const order = orderOptions.find(o => o.id === selectedOrderFilter);
+    return order?.orderNumber || null;
+  }, [selectedOrderFilter, orderOptions]);
+
+
   const displayedPallets = useMemo(() => {
-    if (selectedOrderId === 'all') {
-      return pallets;
-    }
-    const selectedIdNumber = parseInt(selectedOrderId, 10);
-    if (Number.isNaN(selectedIdNumber)) {
-      return pallets;
-    }
-    return pallets.filter((pallet) => pallet.moId === selectedIdNumber);
-  }, [pallets, selectedOrderId]);
+    // Filter out pallets with 0 panels (empty pallets)
+    return pallets.filter(pallet => {
+      const panelCount = typeof pallet.panelCount === 'number' && Number.isFinite(pallet.panelCount) 
+        ? pallet.panelCount 
+        : 0;
+      return panelCount > 0;
+    });
+  }, [pallets]);
 
   const statistics = useMemo(() => {
     return displayedPallets.reduce(
@@ -186,51 +271,81 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     );
   }, [displayedPallets]);
 
-  useEffect(() => {
-    if (selectedOrderId === 'all') {
-      return;
-    }
 
-    const exists = orderOptions.some(
-      (option) => String(option.id) === selectedOrderId
-    );
-
-    if (!exists) {
-      setSelectedOrderId('all');
-    }
-  }, [orderOptions, selectedOrderId]);
+  // Track loading state and rate limiting for pallets
+  const isLoadingPalletsRef = useRef(false);
+  const lastPalletsLoadTimeRef = useRef(0);
+  const palletsRateLimitBackoffRef = useRef(0);
 
   // Load pallets list
   const loadPallets = useCallback(async () => {
     if (!authReady) {
       return;
     }
+
+    // Prevent concurrent calls
+    if (isLoadingPalletsRef.current) {
+      console.log('[loadPallets] Already loading, skipping duplicate call');
+      return;
+    }
+
+    // Rate limiting: don't load more than once per 3 seconds
+    const now = Date.now();
+    const timeSinceLastLoad = now - lastPalletsLoadTimeRef.current;
+    const minInterval = 3000 + palletsRateLimitBackoffRef.current; // 3 seconds + backoff
+
+    if (timeSinceLastLoad < minInterval) {
+      console.log(`[loadPallets] Rate limiting: ${minInterval - timeSinceLastLoad}ms remaining`);
+      return;
+    }
+
     try {
+      isLoadingPalletsRef.current = true;
       setIsLoading(true);
-      const data = await apiClient.get('/api/v1/pallets');
+      
+      // Build query string with filter if selected
+      const queryParams = selectedOrderFilter ? `?moId=${selectedOrderFilter}` : '';
+      const data = await apiClient.get(`/api/v1/pallets${queryParams}`);
       if (data) {
         const rawPallets = data.data?.pallets || [];
         // Map backend field names to frontend interface
-        const mappedPallets: PalletSummary[] = rawPallets.map((p: any) => ({
-          id: p.id,
-          palletNumber: p.palletNumber || p.pallet_number,
-          moId: p.moId || p.mo_id,
-          orderNumber: p.orderNumber || p.order_number,
-          panelCount: p.panelCount ?? p.currentPanelCount ?? p.current_panel_count ?? 0,
-          maxCapacity: p.maxCapacity ?? p.max_capacity,
-          capacity: p.capacity ?? p.maxCapacity ?? p.max_capacity,
-          status: p.status,
-          createdAt: p.createdAt || p.created_at,
-          completedAt: p.completedAt || p.completed_at
-        }));
+        const mappedPallets: PalletSummary[] = rawPallets.map((p: any) => {
+          // Handle panel count - backend returns currentPanelCount which may be null
+          const rawPanelCount = p.panelCount ?? p.currentPanelCount ?? p.current_panel_count;
+          const panelCount = rawPanelCount != null ? Number(rawPanelCount) || 0 : 0;
+          
+          return {
+            id: p.id,
+            palletNumber: p.palletNumber || p.pallet_number,
+            moId: p.moId || p.mo_id,
+            orderNumber: p.orderNumber || p.order_number,
+            panelCount: panelCount,
+            currentPanelCount: panelCount, // Ensure both fields are set
+            maxCapacity: p.maxCapacity ?? p.max_capacity,
+            capacity: p.capacity ?? p.maxCapacity ?? p.max_capacity,
+            status: p.status,
+            createdAt: p.createdAt || p.created_at,
+            completedAt: p.completedAt || p.completed_at
+          };
+        });
         setPallets(mappedPallets);
+        // Success - reset backoff
+        palletsRateLimitBackoffRef.current = 0;
+        lastPalletsLoadTimeRef.current = now;
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to load pallets:', error);
+      // Handle 429 rate limit errors
+      if (error?.status === 429) {
+        const retryAfter = error?.response?.headers?.get('Retry-After') || '60';
+        palletsRateLimitBackoffRef.current = Math.min(parseInt(retryAfter, 10) * 1000, 60000);
+        console.warn(`Rate limited on pallets endpoint. Backing off for ${retryAfter}s`);
+      }
     } finally {
+      isLoadingPalletsRef.current = false;
       setIsLoading(false);
     }
-  }, [authReady]);
+  }, [authReady, selectedOrderFilter]);
 
   const downloadPalletSheet = useCallback(async (palletId: number, palletNumber: string) => {
     const token = tokens?.accessToken;
@@ -529,77 +644,73 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     }
   }, [selectedPalletIds, displayedPallets, tokens]);
 
-  // Print all pallet sheets for the selected manufacturing order
-  const [isPrintingAllForMO, setIsPrintingAllForMO] = useState(false);
-  
-  const printAllPalletsForMO = useCallback(async () => {
-    const token = tokens?.accessToken;
-    if (!token) {
-      alert('Authentication required to print pallet sheets. Please log in again.');
-      return;
-    }
-
-    if (selectedOrderId === 'all' || displayedPallets.length === 0) {
-      alert('Please select a specific manufacturing order with pallets.');
-      return;
-    }
-
-    try {
-      setIsPrintingAllForMO(true);
-      
-      // Print all pallets for this MO
-      for (const pallet of displayedPallets) {
-        const response = await fetch(`/api/v1/pallets/${pallet.id}/sheet`, {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
-
-        if (!response.ok) {
-          console.error(`Failed to load sheet for pallet ${pallet.palletNumber}`);
-          continue;
-        }
-
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const printWindow = window.open(url, '_blank', 'noopener,noreferrer');
-        if (printWindow) {
-          printWindow.onload = () => {
-            printWindow.focus();
-            printWindow.print();
-          };
-        }
-        
-        // Small delay between opening windows
-        await new Promise(resolve => setTimeout(resolve, 500));
-      }
-      
-      const selectedOrder = orderOptions.find(o => String(o.id) === selectedOrderId);
-      alert(`Opened ${displayedPallets.length} pallet sheet(s) for ${selectedOrder?.orderNumber || 'selected order'}.`);
-    } catch (error: any) {
-      console.error('Failed to print all pallet sheets:', error);
-      alert(error.message || 'Failed to print pallet sheets');
-    } finally {
-      setIsPrintingAllForMO(false);
-    }
-  }, [selectedOrderId, displayedPallets, orderOptions, tokens]);
 
   // Load manufacturing orders for manual pallet creation
-  // Only load ACTIVE manufacturing orders for pallet creation
-  const loadManufacturingOrders = useCallback(async () => {
+  // Load all manufacturing orders (not just ACTIVE) to populate the dropdown
+  const loadManufacturingOrders = useCallback(async (forceRefresh = false) => {
     if (!authReady) {
       setManufacturingOrders([]);
       return;
     }
+
     try {
-      // Use apiClient which handles authentication automatically
-      const result = await apiClient.getManufacturingOrders({ status: 'ACTIVE' });
+      // Clear deduplication cache if forcing refresh or if we had a 429 error
+      if (forceRefresh) {
+        requestDeduplication.clear('manufacturing_orders_pallet_management');
+      }
+
+      // Load all manufacturing orders (not just ACTIVE) to populate the dropdown
+      // Filter out SHIPPED orders in the UI instead
+      const result = await requestDeduplication.execute(
+        'manufacturing_orders_pallet_management',
+        () => apiClient.getManufacturingOrders({}),
+        { ttl: 5000, force: forceRefresh } // 5 second deduplication window
+      );
+      
+      console.log('[loadManufacturingOrders] API response:', {
+        hasResult: !!result,
+        hasData: !!result?.data,
+        dataType: Array.isArray(result?.data) ? 'array' : typeof result?.data,
+        dataLength: Array.isArray(result?.data) ? result.data.length : 'N/A',
+        sampleData: Array.isArray(result?.data) ? result.data.slice(0, 2) : result?.data
+      });
+      
       // Handle response structure: { success: true, data: [...], meta: {...} }
-      const orders = result?.data || [];
-      setManufacturingOrders(Array.isArray(orders) ? orders : []);
-    } catch (error) {
+      // The API might return data directly or wrapped in a data property
+      let orders = [];
+      if (Array.isArray(result)) {
+        orders = result;
+      } else if (result?.data && Array.isArray(result.data)) {
+        orders = result.data;
+      } else if (result?.success && Array.isArray(result.data)) {
+        orders = result.data;
+      }
+      
+      const validOrders = Array.isArray(orders) ? orders.filter((order: any) => order.status !== 'SHIPPED') : [];
+      console.log('[loadManufacturingOrders] Setting manufacturing orders:', {
+        resultType: typeof result,
+        hasData: !!result?.data,
+        isArray: Array.isArray(result),
+        total: orders.length,
+        valid: validOrders.length,
+        sample: validOrders.slice(0, 3).map((o: any) => ({ id: o.id, orderNumber: o.orderNumber, status: o.status }))
+      });
+      setManufacturingOrders(validOrders);
+    } catch (error: any) {
       console.error('Failed to load manufacturing orders:', error);
+      if (error?.status === 429) {
+        // Clear the deduplication cache so we can retry after the rate limit expires
+        requestDeduplication.clear('manufacturing_orders_pallet_management');
+        const retryAfter = error?.response?.headers?.get('Retry-After') || error?.data?.retryAfter || '60';
+        const retrySeconds = parseInt(retryAfter, 10);
+        console.warn(`Rate limited on manufacturing orders endpoint. Backing off for ${retrySeconds}s`);
+        
+        // Auto-retry after the rate limit period (with some buffer)
+        setTimeout(() => {
+          console.log('[loadManufacturingOrders] Auto-retrying after rate limit...');
+          loadManufacturingOrders(true);
+        }, (retrySeconds + 5) * 1000); // Add 5 second buffer
+      }
       setManufacturingOrders([]); // Set empty array on error
     }
   }, [authReady]);
@@ -611,7 +722,19 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     }
     loadPallets();
     loadManufacturingOrders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, authLoading, loadPallets, loadManufacturingOrders]);
+
+  // Reload pallets when filter changes
+  useEffect(() => {
+    if (authReady && !authLoading) {
+      loadPallets();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedOrderFilter]);
+
+  // Note: We don't reload pallets when order changes - filtering happens client-side
+  // This prevents excessive API calls and rate limiting issues
 
   return (
     <div className={`space-y-6 ${className}`}>
@@ -623,6 +746,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
           </div>
         </Card>
       ) : null}
+      
       {/* Statistics Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
         <Card className="p-4">
@@ -671,61 +795,57 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       {/* Action Bar */}
       <Card className="p-4">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <h2 className="text-lg font-semibold text-gray-900">Pallet Management</h2>
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-4">
-            <div className="flex items-center gap-2">
-              <label htmlFor="pallet-mo-filter" className="text-sm font-medium text-gray-700">
-                Manufacturing Order
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center space-x-2">
+              <label className="text-sm font-medium text-gray-700 whitespace-nowrap">
+                Filter by Order:
               </label>
-              <select
-                id="pallet-mo-filter"
-                value={selectedOrderId}
-                onChange={(event) => setSelectedOrderId(event.target.value)}
-                className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="all">All Orders</option>
-                {orderOptions.map((option) => (
-                  <option key={option.id} value={String(option.id)}>
-                    {option.orderNumber}
-                  </option>
-                ))}
-              </select>
-              {selectedOrderId !== 'all' && displayedPallets.length > 0 && (
+              {selectedOrderName ? (
+                <div className="flex items-center space-x-2">
+                  <Button
+                    variant="secondary"
+                    onClick={() => setShowOrderSelectModal(true)}
+                    title={`Current filter: ${selectedOrderName}. Click to change.`}
+                  >
+                    {selectedOrderName}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setSelectedOrderFilter(null)}
+                    title="Clear order filter"
+                  >
+                    <XMarkIcon className="h-4 w-4" />
+                  </Button>
+                </div>
+              ) : (
                 <Button
                   variant="secondary"
-                  size="sm"
-                  title={`Print all ${displayedPallets.length} pallet sheets for this order`}
-                  onClick={printAllPalletsForMO}
-                  disabled={isPrintingAllForMO}
+                  onClick={() => setShowOrderSelectModal(true)}
+                  title="Select an order to filter pallets"
                 >
-                  {isPrintingAllForMO ? (
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-2" />
-                  ) : (
-                    <PrinterIcon className="h-4 w-4 mr-2" />
-                  )}
-                  Print All ({displayedPallets.length})
+                  <MagnifyingGlassIcon className="h-4 w-4 mr-2" />
+                  Select Order
                 </Button>
               )}
             </div>
-            <div className="flex space-x-3">
-              <Button
-                variant="secondary"
-                title="Refresh the pallet list to get the latest data"
-                onClick={loadPallets}
-                disabled={isLoading}
-              >
-                <ArrowPathIcon className="h-4 w-4 mr-2" />
-                {isLoading ? 'Loading...' : 'Refresh'}
-              </Button>
-              <Button
-                variant="secondary"
-                title="Create a new pallet for an existing manufacturing order"
-                onClick={() => setShowCreateModal(true)}
-              >
-                <PlusIcon className="h-4 w-4 mr-2" />
-                Create Pallet
-              </Button>
-            </div>
+            <Button
+              variant="secondary"
+              title="Refresh the pallet list to get the latest data"
+              onClick={() => loadPallets()}
+              disabled={isLoading}
+            >
+              <ArrowPathIcon className="h-4 w-4 mr-2" />
+              {isLoading ? 'Loading...' : 'Refresh'}
+            </Button>
+            <Button
+              variant="secondary"
+              title="Create a new pallet for an existing manufacturing order"
+              onClick={() => setShowCreateModal(true)}
+            >
+              <PlusIcon className="h-4 w-4 mr-2" />
+              Create Pallet
+            </Button>
           </div>
         </div>
       </Card>
@@ -1019,6 +1139,127 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
           }}
         />
       )}
+
+      {/* Order Selection Modal */}
+      <Modal
+        isOpen={showOrderSelectModal}
+        onClose={() => setShowOrderSelectModal(false)}
+        title="Select Manufacturing Order"
+        size="lg"
+      >
+        <div className="space-y-4">
+          {orderOptions.length === 0 ? (
+            <div className="text-center py-8 space-y-4">
+              <p className="text-gray-600">No manufacturing orders available</p>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  // Force refresh by clearing cache and retrying
+                  requestDeduplication.clear('manufacturing_orders_pallet_management');
+                  loadManufacturingOrders(true);
+                }}
+              >
+                <ArrowPathIcon className="h-4 w-4 mr-2" />
+                Reload Orders
+              </Button>
+              <p className="text-xs text-gray-500 mt-2">
+                {manufacturingOrders.length === 0 && pallets.length === 0 
+                  ? 'No orders or pallets found. Make sure you have manufacturing orders in the system.'
+                  : `Found ${manufacturingOrders.length} manufacturing orders and ${pallets.length} pallets.`}
+              </p>
+              <p className="text-xs text-orange-600 mt-2">
+                If you see rate limit errors, wait a moment and try the Reload button again.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="max-h-96 overflow-y-auto border rounded-lg">
+                <table className="min-w-full">
+                  <thead className="bg-gray-50 sticky top-0">
+                    <tr>
+                      <th className="text-left py-3 px-4 font-semibold text-gray-900">Order Number</th>
+                      <th className="text-left py-3 px-4 font-semibold text-gray-900">Created</th>
+                      <th className="text-left py-3 px-4 font-semibold text-gray-900">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {paginatedOrders.map((order) => (
+                      <tr 
+                        key={order.id} 
+                        className={`hover:bg-gray-50 cursor-pointer ${
+                          selectedOrderFilter === order.id ? 'bg-blue-50' : ''
+                        }`}
+                        onClick={() => {
+                          setSelectedOrderFilter(order.id);
+                          setShowOrderSelectModal(false);
+                        }}
+                      >
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-gray-900">{order.orderNumber}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="text-sm text-gray-600">
+                            {new Date(order.createdAt).toLocaleDateString()}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedOrderFilter(order.id);
+                              setShowOrderSelectModal(false);
+                            }}
+                          >
+                            Select
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              
+              {orderOptions.length > orderPageSize && (
+                <div className="flex items-center justify-between px-2 py-3 border-t">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setCurrentOrderPage((prev) => Math.max(1, prev - 1))}
+                    disabled={currentOrderPage === 1}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-sm text-gray-600">
+                    Page {currentOrderPage} of {totalOrderPages}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setCurrentOrderPage((prev) => Math.min(totalOrderPages, prev + 1))}
+                    disabled={currentOrderPage === totalOrderPages}
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
+              
+              <div className="flex justify-end pt-2">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setSelectedOrderFilter(null);
+                    setShowOrderSelectModal(false);
+                  }}
+                >
+                  Clear Filter
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -1035,7 +1276,7 @@ function ManualPalletCreationModal({
   isOpen, 
   onClose, 
   manufacturingOrders, 
-  onPalletCreated 
+  onPalletCreated
 }: ManualPalletCreationModalProps) {
   const [selectedMO, setSelectedMO] = useState<string>('');
   const [capacity, setCapacity] = useState<string>('25');
@@ -1248,5 +1489,3 @@ function ManualPalletCreationModal({
     </Modal>
   );
 }
-
-// Create Manufacturing Order Modal Component

@@ -4,6 +4,7 @@
 import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { authController } from '../controllers/index.js';
+import { authRateLimit } from '../middleware/security.js';
 import userManagementRoutes from './userManagement.js';
 
 const router = express.Router();
@@ -14,7 +15,7 @@ const router = express.Router();
  * @access  Public
  * @body    { username: string, password: string, stationId?: string }
  */
-router.post('/login', authController.login);
+router.post('/login', authRateLimit, authController.login);
 
 /**
  * @route   POST /api/v1/auth/logout

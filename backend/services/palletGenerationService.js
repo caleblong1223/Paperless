@@ -1078,16 +1078,15 @@ export class PalletGenerationService {
         });
       }
       
-      // Fallback to latest open pallet
+      // Fallback to latest open pallet (exclude CLOSED pallets from fallback)
       const fallbackQuery = `
         ${baseSelect}
-        WHERE p.status IN ('OPEN','FULL','CLOSED')
+        WHERE p.status IN ('OPEN','FULL')
         ORDER BY 
           CASE 
             WHEN p.status = 'OPEN' THEN 0
             WHEN p.status = 'FULL' THEN 1
-            WHEN p.status = 'CLOSED' THEN 2
-            ELSE 3
+            ELSE 2
           END,
           p.updated_at DESC
         LIMIT 1
@@ -1483,6 +1482,44 @@ export class PalletGenerationService {
           EXCEPTION WHEN OTHERS THEN NULL;
           END $$;
         `);
+        
+        // If closing the pallet and it's the current active pallet, clear the current pallet configuration
+        if (status === 'CLOSED') {
+          const currentPalletConfig = await client.query(
+            `
+              SELECT config_value_numeric
+              FROM system_configurations
+              WHERE config_key = $1
+                AND is_active = true
+              ORDER BY updated_at DESC
+              LIMIT 1
+            `,
+            [ACTIVE_PALLET_CONFIG_KEY]
+          );
+          
+          if (currentPalletConfig.rows.length > 0) {
+            const currentPalletId = currentPalletConfig.rows[0].config_value_numeric;
+            if (currentPalletId === palletId) {
+              // Clear the current pallet configuration
+              await client.query(
+                `
+                  UPDATE system_configurations
+                  SET is_active = false,
+                      updated_at = CURRENT_TIMESTAMP,
+                      updated_by = $1
+                  WHERE config_key = $2
+                    AND is_active = true
+                `,
+                [updatedBy, ACTIVE_PALLET_CONFIG_KEY]
+              );
+              
+              this.logger.info('Cleared current pallet configuration after closing', {
+                palletId,
+                palletNumber: updateResult.rows[0].pallet_number
+              });
+            }
+          }
+        }
         
         await client.query('COMMIT');
         

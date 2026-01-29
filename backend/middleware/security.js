@@ -86,9 +86,14 @@ export const manufacturingRateLimit = rateLimit({
     return `ip-${ipKeyGenerator(req)}`;
   },
 
-  // Skip rate limiting for health checks
+  // Skip rate limiting for health checks and auth endpoints (they have their own rate limiting)
   skip: (req) => {
-    return req.path === '/health' || req.path === '/status' || req.path === '/ready';
+    return req.path === '/health' || 
+           req.path === '/status' || 
+           req.path === '/ready' ||
+           req.path === '/api/v1/auth/login' ||
+           req.path === '/api/v1/auth/logout' ||
+           req.path === '/api/v1/auth/refresh';
   }
 });
 

@@ -91,7 +91,7 @@ class BarcodeGenerationService {
         throw new ValidationError('Invalid panel type for barcode generation', {
           field: 'panel_type',
           value: mo.panel_type,
-          allowedValues: ['TYPE_36', 'TYPE_40', 'TYPE_60', 'TYPE_72', 'TYPE_144', '220M6', '220W', '220WT'],
+          allowedValues: ['TYPE_36', 'TYPE_40', 'TYPE_60', 'TYPE_72', 'TYPE_144', '200W', '200WT', '220M6', '220W', '220WT', '330W', '330WT', '450W', '450WT'],
           moId: moId,
           orderNumber: mo.order_number
         });
@@ -751,10 +751,28 @@ class BarcodeGenerationService {
       return '72M';
     }
     
+    // Handle 200W and 200WT panel types - use 36 cells
+    if (panelType === '200W' || panelType === '200WT' || 
+        (panelType.includes('200W') && !panelType.includes('200M6'))) {
+      return '36';
+    }
+    
     // Handle 220W and 220WT panel types - use 40 cells with NO modifier
     if (panelType === '220W' || panelType === '220WT' || 
         (panelType.includes('220W') && !panelType.includes('220M6'))) {
       return '40';
+    }
+    
+    // Handle 330W and 330WT panel types - use 60 cells (330W panels have 60 cells)
+    if (panelType === '330W' || panelType === '330WT' || 
+        (panelType.includes('330W') && !panelType.includes('330M6'))) {
+      return '60';
+    }
+    
+    // Handle 450W and 450WT panel types - use 144 cells (450W panels have 144 cells)
+    if (panelType === '450W' || panelType === '450WT' || 
+        (panelType.includes('450W') && !panelType.includes('450M6'))) {
+      return '144';
     }
     
     const codes = {

@@ -370,16 +370,26 @@ class ManufacturingOrderService {
    */
   async updateManufacturingOrder(moId, updateData) {
     try {
-      const allowedFields = ['status', 'target_quantity', 'notes', 'completed_quantity', 'failed_quantity', 'customer_id'];
+      const allowedFields = ['status', 'target_quantity', 'notes', 'completed_quantity', 'failed_quantity', 'customer_id', 'order_number', 'panel_type', 'frame_type', 'backsheet_type', 'default_template_id'];
       const updates = [];
       const values = [];
       let paramCount = 1;
+
+      logger.info('Updating manufacturing order', { 
+        moId, 
+        receivedFields: Object.keys(updateData),
+        receivedValues: updateData,
+        allowedFields 
+      });
 
       for (const [key, value] of Object.entries(updateData)) {
         if (allowedFields.includes(key)) {
           updates.push(`${key} = $${paramCount}`);
           values.push(value);
           paramCount++;
+          logger.debug(`Adding field to update: ${key} = ${value}`);
+        } else {
+          logger.debug(`Skipping field not in allowedFields: ${key}`);
         }
       }
 
@@ -397,14 +407,21 @@ class ManufacturingOrderService {
         RETURNING *
       `;
 
+      logger.debug('Executing update query', { query, values: values.slice(0, -1) }); // Don't log the ID
       const result = await databaseManager.query(query, values);
 
       if (result.rows.length === 0) {
         throw new MOServiceError('Manufacturing order not found', 'NOT_FOUND');
       }
 
-      logger.info('Manufacturing order updated', { moId, updates: Object.keys(updateData) });
-      return result.rows[0];
+      const updatedMO = result.rows[0];
+      logger.info('Manufacturing order updated successfully', { 
+        moId, 
+        updatedFields: updates.filter(u => !u.includes('updated_at')),
+        newStatus: updatedMO.status,
+        returnedData: updatedMO
+      });
+      return updatedMO;
 
     } catch (error) {
       logger.error('Error updating manufacturing order', { error: error.message, moId, updateData });
@@ -413,9 +430,12 @@ class ManufacturingOrderService {
   }
 
   /**
-   * Delete manufacturing order (soft delete - set status to CANCELLED)
+   * Delete manufacturing order
+   * - If status is not CANCELLED: performs soft delete (sets status to CANCELLED)
+   * - If status is CANCELLED and no barcodes exist: performs hard delete (removes from database)
+   * - If status is CANCELLED but barcodes exist: throws error
    * @param {number} moId - Manufacturing order ID
-   * @returns {Promise<Object>} Cancelled manufacturing order
+   * @returns {Promise<Object>} Cancelled or deleted manufacturing order
    */
   async deleteManufacturingOrder(moId) {
     try {
@@ -429,12 +449,66 @@ class ManufacturingOrderService {
 
       const existingMO = checkResult.rows[0];
 
-      // Check if already cancelled
+      // If already cancelled, perform hard delete and release barcodes for reuse
       if (existingMO.status === 'CANCELLED') {
-        throw new MOServiceError('Manufacturing order is already cancelled', 'ALREADY_CANCELLED');
+        // Get count of barcodes for logging
+        const barcodeCheckQuery = `
+          SELECT COUNT(*) as barcode_count,
+                 COUNT(*) FILTER (WHERE status = 'GENERATED' AND panel_id IS NULL) as available_count
+          FROM mo_barcodes 
+          WHERE mo_id = $1 AND deleted_at IS NULL
+        `;
+        const barcodeResult = await databaseManager.query(barcodeCheckQuery, [moId]);
+        const barcodeCount = parseInt(barcodeResult.rows[0].barcode_count, 10);
+        const availableCount = parseInt(barcodeResult.rows[0].available_count, 10);
+
+        // Reset unscanned barcodes (GENERATED status, no panel_id) to make them available for reuse
+        // These are barcodes that were generated but never scanned/used
+        if (availableCount > 0) {
+          const releaseBarcodesQuery = `
+            UPDATE mo_barcodes
+            SET mo_id = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE mo_id = $1 
+              AND deleted_at IS NULL
+              AND status = 'GENERATED'
+              AND panel_id IS NULL
+          `;
+          await databaseManager.query(releaseBarcodesQuery, [moId]);
+          logger.info('Released barcodes for reuse', { 
+            moId, 
+            releasedCount: availableCount 
+          });
+        }
+
+        // Delete the manufacturing order
+        // The foreign key constraint will automatically set mo_id to NULL for remaining barcodes
+        // (those that have been scanned and have panel_id)
+        const deleteQuery = 'DELETE FROM manufacturing_orders WHERE id = $1 RETURNING *';
+        const deleteResult = await databaseManager.query(deleteQuery, [moId]);
+
+        if (deleteResult.rows.length === 0) {
+          throw new MOServiceError('Failed to delete manufacturing order', 'DELETE_ERROR');
+        }
+
+        logger.info('Manufacturing order permanently deleted (hard delete)', { 
+          moId, 
+          order_number: existingMO.order_number,
+          totalBarcodes: barcodeCount,
+          releasedBarcodes: availableCount,
+          scannedBarcodes: barcodeCount - availableCount
+        });
+        
+        return { 
+          ...deleteResult.rows[0],
+          deleted: true,
+          message: barcodeCount > 0 
+            ? `Manufacturing order permanently deleted. ${availableCount} unused barcode(s) released for reuse. ${barcodeCount - availableCount} scanned barcode(s) preserved.`
+            : 'Manufacturing order permanently deleted'
+        };
       }
 
-      // Soft delete by setting status to CANCELLED
+      // Not cancelled yet, perform soft delete by setting status to CANCELLED
       const updateQuery = `
         UPDATE manufacturing_orders 
         SET status = 'CANCELLED', 
@@ -451,11 +525,18 @@ class ManufacturingOrderService {
         previous_status: existingMO.status 
       });
       
-      return result.rows[0];
+      return {
+        ...result.rows[0],
+        deleted: false,
+        message: 'Manufacturing order cancelled. You can permanently delete it once no barcodes have been created.'
+      };
 
     } catch (error) {
-      logger.error('Error cancelling manufacturing order', { error: error.message, moId });
-      throw new MOServiceError('Failed to cancel manufacturing order', 'CANCEL_ERROR', error.message);
+      if (error instanceof MOServiceError) {
+        throw error;
+      }
+      logger.error('Error deleting manufacturing order', { error: error.message, moId });
+      throw new MOServiceError('Failed to delete manufacturing order', 'DELETE_ERROR', error.message);
     }
   }
 

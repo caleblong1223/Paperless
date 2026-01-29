@@ -15,9 +15,13 @@ const statusDotColors = {
   offline: 'bg-gray-500',
   error: 'bg-red-500',
   // Pallet statuses
-  OPEN: 'bg-yellow-500',
-  COMPLETE: 'bg-green-500',
-  PROCESSING: 'bg-blue-500',
+  OPEN: 'bg-red-500',         // Red = Open/needs attention
+  ACTIVE: 'bg-blue-500',     // Blue = Actively receiving panels
+  FULL: 'bg-green-500',       // Green = At capacity, ready
+  CLOSED: 'bg-gray-600',      // Dark gray = Completed and sealed
+  SHIPPED: 'bg-purple-500',  // Purple = Shipped to customer
+  COMPLETE: 'bg-green-500',   // Legacy support
+  PROCESSING: 'bg-blue-500',  // Legacy support
   // Generic statuses
   success: 'bg-green-500',
   warning: 'bg-yellow-500',
@@ -37,6 +41,10 @@ const statusLabels = {
   error: 'Error',
   // Pallet statuses
   OPEN: 'Open',
+  ACTIVE: 'Active',
+  FULL: 'Full',
+  CLOSED: 'Closed',
+  SHIPPED: 'Shipped',
   COMPLETE: 'Complete',
   PROCESSING: 'Processing',
   // Generic statuses
@@ -80,7 +88,7 @@ export function StatusIndicator({
 }: StatusIndicatorProps & { children?: React.ReactNode }) {
   const dotColorClass = statusDotColors[status] || 'bg-gray-400';
   const dotSizeClass = dotSizeClasses[size] || dotSizeClasses.md;
-  const isProcessingLike = status === 'busy' || status === 'maintenance' || status === 'PROCESSING';
+  const isProcessingLike = status === 'busy' || status === 'maintenance' || status === 'PROCESSING' || status === 'ACTIVE';
   const animationClass = isProcessingLike ? 'animate-pulse' : '';
 
   // Text to show in labels/pills
@@ -89,10 +97,11 @@ export function StatusIndicator({
 
   // Pill color based on high-level status
   const pillColorKey =
-    status === 'success' ? 'success'
-    : status === 'warning' ? 'warning'
+    status === 'success' || status === 'COMPLETE' || status === 'ACTIVE' ? 'success'
+    : status === 'warning' || status === 'FULL' ? 'warning'
     : status === 'error' || status === 'danger' ? 'error'
-    : status === 'info' ? 'info'
+    : status === 'info' || status === 'OPEN' || status === 'PROCESSING' ? 'info'
+    : status === 'CLOSED' || status === 'SHIPPED' ? 'default'
     : 'default';
 
   const pillColorClass = pillColorClasses[pillColorKey];

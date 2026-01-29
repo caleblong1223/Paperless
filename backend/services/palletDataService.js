@@ -674,7 +674,7 @@ export class PalletDataService {
       // Get total count for pagination
       const countQuery = query.replace(/SELECT.*FROM/, 'SELECT COUNT(*) as total FROM');
       const countResult = await db.query(countQuery, params);
-      const total = parseInt(countResult.rows[0].total);
+      const total = parseInt(countResult.rows[0]?.total || 0);
 
       // Apply pagination
       paramCount++;

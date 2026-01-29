@@ -3,7 +3,7 @@
  * Comprehensive analytics and monitoring for rework operations
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ChartBarIcon,
   ClockIcon,
@@ -60,15 +60,41 @@ export default function ReworkDashboard() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Track loading state and rate limiting
+  const isLoadingRef = useRef(false);
+  const lastLoadTimeRef = useRef(0);
+  const rateLimitBackoffRef = useRef(0);
+
   // Load dashboard data
-  const loadDashboardData = async () => {
+  const loadDashboardData = useCallback(async () => {
+    // Prevent concurrent calls
+    if (isLoadingRef.current) {
+      console.log('[loadDashboardData] Already loading, skipping duplicate call');
+      return;
+    }
+
+    // Rate limiting: don't load more than once per 5 seconds
+    const now = Date.now();
+    const timeSinceLastLoad = now - lastLoadTimeRef.current;
+    const minInterval = 5000 + rateLimitBackoffRef.current; // 5 seconds + backoff
+
+    if (timeSinceLastLoad < minInterval) {
+      console.log(`[loadDashboardData] Rate limiting: ${minInterval - timeSinceLastLoad}ms remaining`);
+      return;
+    }
+
     try {
+      isLoadingRef.current = true;
       setIsLoading(true);
       setError(null);
 
       const token = localStorage.getItem('auth_tokens');
       const parsedTokens = token ? JSON.parse(token) : null;
       const accessToken = parsedTokens?.accessToken;
+
+      if (!accessToken) {
+        throw new Error('No access token available. Please log in again.');
+      }
 
       // Load statistics
       const statsResponse = await fetch('/api/v1/rework/stats', {
@@ -81,6 +107,10 @@ export default function ReworkDashboard() {
       if (statsResponse.ok) {
         const statsData = await statsResponse.json();
         setStats(statsData.data);
+      } else if (statsResponse.status === 429) {
+        const retryAfter = parseInt(statsResponse.headers.get('Retry-After') || '60', 10);
+        rateLimitBackoffRef.current = Math.min(retryAfter * 1000, 60000);
+        console.warn(`Rate limited on stats endpoint. Backing off for ${retryAfter}s`);
       }
 
       // Load current queue (admin dashboard - only panels waiting for review, not marked for rework)
@@ -94,26 +124,52 @@ export default function ReworkDashboard() {
       if (queueResponse.ok) {
         const queueData = await queueResponse.json();
         setQueue(queueData.data || []);
+        // Success - reset backoff
+        rateLimitBackoffRef.current = 0;
+        lastLoadTimeRef.current = now;
+      } else if (queueResponse.status === 429) {
+        const retryAfter = parseInt(queueResponse.headers.get('Retry-After') || '60', 10);
+        rateLimitBackoffRef.current = Math.min(retryAfter * 1000, 60000);
+        console.warn(`Rate limited on queue endpoint. Backing off for ${retryAfter}s`);
       }
 
     } catch (err: any) {
       console.error('Error loading dashboard:', err);
-      setError(err.message);
+      // Don't show error for rate limiting
+      if (err.message && !err.message.includes('Rate limit')) {
+        setError(err.message);
+      }
     } finally {
+      isLoadingRef.current = false;
       setIsLoading(false);
     }
-  };
+  }, []);
 
   // SSE Integration for real-time updates
+  // Use snapshot to update queue instead of calling loadDashboardData on every event
+  // This reduces API calls and prevents rate limiting
   const { isConnected } = useReworkEvents({
-    onReworkQueued: () => loadDashboardData(),
-    onReworkAssigned: () => loadDashboardData(),
-    onReworkCompleted: () => loadDashboardData(),
-    onReworkReEntered: () => loadDashboardData(),
-    onReworkQuarantined: () => loadDashboardData(),
+    onReworkQueued: () => {
+      // Debounce: wait 2 seconds before refreshing to batch multiple events
+      setTimeout(() => loadDashboardData(), 2000);
+    },
+    onReworkAssigned: () => {
+      setTimeout(() => loadDashboardData(), 2000);
+    },
+    onReworkCompleted: () => {
+      setTimeout(() => loadDashboardData(), 2000);
+    },
+    onReworkReEntered: () => {
+      setTimeout(() => loadDashboardData(), 2000);
+    },
+    onReworkQuarantined: () => {
+      setTimeout(() => loadDashboardData(), 2000);
+    },
     onSnapshot: (data) => {
-      if (data.queue) {
+      // Use snapshot data directly to avoid API call
+      if (data.queue && Array.isArray(data.queue)) {
         setQueue(data.queue);
+        lastLoadTimeRef.current = Date.now(); // Update last load time
       }
     },
     enabled: true

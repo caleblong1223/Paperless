@@ -538,9 +538,12 @@ export class StationWorkflowService {
   /**
    * Get station queue status
    */
-  async getStationQueue(stationId: number): Promise<any> {
+  async getStationQueue(stationId: number, line?: 'LINE_1' | 'LINE_2'): Promise<any> {
     try {
-      return await this.request<any>(`${this.baseUrl}/api/v1/stations/${stationId}/queue`, {
+      const url = line 
+        ? `${this.baseUrl}/api/v1/stations/${stationId}/queue?line=${line}`
+        : `${this.baseUrl}/api/v1/stations/${stationId}/queue`;
+      return await this.request<any>(url, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
       });
@@ -836,7 +839,20 @@ export class StationWorkflowService {
     onHeartbeat?: (data: any) => void,
     onError?: (err: any) => void
   }) {
-    const url = `${this.baseUrl}/api/v1/performance-monitoring/events`;
+    // Get token from localStorage for SSE (EventSource doesn't support custom headers)
+    const token = localStorage.getItem('auth_tokens');
+    const parsedTokens = token ? JSON.parse(token) : null;
+    const accessToken = parsedTokens?.accessToken;
+    
+    if (!accessToken) {
+      console.warn('[StationWorkflowService] No access token available for SSE connection');
+      handlers.onError?.(new Error('No access token available'));
+      return () => {}; // Return no-op unsubscribe function
+    }
+    
+    // Include token as query parameter for SSE authentication
+    // Use stations/events endpoint (not performance-monitoring/events) for station workflow events
+    const url = `${this.baseUrl}/api/v1/stations/events?token=${encodeURIComponent(accessToken)}`;
     const es = new EventSource(url);
 
     const mapHandler = (eventName: string, handler?: (data: any) => void) => {

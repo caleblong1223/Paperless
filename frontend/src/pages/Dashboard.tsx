@@ -39,6 +39,7 @@ export default function Dashboard() {
   
   const [stationStats, setStationStats] = useState<StationDailyStats[]>([])
   const [isLoadingStats, setIsLoadingStats] = useState(false)
+  const [selectedLine, setSelectedLine] = useState<'LINE_1' | 'LINE_2' | 'ALL'>('ALL')
   const [isExporting, setIsExporting] = useState<string | null>(null)
   const [scannedBarcode, setScannedBarcode] = useState<string | null>(null)
   const [showPanelHistory, setShowPanelHistory] = useState(false)
@@ -223,7 +224,40 @@ export default function Dashboard() {
         
         {expandedSections.stationStatus && (
           <div className="collapsible-content space-y-3">
-            <div className="flex justify-end mb-2">
+            <div className="flex justify-between items-center mb-2">
+              {/* Line Filter */}
+              <div className="flex rounded-lg border border-gray-300 overflow-hidden">
+                <button
+                  onClick={() => setSelectedLine('ALL')}
+                  className={`px-3 py-1 text-xs font-medium transition-colors ${
+                    selectedLine === 'ALL'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-white text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  All Lines
+                </button>
+                <button
+                  onClick={() => setSelectedLine('LINE_1')}
+                  className={`px-3 py-1 text-xs font-medium transition-colors ${
+                    selectedLine === 'LINE_1'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-white text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  Line 1
+                </button>
+                <button
+                  onClick={() => setSelectedLine('LINE_2')}
+                  className={`px-3 py-1 text-xs font-medium transition-colors ${
+                    selectedLine === 'LINE_2'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-white text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  Line 2
+                </button>
+              </div>
               <button
                 onClick={loadStationStats}
                 disabled={isLoadingStats}
@@ -238,24 +272,26 @@ export default function Dashboard() {
                 {isLoadingStats ? 'Loading...' : 'No station data available'}
               </div>
             ) : (
-              stationStats.map(station => (
-                <div key={station.id} className="flex justify-between items-center py-1 border-b border-gray-100 last:border-0">
-                  <span className="text-gray-600">
-                    {station.stationName || `Station ${station.stationNumber}`}
-                  </span>
-                  <div className="flex items-center space-x-3 text-sm">
-                    <span className="text-green-600 font-medium" title="Passed today">
-                      ✓ {station.passedToday}
+              stationStats
+                .filter(station => selectedLine === 'ALL' || station.line === selectedLine)
+                .map(station => (
+                  <div key={station.id} className="flex justify-between items-center py-1 border-b border-gray-100 last:border-0">
+                    <span className="text-gray-600">
+                      {station.stationName || `Station ${station.stationNumber}`}
                     </span>
-                    <span className="text-red-600 font-medium" title="Failed today">
-                      ✗ {station.failedToday}
-                    </span>
-                    <span className="text-gray-500 font-semibold" title="Total panels today">
-                      {station.totalToday} panels
-                    </span>
+                    <div className="flex items-center space-x-3 text-sm">
+                      <span className="text-green-600 font-medium" title="Passed today">
+                        ✓ {station.passedToday}
+                      </span>
+                      <span className="text-red-600 font-medium" title="Failed today">
+                        ✗ {station.failedToday}
+                      </span>
+                      <span className="text-gray-500 font-semibold" title="Total panels today">
+                        {station.totalToday} panels
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ))
+                ))
             )}
           </div>
         )}

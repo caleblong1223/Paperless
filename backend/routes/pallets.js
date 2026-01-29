@@ -120,7 +120,7 @@ router.delete('/:id/panels/:panelId', asyncHandler(palletController.removePanelF
  * @desc    Update pallet status
  * @access  Private (Inspector/Supervisor roles)
  */
-router.put('/:id/status', asyncHandler(palletController.updatePalletStatusById));
+router.put('/:id/status', asyncHandler(palletController.updatePalletStatus));
 
 /**
  * @route   DELETE /api/v1/pallets/:id

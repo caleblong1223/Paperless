@@ -114,6 +114,14 @@ class ApiClient {
     }
 
     try {
+      // Update last activity timestamp on any API request
+      const now = new Date();
+      try {
+        localStorage.setItem('auth_last_activity', now.toISOString());
+      } catch (e) {
+        // Ignore localStorage errors
+      }
+      
       const response = await fetch(url, config);
       
       let data: any = null;
@@ -159,15 +167,26 @@ class ApiClient {
           response: response
         } as ApiError;
         
-        console.error('[ApiClient] Request failed', {
-          endpoint,
-          status: apiError.status,
-          statusText: apiError.statusText,
-          errorData: data,
-          pathname: window.location.pathname,
-          hadToken: !!this.authToken,
-          hadAuthHeader: !!config.headers?.['Authorization']
-        });
+        // For 429 errors, use warn instead of error to reduce noise
+        // The calling code will handle the rate limiting message
+        if (apiError.status === 429) {
+          // Only log 429 errors at debug level to reduce console noise
+          // The actual rate limiting message is handled by the calling code
+          console.debug('[ApiClient] Rate limited', {
+            endpoint,
+            retryAfter: response.headers.get('Retry-After')
+          });
+        } else {
+          console.error('[ApiClient] Request failed', {
+            endpoint,
+            status: apiError.status,
+            statusText: apiError.statusText,
+            errorData: data,
+            pathname: window.location.pathname,
+            hadToken: !!this.authToken,
+            hadAuthHeader: !!config.headers?.['Authorization']
+          });
+        }
         
         // Only handle 401 if we're not already on a login page
         // Check for valid 12-hour local auth cache ONLY when OFFLINE

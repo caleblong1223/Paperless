@@ -14,7 +14,19 @@ const router = express.Router();
 const complianceService = new ComplianceService();
 const enterpriseLogger = new EnterpriseLoggingService({ fileLog: false, consoleLog: true });
 const structuredLogger = new StructuredLoggingService(enterpriseLogger);
-const complianceValidationService = new ComplianceValidationService(enterpriseLogger);
+// Disable automatic periodic validation - it's just a simulation/demo
+// Enable only when needed via API endpoints
+const complianceValidationService = new ComplianceValidationService({
+  validation: {
+    strictMode: false,
+    enforcement: false,
+    autoRemediation: false,
+    validationInterval: 0 // Disable periodic validation
+  },
+  isa99: { enabled: false },
+  nist: { enabled: false },
+  gdpr: { enabled: false }
+});
 const monitoringService = new ComplianceMonitoringService(complianceService, enterpriseLogger, structuredLogger);
 
 /**

@@ -89,19 +89,24 @@ export class ComplianceValidationService {
 	 * Start validation service
 	 */
 	startValidationService() {
-		// Start periodic validation
-		setInterval(() => {
-			this.performPeriodicValidation();
-		}, this.config.validation.validationInterval);
+		// Only start periodic validation if interval is set and > 0
+		if (this.config.validation.validationInterval > 0) {
+			// Start periodic validation
+			setInterval(() => {
+				this.performPeriodicValidation();
+			}, this.config.validation.validationInterval);
+			
+			console.log(`✅ Compliance validation service started (interval: ${this.config.validation.validationInterval}ms)`);
+		} else {
+			console.log('ℹ️  Compliance validation service initialized (periodic validation disabled)');
+		}
 		
-		// Start remediation processing
+		// Start remediation processing only if auto-remediation is enabled
 		if (this.config.validation.autoRemediation) {
 			setInterval(() => {
 				this.processRemediationQueue();
 			}, 30 * 1000); // Every 30 seconds
 		}
-		
-		console.log('✅ Compliance validation service started');
 	}
 
 	/**

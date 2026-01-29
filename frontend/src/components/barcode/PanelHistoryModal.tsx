@@ -594,12 +594,7 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose, stationId 
               })() : (
                 <div className="text-sm text-gray-500">
                   No EL test data found yet for this panel.
-                  {process.env.NODE_ENV === 'development' && (
-                    <div className="text-xs text-gray-400 mt-1">
-                      Debug: elHistory.length = {elHistory.length}, hasElHistory = {hasElHistory ? 'true' : 'false'}
-                  </div>
-                )}
-              </div>
+                </div>
               )}
             </div>
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { 
   ClipboardDocumentCheckIcon, 
   CheckCircleIcon, 
@@ -10,6 +10,8 @@ import {
 } from '@heroicons/react/24/outline'
 import Button from '../components/ui/Button'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
+import PanelHistoryModal from '../components/barcode/PanelHistoryModal'
+import { requestDeduplication } from '../utils/requestDeduplication'
 
 interface Inspection {
   id: number
@@ -45,6 +47,9 @@ export default function Inspections() {
   const [filterStartDate, setFilterStartDate] = useState('')
   const [filterEndDate, setFilterEndDate] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
+  const [selectedBarcode, setSelectedBarcode] = useState<string | null>(null)
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false)
+  const loadTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   const getAuthToken = () => {
     const token = localStorage.getItem('auth_tokens')
@@ -67,12 +72,34 @@ export default function Inspections() {
       params.set('limit', String(PAGE_SIZE))
       params.set('offset', String((page - 1) * PAGE_SIZE))
       
-      const response = await fetch(`/api/v1/inspections?${params.toString()}`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
+      const queryString = params.toString()
+      const cacheKey = `inspections_${queryString}_${page}`
+      
+      const response = await requestDeduplication.execute(
+        cacheKey,
+        async () => {
+          const res = await fetch(`/api/v1/inspections?${queryString}`, {
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+              'Content-Type': 'application/json'
+            }
+          })
+          
+          // Handle 429 errors - throw with status for deduplication to handle
+          if (res.status === 429) {
+            const retryAfter = parseInt(res.headers.get('Retry-After') || '60', 10)
+            const error: any = new Error(`Rate limited: ${retryAfter}s`)
+            error.status = 429
+            throw error
+          }
+          
+          return res
+        },
+        { 
+          ttl: 10000, // 10 second deduplication window (increased to prevent rate limits)
+          endpointPattern: 'inspections' // Use endpoint pattern for global rate limiting
         }
-      })
+      )
       
       if (response.ok) {
         const data = await response.json()
@@ -108,9 +135,24 @@ export default function Inspections() {
             failed
           })
         }
+      } else if (response.status === 429) {
+        // Rate limited - deduplication will handle retry logic
+        // Silently handle to avoid console noise during HMR
+        const retryAfter = response.headers.get('Retry-After') || '60'
+        console.warn(`[Inspections] Rate limited. Retry after ${retryAfter}s`)
+        return // Exit early, don't set error state for 429s
       }
-    } catch (error) {
-      console.error('Failed to load inspections:', error)
+    } catch (error: any) {
+      // Check if this is a 429 error
+      const is429 = error?.message?.includes('Rate limited') || error?.status === 429
+      if (is429) {
+        // Silently handle 429 errors - endpoint rate limiting is working correctly
+        // The endpoint rate limit check prevents new requests, so we don't need to show errors
+        console.debug(`[Inspections] Rate limited (handled by endpoint rate limiting): ${error.message}`)
+      } else {
+        console.error('Failed to load inspections:', error)
+        setError(error.message || 'Failed to load inspections')
+      }
     } finally {
       setIsLoading(false)
     }
@@ -133,7 +175,20 @@ export default function Inspections() {
   }, [filterStartDate, filterEndDate])
 
   useEffect(() => {
-    loadInspections(currentPage)
+    // Debounce loadInspections to prevent rapid successive calls during HMR/re-renders
+    if (loadTimeoutRef.current) {
+      clearTimeout(loadTimeoutRef.current)
+    }
+    
+    loadTimeoutRef.current = setTimeout(() => {
+      loadInspections(currentPage)
+    }, 150) // 150ms debounce - allows rapid filter changes to batch
+    
+    return () => {
+      if (loadTimeoutRef.current) {
+        clearTimeout(loadTimeoutRef.current)
+      }
+    }
   }, [loadInspections, currentPage])
 
   // Reset to page 1 when filters change
@@ -344,7 +399,18 @@ export default function Inspections() {
                     <tbody className="bg-white divide-y divide-gray-200">
                       {inspections.map((inspection) => (
                         <tr key={inspection.id} className="hover:bg-gray-50">
-                          <td className="px-4 py-3 text-sm font-mono text-gray-900 whitespace-nowrap">{inspection.barcode}</td>
+                          <td className="px-4 py-3 text-sm whitespace-nowrap">
+                            <button
+                              onClick={() => {
+                                setSelectedBarcode(inspection.barcode)
+                                setIsHistoryModalOpen(true)
+                              }}
+                              className="font-mono font-medium text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
+                              title="Click to view panel history"
+                            >
+                              {inspection.barcode}
+                            </button>
+                          </td>
                           <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{inspection.moNumber}</td>
                           <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{inspection.stationName}</td>
                           <td className="px-4 py-3 text-sm whitespace-nowrap">
@@ -453,6 +519,18 @@ export default function Inspections() {
           </>
         )}
       </div>
+
+      {/* Panel History Modal */}
+      {selectedBarcode && (
+        <PanelHistoryModal
+          isOpen={isHistoryModalOpen}
+          barcode={selectedBarcode}
+          onClose={() => {
+            setIsHistoryModalOpen(false)
+            setSelectedBarcode(null)
+          }}
+        />
+      )}
     </div>
   )
 }

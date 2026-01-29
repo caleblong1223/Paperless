@@ -37,8 +37,8 @@ export const BARCODE_CONFIG = {
   
   // Line assignment rules
   LINE_ASSIGNMENTS: {
-    LINE_1: ['200W', '220W', '220M6', '330W'],
-    LINE_2: ['450W']
+    LINE_1: ['200W', '220W', '220M6', '330W', '36', '40', '60', '72'],
+    LINE_2: ['450W', '144']
   },
 
   // Additional properties for barcode generator compatibility

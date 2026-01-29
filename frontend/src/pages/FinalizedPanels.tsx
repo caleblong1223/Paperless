@@ -13,6 +13,7 @@ import {
 import { Card } from '../components/ui/Card';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 import { useAuth } from '../contexts/AuthContext';
+import { requestDeduplication } from '../utils/requestDeduplication';
 
 interface FinalizedPanel {
   panel_id: string;
@@ -63,14 +64,41 @@ export default function FinalizedPanels() {
       }
 
       const decisionParam = filter === 'all' ? '' : `&decision=${filter}`;
-      const response = await fetch(`/api/v1/rework/finalized-panels?limit=${pagination.limit}&offset=${pagination.offset}${decisionParam}`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      const queryString = `limit=${pagination.limit}&offset=${pagination.offset}${decisionParam}`;
+      const cacheKey = `finalized_panels_${filter}_${pagination.limit}_${pagination.offset}`;
+      
+      const response = await requestDeduplication.execute(
+        cacheKey,
+        async () => {
+          const res = await fetch(`/api/v1/rework/finalized-panels?${queryString}`, {
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+              'Content-Type': 'application/json'
+            }
+          });
+          
+          // Handle 429 errors
+          if (res.status === 429) {
+            const retryAfter = parseInt(res.headers.get('Retry-After') || '60', 10);
+            const error: any = new Error(`Rate limited: ${retryAfter}s`);
+            error.status = 429;
+            throw error;
+          }
+          
+          return res;
+        },
+        { ttl: 2000 } // 2 second deduplication window
+      );
 
       if (!response.ok) {
+        // Handle 429 rate limit errors silently
+        if (response.status === 429) {
+          const retryAfter = parseInt(response.headers.get('Retry-After') || '60', 10);
+          console.warn(`Rate limited on finalized-panels endpoint. Backing off for ${retryAfter}s`);
+          // Don't throw error for rate limits - just return early
+          return;
+        }
+        
         // Try to parse error response
         let errorMessage = 'Failed to load Decided Non-Spec Panels';
         try {
@@ -102,8 +130,13 @@ export default function FinalizedPanels() {
       setPagination(data.pagination || pagination);
 
     } catch (err: any) {
-      console.error('Error loading Decided Non-Spec Panels:', err);
-      setError(err.message || 'Failed to load Decided Non-Spec Panels');
+      // Check if this is a 429 error
+      const is429 = err?.message?.includes('Rate limited') || err?.status === 429;
+      if (!is429) {
+        console.error('Error loading Decided Non-Spec Panels:', err);
+        setError(err.message || 'Failed to load Decided Non-Spec Panels');
+      }
+      // Silently handle 429 errors - they're already logged in the request function
     } finally {
       setIsLoading(false);
     }
@@ -111,6 +144,7 @@ export default function FinalizedPanels() {
 
   useEffect(() => {
     loadPanels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
 
   const getDecisionBadge = (decision: 'F' | 'B') => {

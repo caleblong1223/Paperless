@@ -39,6 +39,9 @@ interface ManufacturingOrder {
   status: string
   createdAt: string
   updatedAt: string
+  frameType?: string
+  backsheetType?: string
+  defaultTemplateId?: number | string
 }
 
 interface MOStatistics {
@@ -114,6 +117,8 @@ export default function ManufacturingOrders() {
   const [isLoadingFailedPanels, setIsLoadingFailedPanels] = useState(false)
   const filterStatusRef = useRef<string>('all')
   const isLoadingRef = useRef<boolean>(false)
+  const hasLoadedRef = useRef<boolean>(false)
+  const isLoadingCustomersRef = useRef<boolean>(false)
 
   // Keep filterStatusRef in sync
   useEffect(() => {
@@ -162,7 +167,10 @@ export default function ManufacturingOrders() {
           customerPO: order.customer_po,
           status: order.status,
           createdAt: order.created_at,
-          updatedAt: order.updated_at
+          updatedAt: order.updated_at,
+          frameType: order.frame_type,
+          backsheetType: order.backsheet_type,
+          defaultTemplateId: order.default_template_id
         }))
         
           console.log('🔄 [loadOrders] Updating state with', ordersData.length, 'orders')
@@ -204,7 +212,12 @@ export default function ManufacturingOrders() {
 
   // Load customers
   const loadCustomers = useCallback(async () => {
+    // Prevent concurrent loads
+    if (isLoadingCustomersRef.current) {
+      return
+    }
     try {
+      isLoadingCustomersRef.current = true
       setIsLoadingCustomers(true)
       const token = getAccessToken()
       const response = await fetch('/api/v1/customers', {
@@ -222,9 +235,21 @@ export default function ManufacturingOrders() {
       if (data.success) {
         setCustomers(data.data)
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to load customers:', error)
+      // Handle rate limiting - don't clear the flag immediately so we don't retry too quickly
+      if (error?.status === 429) {
+        const retryAfter = error?.response?.headers?.get('Retry-After') || '60'
+        const retrySeconds = parseInt(retryAfter, 10) || 60
+        console.warn(`Rate limited on customers endpoint. Will retry after ${retrySeconds}s`)
+        // Don't clear the flag immediately - let it expire naturally
+        setTimeout(() => {
+          isLoadingCustomersRef.current = false
+        }, retrySeconds * 1000)
+        return
+      }
     } finally {
+      isLoadingCustomersRef.current = false
       setIsLoadingCustomers(false)
     }
   }, [])
@@ -250,14 +275,33 @@ export default function ManufacturingOrders() {
     // manual refresh.
     if (!isAuthenticated) {
       console.log('🟡 [MO useEffect] User not authenticated, skipping load')
+      hasLoadedRef.current = false // Reset on logout
       return
     }
 
-    console.log('🟢 [MO useEffect] Auth ready, calling loadOrders() and loadCustomers() for current filter')
-    loadOrders()
-    loadCustomers()
+    // Prevent duplicate loads on initial mount (React StrictMode causes double renders)
+    // Use a combination of hasLoadedRef and checking if we're already loading
+    const isInitialLoad = !hasLoadedRef.current
+    const filterChanged = filterStatusRef.current !== filterStatus
+    const shouldLoad = isInitialLoad || filterChanged
+    
+    if (shouldLoad && !isLoadingRef.current) {
+      console.log('🟢 [MO useEffect] Auth ready, calling loadOrders() and loadCustomers()', { 
+        isInitialLoad, 
+        filterChanged 
+      })
+      hasLoadedRef.current = true
+      filterStatusRef.current = filterStatus
+      loadOrders()
+      // Only load customers once on initial mount, not on every filter change
+      if (isInitialLoad) {
+        loadCustomers()
+      }
+    } else {
+      console.log('⏸️ [MO useEffect] Skipping duplicate load', { shouldLoad, isLoading: isLoadingRef.current })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterStatus, isAuthenticated, loadCustomers])
+  }, [filterStatus, isAuthenticated])
 
 
   const handleCreateOrder = () => {
@@ -269,35 +313,47 @@ export default function ManufacturingOrders() {
     setShowEditModal(true)
   }
 
-  const handleDeleteOrder = async (moId: number) => {
-    if (!window.confirm('Are you sure you want to cancel this manufacturing order? This action cannot be undone.')) {
+  const handleDeleteOrder = async (order: ManufacturingOrder) => {
+    const isCancelled = order.status === 'CANCELLED'
+    const confirmMessage = isCancelled
+      ? 'Are you sure you want to permanently delete this cancelled manufacturing order? Any unused barcodes will be released for reuse in future orders. This action cannot be undone.'
+      : 'Are you sure you want to cancel this manufacturing order? It will be marked as cancelled. You can permanently delete it later, and any unused barcodes will be released for reuse.'
+    
+    if (!window.confirm(confirmMessage)) {
       return
     }
+    
     try {
-      console.log('🗑️ Attempting to delete manufacturing order:', moId)
-      const response = await apiClient.deleteManufacturingOrder(moId.toString())
+      console.log('🗑️ Attempting to delete manufacturing order:', order.id, { status: order.status })
+      const response = await apiClient.deleteManufacturingOrder(order.id.toString())
       console.log('✅ Delete response:', response)
       
       if (response.success) {
-        console.log('✅ Manufacturing order cancelled successfully')
-        // Show success message
-        alert('Manufacturing order cancelled successfully!')
+        // Use the message from the backend which includes barcode release information
+        const message = response.data?.message || 
+          (response.data?.deleted 
+            ? 'Manufacturing order permanently deleted from the system.'
+            : 'Manufacturing order cancelled successfully!')
+        
+        console.log('✅ Manufacturing order deleted successfully', { deleted: response.data?.deleted })
+        alert(message)
         // Refresh the list after deletion
         await loadOrders()
       } else {
         console.error('❌ Delete failed:', response.message)
-        alert(`Failed to cancel manufacturing order: ${response.message}`)
+        alert(`Failed to delete manufacturing order: ${response.message}`)
       }
     } catch (error: any) {
       console.error('❌ Failed to delete manufacturing order:', error)
       
-      // Check if it's already cancelled
-      if (error?.data?.message?.includes('already cancelled')) {
-        alert('This manufacturing order is already cancelled.')
-        // Refresh the list to show updated status
+      // Check for specific error types
+      const errorMessage = error?.data?.message || error?.message || 'Unknown error'
+      
+      if (errorMessage.includes('already cancelled')) {
+        alert('This manufacturing order is already cancelled. You can permanently delete it now.')
         await loadOrders()
       } else {
-        alert('Failed to cancel manufacturing order. It might have associated panels or be in an un-deletable state.')
+        alert(`Failed to delete manufacturing order: ${errorMessage}`)
       }
     }
   }
@@ -624,12 +680,11 @@ export default function ManufacturingOrders() {
                           <PencilIcon className="h-3 w-3" />
                         </Button>
                         <Button
-                          onClick={() => handleDeleteOrder(order.id)}
-                          variant={order.status === 'CANCELLED' ? 'secondary' : 'secondary'}
+                          onClick={() => handleDeleteOrder(order)}
+                          variant="secondary"
                           size="sm"
-                          title={order.status === 'CANCELLED' ? 'Already Cancelled' : 'Cancel Order'}
-                          className="p-1"
-                          disabled={order.status === 'CANCELLED'}
+                          title={order.status === 'CANCELLED' ? 'Permanently Delete Order' : 'Cancel Order'}
+                          className={`p-1 ${order.status === 'CANCELLED' ? 'text-red-600 hover:text-red-700' : ''}`}
                         >
                           <TrashIcon className="h-3 w-3" />
                         </Button>
@@ -1198,44 +1253,106 @@ interface EditOrderModalProps {
 }
 
 function EditOrderModal({ isOpen, order, onClose, onOrderUpdated, customers }: EditOrderModalProps) {
+  // Extract frame and backsheet from panel type if not available
+  const extractFrameType = (): string => {
+    if (order.frameType) return order.frameType
+    // Infer from panel type: 450BT has BLACK frame, others have SILVER
+    if (order.panelType === '450BT') return 'BLACK'
+    return 'SILVER'
+  }
+  
+  const extractBacksheetType = (): string => {
+    if (order.backsheetType) return order.backsheetType
+    // Infer from panel type: BT has TRANSPARENT, WT has WHITE
+    if (order.panelType === '450BT') return 'TRANSPARENT'
+    return 'WHITE'
+  }
+  
+  // Convert internal panel type to display value for the dropdown
+  const getDisplayPanelType = (internalType: string): string => {
+    return getDisplayValue(internalType) || internalType
+  }
+  
   const [orderNumber, setOrderNumber] = useState(order.orderNumber)
-  const [panelType, setPanelType] = useState(getDisplayValue(order.panelType)) // Convert internal to display
+  const [panelType, setPanelType] = useState(getDisplayPanelType(order.panelType || ''))
   const [targetQuantity, setTargetQuantity] = useState(String(order.targetQuantity))
   const [selectedCustomerId, setSelectedCustomerId] = useState(order.customerId?.toString() || '')
   const [status, setStatus] = useState(order.status)
+  const [frameType, setFrameType] = useState(extractFrameType())
+  const [backsheetType, setBacksheetType] = useState(extractBacksheetType())
+  const [selectedTemplateId, setSelectedTemplateId] = useState(order.defaultTemplateId?.toString() || '')
+  const [availableTemplates, setAvailableTemplates] = useState<any[]>([])
   const [isUpdating, setIsUpdating] = useState(false)
   
-  // Preserve original panel type if it's 450BT (since edit modal doesn't have frame/backsheet fields)
-  const getResolvedPanelType = (displayValue: string): string => {
-    // If changing to 450W and original was 450BT, preserve 450BT
-    if (displayValue === '450W' && order.panelType === '450BT') {
-      return '450BT';
+  // Load templates when panel type or frame type changes
+  useEffect(() => {
+    if (panelType && isOpen) {
+      loadTemplatesForPanelType(panelType, frameType)
+    } else if (!panelType) {
+      setAvailableTemplates([])
+      setSelectedTemplateId('')
     }
-    // Otherwise use standard conversion (defaults to 450WT for 450W without frame type)
-    return getInternalValue(displayValue);
-  };
+  }, [panelType, frameType, isOpen])
+  
+  const loadTemplatesForPanelType = async (moPanelType: string, currentFrameType?: string) => {
+    try {
+      const frame = currentFrameType || frameType
+      const internalPanelType = getInternalValue(moPanelType, frame)
+      
+      const allTemplates = await labelPrintingApi.getTemplates({
+        label_type: 'PANEL_LABEL',
+        is_active: true
+      })
+      
+      const filtered = allTemplates.filter(t => 
+        !t.panel_type || (internalPanelType && t.panel_type === internalPanelType)
+      )
+      
+      setAvailableTemplates(filtered)
+      
+      // If order has a template, try to select it
+      if (order.defaultTemplateId) {
+        const templateExists = filtered.find(t => t.id === order.defaultTemplateId || String(t.id) === String(order.defaultTemplateId))
+        if (templateExists) {
+          setSelectedTemplateId(String(templateExists.id))
+        } else {
+          setSelectedTemplateId('')
+        }
+      } else if (filtered.length === 1) {
+        setSelectedTemplateId(String(filtered[0].id))
+      } else {
+        setSelectedTemplateId('')
+      }
+    } catch (error) {
+      console.error('Failed to load templates', error)
+      setAvailableTemplates([])
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const quantity = parseInt(targetQuantity)
 
-    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0 || !selectedCustomerId) {
-      alert('Please fill in all required fields correctly')
+    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0 || !selectedCustomerId || !frameType || !backsheetType || !selectedTemplateId) {
+      alert('Please fill in all required fields correctly. All fields are necessary for correct serial number generation.')
       return
     }
 
     try {
       setIsUpdating(true)
       const customerId = parseInt(selectedCustomerId)
-      // For 450W, preserve 450BT if original was 450BT, otherwise default to 450WT
-      const resolvedPanelType = getResolvedPanelType(panelType);
+      // Convert display value to internal format, considering frame type for 450W
+      const resolvedPanelType = getInternalValue(panelType, frameType)
       
       const response = await apiClient.put(`/api/v1/manufacturing-orders/${order.id}`, {
         order_number: orderNumber,
-        panel_type: resolvedPanelType, // Convert display value to internal, preserving 450BT if applicable
+        panel_type: resolvedPanelType,
         target_quantity: quantity,
         customer_id: customerId,
-        status: status
+        status: status,
+        frame_type: frameType,
+        backsheet_type: backsheetType,
+        default_template_id: selectedTemplateId || null
       })
       
       if (response.success) {
@@ -1310,13 +1427,70 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated, customers }: E
             required
           >
             <option value="">Select Panel Type</option>
-            <option value="200WT">200WT</option>
-            <option value="220WT">220WT</option>
-            <option value="220M6">220M6</option>
-            <option value="330WT">330WT</option>
-            <option value="450WT">450WT</option>
-            <option value="450BT">450BT</option>
+            {PANEL_TYPE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
+        </div>
+        
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Frame Type
+          </label>
+          <select
+            value={frameType}
+            onChange={(e) => setFrameType(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            required
+          >
+            <option value="SILVER">Silver Frame (White)</option>
+            <option value="BLACK">Black Frame</option>
+          </select>
+        </div>
+        
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Backsheet Type
+          </label>
+          <select
+            value={backsheetType}
+            onChange={(e) => setBacksheetType(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            required
+          >
+            <option value="TRANSPARENT">Transparent (Tedlar)</option>
+            <option value="WHITE">White</option>
+            <option value="BLACK">Black</option>
+          </select>
+        </div>
+        
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Label Template <span className="text-red-500">*</span>
+          </label>
+          <select
+            value={selectedTemplateId}
+            onChange={(e) => setSelectedTemplateId(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+            disabled={!panelType}
+            required
+          >
+            <option value="">
+              {panelType ? 'Select Template (Required)' : 'Select Panel Type First'}
+            </option>
+            {availableTemplates.map((template) => (
+              <option key={template.id} value={template.id.toString()}>
+                {template.name} {template.panel_type ? `(${getDisplayValue(template.panel_type)})` : '(Universal)'}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-gray-500 mt-1">
+            {panelType 
+              ? 'Templates matching this panel type or universal templates are shown'
+              : 'Select a panel type to see available templates'}
+          </p>
         </div>
         
         <div>

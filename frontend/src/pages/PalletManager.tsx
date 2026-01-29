@@ -3,7 +3,7 @@
  * Dedicated interface for managing pallets, creating manual pallets, and generating pallet sheets
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   InformationCircleIcon,
   DocumentTextIcon,
@@ -27,6 +27,7 @@ import { useAuth } from '../contexts/AuthContext';
 import BarcodeScanner from '../components/BarcodeScanner';
 import { apiClient } from '../services/apiClient';
 import PanelHistoryModal from '../components/barcode/PanelHistoryModal';
+import { requestDeduplication } from '../utils/requestDeduplication';
 
 // Helper to get access token from localStorage
 const getAccessToken = () => {
@@ -133,10 +134,6 @@ export default function PalletManager() {
   // Completed pallets state
   const [completedPallets, setCompletedPallets] = useState<any[]>([]);
   const [isLoadingCompletedPallets, setIsLoadingCompletedPallets] = useState(false);
-  const [showClosePalletModal, setShowClosePalletModal] = useState(false);
-  const [palletToClose, setPalletToClose] = useState<PalletInfo | null>(null);
-  const [closeStatus, setCloseStatus] = useState<'FULL' | 'ACTIVE' | 'CLOSED'>('FULL');
-  const [closeNotes, setCloseNotes] = useState('');
   const [removingPanel, setRemovingPanel] = useState<string | null>(null);
 const [showAddPanelToClosed, setShowAddPanelToClosed] = useState(false);
 const [palletToEdit, setPalletToEdit] = useState<PalletInfo | null>(null);
@@ -195,49 +192,98 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
     return filteredOrders.slice(start, start + pageSize);
   }, [filteredOrders, currentOrderPage, pageSize]);
 
-  // Load current pallet information
+  // Track if we've already logged a 429 error to prevent duplicate logs
+  const last429ErrorRef = useRef<{ key: string; timestamp: number } | null>(null);
+  
+  // Load current pallet information with request deduplication
   const loadPalletInfo = useCallback(async () => {
+    const token = getAccessToken();
+    
+    if (!token) {
+      console.warn('No access token available for pallet info request');
+      setPalletInfo(null);
+      return;
+    }
+
+    setIsLoadingPallet(true);
+    
     try {
-      setIsLoadingPallet(true);
-      const token = getAccessToken();
-      
-      if (!token) {
-        console.warn('No access token available for pallet info request');
-        setPalletInfo(null);
-        return;
-      }
-      
-      const response = await fetch('/api/v1/pallets/current', {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
+      const data = await requestDeduplication.execute(
+        'pallet_info_current',
+        async () => {
+          const response = await fetch('/api/v1/pallets/current', {
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Content-Type': 'application/json'
+            }
+          });
+          
+          if (response.status === 404) {
+            return { status: 404, data: null };
+          } else if (response.status === 401) {
+            console.warn('Authentication failed for pallet info request');
+            return { status: 401, data: null };
+          } else if (response.status === 429) {
+            const retryAfter = parseInt(response.headers.get('Retry-After') || '60', 10);
+            const now = Date.now();
+            // Only log 429 error once per 10 seconds to reduce noise
+            // Use a more lenient time window since multiple catch blocks may catch the same error
+            if (!last429ErrorRef.current || 
+                last429ErrorRef.current.key !== 'pallet_info_current' ||
+                now - last429ErrorRef.current.timestamp > 10000) {
+              console.warn(`Rate limited on pallet info endpoint. Backing off for ${Math.min(retryAfter, 30)}s`);
+              last429ErrorRef.current = { key: 'pallet_info_current', timestamp: now };
+            }
+            throw new Error(`Rate limited: ${retryAfter}s`);
+          } else if (!response.ok) {
+            // Create error with status code for proper handling
+            const error: any = new Error(`Failed to load pallet info: ${response.status}`);
+            error.status = response.status;
+            throw error;
+          }
+          
+          const json = await response.json();
+          return { status: 200, data: json.data };
+        },
+        { ttl: 2000 } // 2 second deduplication window
+      );
+
+      if (data.status === 200 && data.data) {
         // Map backend fields to frontend format
         const palletData = data.data;
+        
+        // If a MO is selected and the current pallet belongs to a different MO, clear it
+        if (selectedMoId && palletData.moId && palletData.moId !== selectedMoId) {
+          setPalletInfo(null);
+          return;
+        }
+        
         setPalletInfo({
           ...palletData,
           panelCount: palletData.currentPanelCount || palletData.panelCount || 0,
           maxCapacity: palletData.capacity || palletData.maxCapacity || 25,
           lastPanelAddedAt: palletData.lastPanelAddedAt
         });
-      } else if (response.status === 404) {
-        setPalletInfo(null); // No current pallet
-      } else if (response.status === 401) {
-        // Token expired or invalid - don't show error, just set to null
-        console.warn('Authentication failed for pallet info request');
+      } else {
         setPalletInfo(null);
       }
-    } catch (error) {
-      console.error('Failed to load pallet info:', error);
+    } catch (error: any) {
+      // Check if this is a 429 error (from request deduplication or direct fetch)
+      const is429 = error?.message?.includes('Rate limited') || 
+                   error?.message?.includes('429') ||
+                   error?.status === 429;
+      
+      // Only log non-429 errors, or 429 errors that haven't been logged recently
+      // The warning is already logged in the request function above, so we don't need to log again
+      if (!is429) {
+        console.error('Failed to load pallet info:', error);
+      }
+      // Silently handle 429 errors - they're already logged in the request function
       setPalletInfo(null);
     } finally {
       setIsLoadingPallet(false);
     }
-  }, []);
+  }, [selectedMoId]);
 
   // Load comprehensive pallet data
   const loadPalletData = useCallback(async (palletId: number, openModal = true) => {
@@ -893,9 +939,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
   }, [palletToEdit, loadPalletData, loadPalletInfo, loadCompletedPallets, palletInfo]);
 
   // Close pallet manually
-  const handleClosePallet = useCallback(async () => {
-    if (!palletToClose) return;
-    
+  const handleClosePallet = useCallback(async (pallet: PalletInfo) => {
     try {
       const token = getAccessToken();
       if (!token) {
@@ -903,26 +947,25 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
         return;
       }
       
-      const response = await fetch(`/api/v1/pallets/${palletToClose.id}/status`, {
+      const response = await fetch(`/api/v1/pallets/${pallet.id}/status`, {
         method: 'PUT',
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          status: closeStatus,
-          notes: closeNotes
+          status: 'CLOSED',
+          notes: ''
         })
       });
       
       if (response.ok) {
-        setLastPalletAction(`✅ Pallet ${palletToClose.palletNumber} marked as ${closeStatus}`);
-        setShowClosePalletModal(false);
-        setPalletToClose(null);
-        setCloseNotes('');
-        await loadPalletInfo();
-        if (palletInfo?.moId) {
-          await loadCompletedPallets(palletInfo.moId);
+        setLastPalletAction(`✅ Pallet ${pallet.palletNumber} closed`);
+        // Clear current pallet info since we just closed it - don't reload to avoid showing it again
+        setPalletInfo(null);
+        // Reload completed pallets if we have an MO ID
+        if (pallet.moId) {
+          await loadCompletedPallets(pallet.moId);
         }
       } else {
         const errorData = await response.json();
@@ -932,7 +975,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       console.error('Failed to close pallet:', error);
       alert(`Failed to close pallet: ${error.message}`);
     }
-  }, [palletToClose, closeStatus, closeNotes, loadPalletInfo, loadCompletedPallets, palletInfo]);
+  }, [loadPalletInfo, loadCompletedPallets]);
 
   // Handle creating a new pallet when current one is full
   const handleCreateNewPalletFromFull = useCallback(async () => {
@@ -1001,10 +1044,19 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
     loadPalletInfo();
   }, [loadPalletInfo]);
 
+  // Track if we've already logged a 429 error for manufacturing orders
+  const last429OrdersErrorRef = useRef<{ key: string; timestamp: number } | null>(null);
+  
+  // Load manufacturing orders with request deduplication
   useEffect(() => {
     const fetchOrders = async () => {
       try {
-        const response = await apiClient.getManufacturingOrders();
+        const response = await requestDeduplication.execute(
+          'manufacturing_orders_pallet_manager',
+          () => apiClient.getManufacturingOrders(),
+          { ttl: 5000 } // 5 second deduplication window
+        );
+        
         const orders = Array.isArray(response?.data) ? response.data : [];
         const mapped: ManufacturingOrderOption[] = orders
           .filter((order: any) => order.status !== 'SHIPPED')
@@ -1014,8 +1066,33 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
             createdAt: order.created_at || order.createdAt || null
           }));
         setAvailableOrders(mapped);
-      } catch (error) {
-        console.error('Failed to load manufacturing orders for pallet manager:', error);
+      } catch (error: any) {
+        // Check if this is a 429 error (from apiClient or direct fetch)
+        const is429 = error?.status === 429 || 
+                     error?.response?.status === 429 || 
+                     error?.message?.includes('Rate limited') ||
+                     error?.message?.includes('429');
+        const now = Date.now();
+        
+        if (is429) {
+          // Only log 429 error once per 10 seconds to reduce noise
+          // Use a more lenient time window since multiple catch blocks may catch the same error
+          if (!last429OrdersErrorRef.current || 
+              last429OrdersErrorRef.current.key !== 'manufacturing_orders_pallet_manager' ||
+              now - last429OrdersErrorRef.current.timestamp > 10000) {
+            const retryAfter = parseInt(
+              error?.response?.headers?.get('Retry-After') || 
+              error?.headers?.get?.('Retry-After') || 
+              '60', 
+              10
+            );
+            console.warn(`Rate limited on manufacturing orders endpoint. Backing off for ${Math.min(retryAfter, 30)}s`);
+            last429OrdersErrorRef.current = { key: 'manufacturing_orders_pallet_manager', timestamp: now };
+          }
+          // Silently handle 429 errors - don't log them again
+        } else {
+          console.error('Failed to load manufacturing orders for pallet manager:', error);
+        }
       }
     };
 
@@ -1040,9 +1117,12 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
     }
   }, [palletInfo?.moId, loadCompletedPallets]);
 
-  // Auto-refresh pallet info every 30 seconds
+  // Auto-refresh pallet info every 30 seconds (with rate limiting protection built into loadPalletInfo)
   useEffect(() => {
-    const interval = setInterval(loadPalletInfo, 30000);
+    const interval = setInterval(() => {
+      // loadPalletInfo has built-in rate limiting, so it will skip if called too frequently
+      loadPalletInfo();
+    }, 30000);
     return () => clearInterval(interval);
   }, [loadPalletInfo]);
 
@@ -1150,9 +1230,12 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                         className={`w-full text-left px-4 py-3 text-sm ${
                           selectedMoId === order.id ? 'bg-blue-50 text-blue-700 font-semibold' : 'hover:bg-gray-50'
                         }`}
-                        onClick={() => {
+                        onClick={async () => {
                           setSelectedMoId(order.id);
-                          loadCompletedPallets(order.id);
+                          // Clear current pallet when selecting a different MO
+                          setPalletInfo(null);
+                          // Don't reload pallet info - we want to show "no active pallet"
+                          await loadCompletedPallets(order.id);
                           setShowMoModal(false);
                           setSearchTerm('');
                           setCurrentOrderPage(1);
@@ -1283,21 +1366,18 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                 {(palletInfo.status === 'OPEN' || palletInfo.status === 'ACTIVE') && palletInfo.panelCount > 0 && (
                   <Button
                     variant="outline"
-                    onClick={() => {
-                      setPalletToClose(palletInfo);
-                      setShowClosePalletModal(true);
-                    }}
+                    onClick={() => handleClosePallet(palletInfo)}
                     className="flex-1 min-w-[180px]"
                   >
                     <CheckCircleIcon className="h-5 w-5 mr-2" />
                     Close Pallet
                   </Button>
                 )}
-                {(palletInfo.status === 'CLOSED' || palletInfo.status === 'FULL') && palletInfo.panelCount < palletInfo.maxCapacity && (
+                {palletInfo.status === 'CLOSED' && palletInfo.panelCount < palletInfo.maxCapacity && (
                   <Button
                     variant="outline"
                     onClick={async () => {
-                      if (!confirm(`Reopen pallet ${palletInfo.palletNumber}? This will allow adding more panels.`)) return;
+                      if (!confirm(`Reopen pallet ${palletInfo.palletNumber}? This will make it the active pallet and allow adding more panels.`)) return;
 
                       try {
                         const token = getAccessToken();
@@ -1306,24 +1386,46 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                           return;
                         }
 
-                        const response = await fetch(`/api/v1/pallets/${palletInfo.id}/status`, {
+                        // First, update status to OPEN (required for activation)
+                        const statusResponse = await fetch(`/api/v1/pallets/${palletInfo.id}/status`, {
                           method: 'PUT',
                           headers: {
                             'Authorization': `Bearer ${token}`,
                             'Content-Type': 'application/json'
                           },
                           body: JSON.stringify({
-                            status: 'ACTIVE',
+                            status: 'OPEN',
                             notes: 'Reopened pallet for additional panels'
                           })
                         });
 
-                        if (response.ok) {
-                          setLastPalletAction(`✅ Pallet ${palletInfo.palletNumber} reopened`);
-                          await loadPalletInfo();
-                        } else {
-                          const errorData = await response.json();
+                        if (!statusResponse.ok) {
+                          const errorData = await statusResponse.json();
                           alert(`Failed to reopen pallet: ${errorData.message || 'Unknown error'}`);
+                          return;
+                        }
+
+                        // Then, activate it to make it the current active pallet
+                        const activateResponse = await fetch(`/api/v1/pallets/${palletInfo.id}/activate`, {
+                          method: 'POST',
+                          headers: {
+                            'Authorization': `Bearer ${token}`,
+                            'Content-Type': 'application/json'
+                          }
+                        });
+
+                        if (activateResponse.ok) {
+                          setLastPalletAction(`✅ Pallet ${palletInfo.palletNumber} reopened and set as active`);
+                          await loadPalletInfo();
+                          // Reload completed pallets if we have an MO ID
+                          if (palletInfo.moId) {
+                            await loadCompletedPallets(palletInfo.moId);
+                          }
+                        } else {
+                          const errorData = await activateResponse.json().catch(() => ({}));
+                          // Status was updated but activation failed
+                          setLastPalletAction(`✅ Pallet ${palletInfo.palletNumber} reopened (activation failed: ${errorData.message || 'Unknown error'})`);
+                          await loadPalletInfo();
                         }
                       } catch (error: any) {
                         console.error('Failed to reopen pallet:', error);
@@ -1459,6 +1561,70 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                             {activatingPalletId === pallet.id ? 'Activating…' : 'Make Active'}
                           </Button>
                         )}
+                        {pallet.status === 'CLOSED' && pallet.currentPanelCount < pallet.maxCapacity && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={async () => {
+                              if (!confirm(`Reopen pallet ${pallet.palletNumber}? This will make it the active pallet and allow adding more panels.`)) return;
+
+                              try {
+                                const token = getAccessToken();
+                                if (!token) {
+                                  alert('Authentication required');
+                                  return;
+                                }
+
+                                // First, update status to OPEN (required for activation)
+                                const statusResponse = await fetch(`/api/v1/pallets/${pallet.id}/status`, {
+                                  method: 'PUT',
+                                  headers: {
+                                    'Authorization': `Bearer ${token}`,
+                                    'Content-Type': 'application/json'
+                                  },
+                                  body: JSON.stringify({
+                                    status: 'OPEN',
+                                    notes: 'Reopened pallet for additional panels'
+                                  })
+                                });
+
+                                if (!statusResponse.ok) {
+                                  const errorData = await statusResponse.json();
+                                  alert(`Failed to reopen pallet: ${errorData.message || 'Unknown error'}`);
+                                  return;
+                                }
+
+                                // Then, activate it to make it the current active pallet
+                                const activateResponse = await fetch(`/api/v1/pallets/${pallet.id}/activate`, {
+                                  method: 'POST',
+                                  headers: {
+                                    'Authorization': `Bearer ${token}`,
+                                    'Content-Type': 'application/json'
+                                  }
+                                });
+
+                                if (activateResponse.ok) {
+                                  setLastPalletAction(`✅ Pallet ${pallet.palletNumber} reopened and set as active`);
+                                  await loadPalletInfo();
+                                  // Reload completed pallets to refresh the list
+                                  if (selectedMoId) {
+                                    await loadCompletedPallets(selectedMoId);
+                                  }
+                                } else {
+                                  const errorData = await activateResponse.json().catch(() => ({}));
+                                  setLastPalletAction(`✅ Pallet ${pallet.palletNumber} reopened (activation failed: ${errorData.message || 'Unknown error'})`);
+                                  await loadPalletInfo();
+                                }
+                              } catch (error: any) {
+                                console.error('Failed to reopen pallet:', error);
+                                alert(`Failed to reopen pallet: ${error.message}`);
+                              }
+                            }}
+                          >
+                            <ArrowPathIcon className="h-4 w-4 mr-1" />
+                            Reopen
+                          </Button>
+                        )}
                         <Button
                           variant="outline"
                           size="sm"
@@ -1504,114 +1670,6 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
           </div>
         )}
       </Card>
-
-      {/* Close Pallet Modal */}
-      <Modal
-        isOpen={showClosePalletModal}
-        onClose={() => {
-          setShowClosePalletModal(false);
-          setPalletToClose(null);
-          setCloseNotes('');
-        }}
-        title="Close Pallet"
-        size="md"
-      >
-        {palletToClose && (
-          <div className="space-y-6">
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <p className="text-sm text-blue-800">
-                <strong>Pallet:</strong> {palletToClose.palletNumber}<br />
-                <strong>Current Panels:</strong> {palletToClose.panelCount || 0} / {palletToClose.maxCapacity || 25}
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Status *
-              </label>
-              <div className="space-y-2">
-                <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input
-                    type="radio"
-                    name="closeStatus"
-                    value="FULL"
-                    checked={closeStatus === 'FULL'}
-                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'ACTIVE' | 'CLOSED')}
-                    className="mr-3"
-                  />
-                  <div>
-                    <div className="font-medium">FULL</div>
-                    <div className="text-xs text-gray-500">Pallet is at capacity and ready for shipping</div>
-                  </div>
-                </label>
-                <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input
-                    type="radio"
-                    name="closeStatus"
-                    value="ACTIVE"
-                    checked={closeStatus === 'ACTIVE'}
-                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'ACTIVE' | 'CLOSED')}
-                    className="mr-3"
-                  />
-                  <div>
-                    <div className="font-medium">ACTIVE</div>
-                    <div className="text-xs text-gray-500">Partial pallet - available for receiving panels</div>
-                  </div>
-                </label>
-                <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input
-                    type="radio"
-                    name="closeStatus"
-                    value="CLOSED"
-                    checked={closeStatus === 'CLOSED'}
-                    onChange={(e) => setCloseStatus(e.target.value as 'FULL' | 'ACTIVE' | 'CLOSED')}
-                    className="mr-3"
-                  />
-                  <div>
-                    <div className="font-medium">CLOSED</div>
-                    <div className="text-xs text-gray-500">Partial pallet - ready for shipping</div>
-                  </div>
-                </label>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Notes (Optional)
-              </label>
-              <textarea
-                value={closeNotes}
-                onChange={(e) => setCloseNotes(e.target.value)}
-                rows={3}
-                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="Add any notes about closing this pallet..."
-              />
-            </div>
-
-            <div className="flex gap-3 pt-4 border-t">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setShowClosePalletModal(false);
-                  setPalletToClose(null);
-                  setCloseNotes('');
-                }}
-                className="flex-1"
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                onClick={handleClosePallet}
-                className="flex-1"
-              >
-                <CheckCircleIcon className="h-5 w-5 mr-2" />
-                Close Pallet
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
 
       {/* Add Panel to Closed Pallet Modal */}
       <Modal
@@ -1699,35 +1757,6 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
             <div className="border-t pt-4">
               <div className="flex items-center justify-between mb-3">
                 <h4 className="font-semibold text-gray-900">Panel Data</h4>
-                {(palletData.palletInfo?.status === 'OPEN' || palletData.palletInfo?.status === 'ACTIVE' || palletData.palletInfo?.status === 'CLOSED' || palletData.palletInfo?.status === 'FULL') &&
-                 (palletData.palletInfo?.status !== 'SHIPPED') &&
-                 ((palletData.aggregatedData?.totalPanels || 0) < (palletData.palletInfo?.maxCapacity || 25)) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      // Close the details modal first to avoid z-index issues
-                      setShowPalletModal(false);
-                      setPalletToEdit({
-                        id: palletData.palletInfo.id,
-                        palletNumber: palletData.palletInfo.palletNumber,
-                        moId: palletData.palletInfo.moId,
-                        orderNumber: palletData.palletInfo.orderNumber || '',
-                        panelCount: palletData.aggregatedData?.totalPanels || 0,
-                        maxCapacity: palletData.palletInfo.maxCapacity || 25,
-                        status: palletData.palletInfo.status,
-                        averageWattage: null
-                      });
-                      // Small delay to ensure modal closes before opening new one
-                      setTimeout(() => {
-                        setShowAddPanelToClosed(true);
-                      }, 100);
-                    }}
-                  >
-                    <PlusIcon className="h-4 w-4 mr-1" />
-                    Add Panel
-                  </Button>
-                )}
               </div>
               <div className="max-h-96 overflow-y-auto border rounded-lg">
                 <table className="min-w-full text-sm">
@@ -2369,6 +2398,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
         isOpen={showManualPalletModal}
         onClose={() => setShowManualPalletModal(false)}
         onCreatePallet={createManualPallet}
+        preselectedOrderId={selectedMoId}
       />
 
       {/* Panel History Modal */}
@@ -2391,9 +2421,10 @@ interface ManualPalletModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCreatePallet: (moId: number, capacity: number, quantity: number) => void;
+  preselectedOrderId?: number | null;
 }
 
-function ManualPalletModal({ isOpen, onClose, onCreatePallet }: ManualPalletModalProps) {
+function ManualPalletModal({ isOpen, onClose, onCreatePallet, preselectedOrderId }: ManualPalletModalProps) {
   const [moId, setMoId] = useState<string>('');
   const [capacity, setCapacity] = useState<string>('25');
   const [quantity, setQuantity] = useState<string>('25');
@@ -2433,6 +2464,13 @@ function ManualPalletModal({ isOpen, onClose, onCreatePallet }: ManualPalletModa
       fetchManufacturingOrders();
     }
   }, [isOpen]);
+
+  // Set preselected order when modal opens
+  useEffect(() => {
+    if (isOpen && preselectedOrderId) {
+      setMoId(String(preselectedOrderId));
+    }
+  }, [isOpen, preselectedOrderId]);
 
   const fetchManufacturingOrders = async () => {
     try {

@@ -272,7 +272,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const loadQueue = useCallback(async () => {
     if (!currentStationId) return;
     try {
-      const status = await stationWorkflowService.getStationQueue(currentStationId);
+      // Use lineSelection (user's selected line) instead of stationInfo.lineNumber
+      // This allows users to switch between lines and see different queue data
+      const line = lineSelection || (stationInfo?.lineNumber === 2 ? 'LINE_2' : 'LINE_1');
+      const status = await stationWorkflowService.getStationQueue(currentStationId, line);
       
       // Force new object creation to ensure React detects the change
       const next = { 
@@ -303,7 +306,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     } catch (e) {
       // ignore queue load errors
     }
-  }, [currentStationId]);
+  }, [currentStationId, stationInfo, lineSelection]);
 
   // Load station-level criteria (pass/fail lists with line-specific differences)
   useEffect(() => {
@@ -320,11 +323,11 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     loadStationCriteria();
   }, [currentStationId, stationInfo]);
 
-  // Load queue status on mount and when station changes
+  // Load queue status on mount and when station or line selection changes
   useEffect(() => {
     loadQueue();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStationId]); // Only re-run when station changes, not when loadQueue changes
+  }, [currentStationId, lineSelection]); // Re-run when station or line selection changes
 
   // Auto-refresh queue status every 3 seconds for near-real-time updates
   // Note: In production, this should be replaced with WebSocket/SSE for true real-time updates
@@ -333,7 +336,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     const interval = setInterval(() => loadQueue(), 3000); // 3 second polling
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStationId]); // Only reset interval when station changes, not when loadQueue changes
+  }, [currentStationId, lineSelection]); // Reset interval when station or line selection changes
 
   // Load inspection criteria for current step
   const loadInspectionCriteria = useCallback(async (stepId: number) => {

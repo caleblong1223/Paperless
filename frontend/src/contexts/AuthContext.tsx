@@ -80,7 +80,33 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
       const now = new Date();
       const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
       
-      // Check if token is expired
+      // Check for inactivity timeout (15 minutes of inactivity, not just elapsed time)
+      const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
+      const lastActivityStr = localStorage.getItem('auth_last_activity');
+      if (lastActivityStr) {
+        const lastActivity = new Date(lastActivityStr);
+        const inactivityDuration = now.getTime() - lastActivity.getTime();
+        
+        if (inactivityDuration > INACTIVITY_TIMEOUT_MS) {
+          // 15 minutes of inactivity has passed - enforce logout
+          console.warn('[AuthContext] ❌ Inactivity timeout - 15 minutes of inactivity detected', {
+            lastActivity: lastActivity,
+            now: now,
+            inactivityMinutes: (inactivityDuration / (1000 * 60)).toFixed(2)
+          });
+          localStorage.removeItem('auth_user');
+          localStorage.removeItem('auth_tokens');
+          localStorage.removeItem('auth_local_expiry');
+          localStorage.removeItem('auth_session');
+          localStorage.removeItem('auth_last_activity');
+          return { user: null, tokens: null, isAuthenticated: false };
+        }
+      } else {
+        // No last activity recorded - set it to now
+        localStorage.setItem('auth_last_activity', now.toISOString());
+      }
+      
+      // Check if token is expired (but only enforce if we're not in offline mode with cache)
       if (tokens.expiresAt && tokens.expiresAt < now) {
         // Token expired - check if we're OFFLINE AND have valid 12-hour cache
         if (isOffline && rawLocalExpiry) {
@@ -109,17 +135,20 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
             localStorage.removeItem('auth_tokens');
             localStorage.removeItem('auth_local_expiry');
             localStorage.removeItem('auth_session');
+            localStorage.removeItem('auth_last_activity');
             return { user: null, tokens: null, isAuthenticated: false };
           }
         }
         
-        // ONLINE with expired token - enforce token expiry (normal behavior, no cache)
-        console.warn('[AuthContext] ❌ Token expired (ONLINE) - enforcing expiry (12-hour cache only works offline)', {
+        // ONLINE with expired token - but check inactivity first
+        // If there's been recent activity, we'll handle token refresh instead of immediate logout
+        // This allows the refresh mechanism to work
+        console.warn('[AuthContext] ⚠️ Token expired (ONLINE) - will attempt refresh if activity detected', {
           expiresAt: tokens.expiresAt,
           now: now,
           isOffline: false
         });
-        return { user: null, tokens: null, isAuthenticated: false };
+        // Don't immediately logout - let the refresh mechanism handle it
       }
       
       console.log('[AuthContext] ✅ Loaded auth from localStorage:', {
@@ -224,7 +253,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   
   // Refs for stable references and cleanup
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inactivityTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
+  const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes of inactivity
 
   // Cleanup on unmount
   useEffect(() => {
@@ -504,6 +535,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshTimeoutRef.current = null;
       }
       
+      // Clear inactivity timeout
+      if (inactivityTimeoutRef.current) {
+        clearTimeout(inactivityTimeoutRef.current);
+        inactivityTimeoutRef.current = null;
+      }
+      
       // Clear state
       dispatch({ type: 'AUTH_LOGOUT' });
 
@@ -513,6 +550,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('auth_tokens');
         localStorage.removeItem('auth_session');
         localStorage.removeItem('auth_local_expiry'); // Clear 12-hour local auth cache
+        localStorage.removeItem('auth_last_activity'); // Clear inactivity tracking
       } catch {}
     }
   }, [state.tokens]);
@@ -603,12 +641,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     dispatch({ type: 'CLEAR_ERROR' });
   }, []);
 
+  // Track rate limiting for auth/me endpoint
+  const authMeLoadingRef = React.useRef(false);
+  const lastAuthMeLoadTimeRef = React.useRef(0);
+  const authMeRateLimitBackoffRef = React.useRef(0);
+
   // Check for existing session on mount (dev-friendly: do not block UI on failure)
   useEffect(() => {
     const checkExistingSession = async () => {
       try {
         if (!state.tokens?.accessToken) return; // nothing to verify yet
 
+        // Prevent concurrent calls
+        if (authMeLoadingRef.current) {
+          return;
+        }
+
+        // Rate limiting: don't check more than once per 5 seconds
+        const now = Date.now();
+        const timeSinceLastLoad = now - lastAuthMeLoadTimeRef.current;
+        const minInterval = 5000 + authMeRateLimitBackoffRef.current; // 5 seconds + backoff
+
+        if (timeSinceLastLoad < minInterval) {
+          return; // Skip silently to avoid rate limiting
+        }
+
+        authMeLoadingRef.current = true;
         const response = await fetch(`${apiBaseUrl}/api/v1/auth/me`, {
           headers: { 'Authorization': `Bearer ${state.tokens.accessToken}` },
           credentials: 'include',
@@ -619,18 +677,94 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (state.tokens.expiresAt) {
             scheduleTokenRefresh(state.tokens.expiresAt);
           }
+          // Success - reset backoff
+          authMeRateLimitBackoffRef.current = 0;
+          lastAuthMeLoadTimeRef.current = now;
+        } else if (response.status === 429) {
+          // Rate limited - increase backoff
+          const retryAfter = parseInt(response.headers.get('Retry-After') || '60', 10);
+          authMeRateLimitBackoffRef.current = Math.min(retryAfter * 1000, 60000);
         } else {
           // In development, don't force refresh/logout on /me failure; skip quietly
-          return;
         }
       } catch {
         // Ignore probe errors entirely to avoid loading loops
-        return;
+      } finally {
+        authMeLoadingRef.current = false;
       }
     };
 
     checkExistingSession();
   }, [state.tokens, scheduleTokenRefresh]);
+
+  // Monitor inactivity and enforce timeout (15 minutes of inactivity, not elapsed time)
+  useEffect(() => {
+    if (!state.isAuthenticated || !state.tokens) {
+      // Clear inactivity timeout if not authenticated
+      if (inactivityTimeoutRef.current) {
+        clearTimeout(inactivityTimeoutRef.current);
+        inactivityTimeoutRef.current = null;
+      }
+      return;
+    }
+
+    const checkInactivity = () => {
+      const lastActivityStr = localStorage.getItem('auth_last_activity');
+      if (!lastActivityStr) {
+        // No activity recorded - set it to now
+        localStorage.setItem('auth_last_activity', new Date().toISOString());
+        return;
+      }
+
+      const lastActivity = new Date(lastActivityStr);
+      const now = new Date();
+      const inactivityDuration = now.getTime() - lastActivity.getTime();
+
+      if (inactivityDuration > INACTIVITY_TIMEOUT_MS) {
+        // 15 minutes of inactivity - logout
+        console.warn('[AuthContext] Inactivity timeout - logging out due to 15 minutes of inactivity', {
+          lastActivity: lastActivity,
+          now: now,
+          inactivityMinutes: (inactivityDuration / (1000 * 60)).toFixed(2)
+        });
+        logout();
+      } else {
+        // Schedule next check
+        const timeUntilTimeout = INACTIVITY_TIMEOUT_MS - inactivityDuration;
+        inactivityTimeoutRef.current = setTimeout(checkInactivity, timeUntilTimeout);
+      }
+    };
+
+    // Set up activity listeners to update last activity
+    const updateActivity = () => {
+      localStorage.setItem('auth_last_activity', new Date().toISOString());
+      // Reschedule inactivity check
+      if (inactivityTimeoutRef.current) {
+        clearTimeout(inactivityTimeoutRef.current);
+      }
+      inactivityTimeoutRef.current = setTimeout(checkInactivity, INACTIVITY_TIMEOUT_MS);
+    };
+
+    // Listen for user activity events (mouse, keyboard, touch, scroll)
+    const events = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart', 'click'];
+    events.forEach(event => {
+      document.addEventListener(event, updateActivity, { passive: true });
+    });
+
+    // Initial check
+    checkInactivity();
+
+    return () => {
+      // Cleanup
+      events.forEach(event => {
+        document.removeEventListener(event, updateActivity);
+      });
+      if (inactivityTimeoutRef.current) {
+        clearTimeout(inactivityTimeoutRef.current);
+        inactivityTimeoutRef.current = null;
+      }
+    };
+  }, [state.isAuthenticated, state.tokens, logout]);
 
   // Context value
   const contextValue: AuthContextType = {

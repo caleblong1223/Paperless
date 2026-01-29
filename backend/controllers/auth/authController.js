@@ -167,7 +167,7 @@ export const login = asyncHandler(async (req, res) => {
 export const logout = asyncHandler(async (req, res) => {
   const authHeader = req.get('Authorization');
   const token = extractTokenFromHeader(authHeader);
-  const { sessionId } = req.body;
+  const { sessionId } = req.body || {};
 
   if (token) {
     try {

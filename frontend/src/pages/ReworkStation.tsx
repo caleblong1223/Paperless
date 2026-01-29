@@ -4,7 +4,7 @@
  * action logging, and QC verification
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   WrenchScrewdriverIcon,
@@ -106,9 +106,31 @@ export default function ReworkStation() {
   const [elapsedTime, setElapsedTime] = useState(0);
   const [timerInterval, setTimerInterval] = useState<NodeJS.Timeout | null>(null);
 
+  // Track loading state to prevent concurrent calls
+  const isLoadingQueueRef = useRef(false);
+  const lastLoadTimeRef = useRef(0);
+  const rateLimitBackoffRef = useRef(0);
+
   // Load rework queue
   const loadReworkQueue = useCallback(async () => {
+    // Prevent concurrent calls
+    if (isLoadingQueueRef.current) {
+      console.log('[loadReworkQueue] Already loading, skipping duplicate call');
+      return;
+    }
+
+    // Rate limiting: don't load more than once per 2 seconds
+    const now = Date.now();
+    const timeSinceLastLoad = now - lastLoadTimeRef.current;
+    const minInterval = 2000 + rateLimitBackoffRef.current; // 2 seconds + backoff
+
+    if (timeSinceLastLoad < minInterval) {
+      console.log(`[loadReworkQueue] Rate limiting: ${minInterval - timeSinceLastLoad}ms remaining`);
+      return;
+    }
+
     try {
+      isLoadingQueueRef.current = true;
       setIsLoading(true);
       setError(null);
 
@@ -131,6 +153,10 @@ export default function ReworkStation() {
         params.append('priority', priorityFilter);
       }
 
+      if (!accessToken) {
+        throw new Error('No access token available. Please log in again.');
+      }
+
       const response = await fetch(`/api/v1/rework/queue?${params.toString()}`, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -139,16 +165,33 @@ export default function ReworkStation() {
       });
 
       if (!response.ok) {
+        if (response.status === 401) {
+          throw new Error('Authentication failed. Please refresh the page or log in again.');
+        }
+        if (response.status === 429) {
+          // Rate limited - increase backoff and retry after delay
+          const retryAfter = parseInt(response.headers.get('Retry-After') || '60', 10);
+          rateLimitBackoffRef.current = Math.min(retryAfter * 1000, 60000); // Max 60 seconds
+          throw new Error(`Rate limit exceeded. Please wait ${retryAfter} seconds before trying again.`);
+        }
         throw new Error('Failed to load rework queue');
       }
+
+      // Success - reset backoff
+      rateLimitBackoffRef.current = 0;
+      lastLoadTimeRef.current = now;
 
       const data = await response.json();
       setReworkQueue(data.data || []);
 
     } catch (err: any) {
       console.error('Error loading rework queue:', err);
-      setError(err.message);
+      // Don't show error for rate limiting - it will be handled by backoff
+      if (err.message && !err.message.includes('Rate limit')) {
+        setError(err.message);
+      }
     } finally {
+      isLoadingQueueRef.current = false;
       setIsLoading(false);
     }
   }, [categoryFilter, priorityFilter]);

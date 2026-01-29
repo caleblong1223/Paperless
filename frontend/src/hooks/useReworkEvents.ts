@@ -98,7 +98,8 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
       }
 
       // Create EventSource with token in URL (SSE doesn't support custom headers)
-      const url = `/api/v1/rework/events?token=${accessToken}`;
+      // URL encode the token to handle special characters
+      const url = `/api/v1/rework/events?token=${encodeURIComponent(accessToken)}`;
       const eventSource = new EventSource(url);
 
       eventSource.onopen = () => {
@@ -113,6 +114,10 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
         setIsConnected(false);
         isConnectingRef.current = false;
         
+        // Check if connection closed immediately without opening (likely auth/rate limit error)
+        // EventSource.CONNECTING = 0, EventSource.OPEN = 1, EventSource.CLOSED = 2
+        const closedImmediately = eventSource.readyState === EventSource.CLOSED && !isConnected;
+        
         // Close the current connection
         if (eventSourceRef.current) {
           eventSourceRef.current.close();
@@ -124,10 +129,21 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
           clearTimeout(reconnectTimeoutRef.current);
         }
 
+        // If connection closed immediately and we've had multiple failures, likely auth/rate limit error
+        // Stop retrying after 3 immediate failures to avoid infinite loop and rate limiting
+        if (closedImmediately && reconnectAttempts.current >= 3) {
+          console.error('SSE connection failed repeatedly. This may be an authentication or rate limit error. Please refresh the page or log in again.');
+          if (callbacksRef.current.onError) {
+            callbacksRef.current.onError(new Error('Connection failed. Please refresh the page or check your authentication.'));
+          }
+          return;
+        }
+
         // Check if we should retry
         if (reconnectAttempts.current < maxReconnectAttempts) {
           // Exponential backoff: 1s, 2s, 4s, 8s, 16s, max 30s
-          const delay = Math.min(1000 * Math.pow(2, reconnectAttempts.current), 30000);
+          // Use longer delays to avoid rate limiting
+          const delay = Math.min(2000 * Math.pow(2, reconnectAttempts.current), 60000); // Start at 2s, max 60s
           reconnectAttempts.current += 1;
 
           console.log(`Will reconnect to rework SSE in ${delay}ms (attempt ${reconnectAttempts.current}/${maxReconnectAttempts})`);
@@ -138,10 +154,9 @@ export function useReworkEvents(options: UseReworkEventsOptions = {}) {
           }, delay);
         } else {
           console.error('Max SSE reconnection attempts reached');
-        }
-
-        if (callbacksRef.current.onError) {
-          callbacksRef.current.onError(new Error('SSE connection error'));
+          if (callbacksRef.current.onError) {
+            callbacksRef.current.onError(new Error('Max reconnection attempts reached. Please refresh the page.'));
+          }
         }
       };
 

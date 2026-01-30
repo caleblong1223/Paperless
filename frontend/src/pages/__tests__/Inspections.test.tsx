@@ -37,8 +37,8 @@ describe('Inspections page', () => {
       expect(global.fetch).toHaveBeenCalled()
     })
 
-    // Get the visible From Date input value
-    const fromDateInput = (await screen.findByLabelText(/From Date/i)) as HTMLInputElement
+    // Get the visible Start Date input value
+    const fromDateInput = (await screen.findByLabelText(/Start Date/i)) as HTMLInputElement
     const fromDateValue = fromDateInput.value
 
     expect(fromDateValue).not.toBe('')

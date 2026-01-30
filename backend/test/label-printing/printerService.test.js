@@ -5,6 +5,12 @@
 import { describe, test, expect, beforeEach, jest } from '@jest/globals';
 
 jest.mock('../../middleware/logger.js', () => ({
+  ManufacturingLogger: jest.fn().mockImplementation(() => ({
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn()
+  })),
   manufacturingLogger: {
     info: jest.fn(),
     warn: jest.fn(),

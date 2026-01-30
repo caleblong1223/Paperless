@@ -375,14 +375,24 @@ class SessionManagementService {
   async cleanupExpiredSessions() {
     try {
       // Check if invalidated_at column exists
-      const columnCheckQuery = `
-        SELECT column_name 
-        FROM information_schema.columns 
-        WHERE table_name = 'user_sessions' 
-        AND column_name = 'invalidated_at'
-      `;
-      const columnCheck = await databaseManager.query(columnCheckQuery);
-      const hasInvalidationFields = columnCheck.rows.length > 0;
+      let hasInvalidationFields = false;
+      try {
+        const columnCheckQuery = `
+          SELECT column_name 
+          FROM information_schema.columns 
+          WHERE table_name = 'user_sessions' 
+          AND column_name = 'invalidated_at'
+        `;
+        const columnCheck = await databaseManager.query(columnCheckQuery);
+        hasInvalidationFields = columnCheck.rows.length > 0;
+      } catch (checkError) {
+        // If column check fails, assume column doesn't exist
+        manufacturingLogger.debug('Column check failed, assuming invalidation fields do not exist', {
+          error: checkError.message,
+          category: 'session_cleanup'
+        });
+        hasInvalidationFields = false;
+      }
 
       // Clean up expired sessions
       // Use different query based on whether invalidation fields exist

@@ -43,7 +43,7 @@ const baseConfig = {
     jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h', // Full production shift
     bcryptRounds: parseInt(process.env.BCRYPT_ROUNDS) || 12,
     rateLimitWindowMs: 15 * 60 * 1000, // 15 minutes
-    rateLimitMax: 1000, // High limit for manufacturing operations
+    rateLimitMax: 2000, // Increased limit for manufacturing operations and admin panels
     transport: {
       enforceHttps: process.env.ENFORCE_HTTPS === 'true',
       trustProxy: process.env.TRUST_PROXY === 'true',

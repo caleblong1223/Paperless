@@ -10,6 +10,7 @@ import palletRoutes from '../pallets.js';
 import palletGenerationService from '../../services/palletGenerationService.js';
 import palletDataService from '../../services/palletDataService.js';
 import palletSheetService from '../../services/palletSheetService.js';
+import { excelPalletSheetService } from '../../services/excelPalletSheetService.js';
 
 // Mock authentication middleware
 jest.mock('../../middleware/auth.js', () => ({
@@ -28,15 +29,37 @@ app.use('/api/v1/pallets', palletRoutes);
 jest.mock('../../services/palletGenerationService.js');
 jest.mock('../../services/palletDataService.js');
 jest.mock('../../services/palletSheetService.js');
+jest.mock('../../services/excelPalletSheetService.js', () => ({
+  excelPalletSheetService: {
+    generatePalletSheet: jest.fn()
+  },
+  ExcelPalletSheetError: class ExcelPalletSheetError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = 'ExcelPalletSheetError';
+    }
+  }
+}));
 
-// Mock fs/promises for PDF file reading
-jest.mock('fs/promises', () => ({
-  readFile: jest.fn().mockResolvedValue(Buffer.from('mock pdf content'))
+// Mock fs module for Excel file reading (controller uses dynamic import)
+const mockReadFile = jest.fn().mockResolvedValue(Buffer.from('mock excel content'));
+jest.mock('fs', () => ({
+  __esModule: true,
+  default: {
+    promises: {
+      readFile: mockReadFile
+    }
+  },
+  promises: {
+    readFile: mockReadFile
+  }
 }));
 
 describe('Pallets Routes Integration', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // Reset readFile mock for each test
+    mockReadFile.mockResolvedValue(Buffer.from('mock excel content'));
   });
 
   describe('POST /api/v1/pallets', () => {
@@ -298,7 +321,7 @@ describe('Pallets Routes Integration', () => {
         downloadUrl: '/api/v1/pallets/1/sheet/download'
       };
       
-      palletSheetService.generatePalletSheet.mockResolvedValue(mockResult);
+      excelPalletSheetService.generatePalletSheet.mockResolvedValue(mockResult);
       
       const response = await request(app)
         .post('/api/v1/pallets/1/generate-sheet')
@@ -310,12 +333,12 @@ describe('Pallets Routes Integration', () => {
         data: mockResult
       });
       
-      expect(palletSheetService.generatePalletSheet).toHaveBeenCalledWith(1, {});
+      expect(excelPalletSheetService.generatePalletSheet).toHaveBeenCalledWith(1, {});
     });
 
     test('should handle sheet generation errors', async () => {
-      const error = new Error('Sheet generation failed');
-      palletSheetService.generatePalletSheet.mockRejectedValue(error);
+      const error = new Error('Failed to generate Excel pallet sheet');
+      excelPalletSheetService.generatePalletSheet.mockRejectedValue(error);
       
       const response = await request(app)
         .post('/api/v1/pallets/1/generate-sheet')
@@ -324,7 +347,7 @@ describe('Pallets Routes Integration', () => {
       
       expect(response.body.success).toBe(false);
       // Controller uses error.message if available, otherwise falls back to 'Failed to generate pallet sheet'
-      expect(response.body.message).toBe('Sheet generation failed');
+      expect(response.body.message).toBe('Failed to generate Excel pallet sheet');
     });
   });
 
@@ -333,22 +356,25 @@ describe('Pallets Routes Integration', () => {
       const mockResult = {
         palletId: 1,
         palletNumber: 'P2024120110001',
-        pdfPath: '/tmp/pallet-P2024120110001-sheet.pdf'
+        excelPath: '/tmp/pallet-P2024120110001-sheet.xlsx'
       };
       
-      palletSheetService.generatePalletSheet.mockResolvedValue(mockResult);
+      excelPalletSheetService.generatePalletSheet.mockResolvedValue(mockResult);
+      mockReadFile.mockResolvedValueOnce(Buffer.from('mock excel content'));
       
       const response = await request(app)
         .get('/api/v1/pallets/1/sheet')
         .expect(200);
       
-      expect(response.headers['content-type']).toBe('application/pdf');
-      expect(response.headers['content-disposition']).toContain('pallet-P2024120110001-sheet.pdf');
+      expect(response.headers['content-type']).toContain('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      expect(response.headers['content-disposition']).toContain('P2024120110001.xlsx');
+      expect(readFile).toHaveBeenCalledWith('/tmp/pallet-P2024120110001-sheet.xlsx');
     });
 
     test('should return 404 for non-existent sheet', async () => {
       const error = new Error('Pallet sheet not found');
-      palletSheetService.generatePalletSheet.mockRejectedValue(error);
+      error.message = 'Pallet sheet not found';
+      excelPalletSheetService.generatePalletSheet.mockRejectedValue(error);
       
       const response = await request(app)
         .get('/api/v1/pallets/1/sheet')
@@ -413,7 +439,7 @@ describe('Pallets Routes Integration', () => {
         pdfPath: '/tmp/pallet-P2024120110001-sheet.pdf'
       };
       
-      palletSheetService.generatePalletSheet.mockResolvedValue(mockSheetResult);
+      excelPalletSheetService.generatePalletSheet.mockResolvedValue(mockSheetResult);
       
       const sheetResponse = await request(app)
         .post('/api/v1/pallets/1/generate-sheet')
@@ -466,7 +492,7 @@ describe('Pallets Routes Integration', () => {
     });
 
     test('should handle file system errors', async () => {
-      palletSheetService.generatePalletSheet.mockRejectedValue(
+      excelPalletSheetService.generatePalletSheet.mockRejectedValue(
         new Error('File system error')
       );
       

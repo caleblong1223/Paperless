@@ -317,10 +317,10 @@ describe('PalletSheetService', () => {
       
       fs.readdir.mockResolvedValue(['old-sheet.pdf', 'recent-sheet.pdf']);
       
-      // Mock stat for each file
+      // Mock stat for each file - need isFile() method
       fs.stat
-        .mockResolvedValueOnce({ mtime: oldDate }) // old-sheet.pdf
-        .mockResolvedValueOnce({ mtime: recentDate }); // recent-sheet.pdf
+        .mockResolvedValueOnce({ mtime: oldDate, isFile: () => true, isDirectory: () => false }) // old-sheet.pdf
+        .mockResolvedValueOnce({ mtime: recentDate, isFile: () => true, isDirectory: () => false }); // recent-sheet.pdf
       
       await palletSheetService.cleanupOldFiles();
       

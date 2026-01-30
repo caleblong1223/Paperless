@@ -426,9 +426,9 @@ export class SecurityDashboardService {
 
   async getRecentSecurityEvents(limit: number = 10): Promise<SecurityEvent[]> {
     try {
-      const url = new URL(`${this.baseUrl}/api/v1/security-events`);
-      url.searchParams.set('limit', String(limit));
-      const res = await fetch(url.toString());
+      // Use relative URL with fetch directly (baseUrl is empty for Vite proxy)
+      const url = `/api/v1/security-events?limit=${limit}`;
+      const res = await fetch(url);
       if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       const rows = Array.isArray(data) ? data : data.events;

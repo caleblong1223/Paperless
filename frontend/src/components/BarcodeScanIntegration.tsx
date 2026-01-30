@@ -1,5 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
-import { useEffect } from 'react';
+import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import BarcodeScanner from './BarcodeScanner';
 import BatchBarcodeScanner from './BatchBarcodeScanner';
 import { CheckCircleIcon, ExclamationTriangleIcon, ClockIcon, QrCodeIcon } from '@heroicons/react/24/outline';

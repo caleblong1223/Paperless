@@ -2565,10 +2565,6 @@ function ManualPalletModal({ isOpen, onClose, onCreatePallet, preselectedOrderId
                       <span className="font-medium text-blue-900">{selectedOrder.panel_type}</span>
                     </div>
                     <div>
-                      <span className="text-blue-700">Ordered:</span>{' '}
-                      <span className="font-medium text-blue-900">{selectedOrder.quantity_ordered}</span>
-                    </div>
-                    <div>
                       <span className="text-blue-700">Completed:</span>{' '}
                       <span className="font-medium text-blue-900">{selectedOrder.quantity_completed || 0}</span>
                     </div>

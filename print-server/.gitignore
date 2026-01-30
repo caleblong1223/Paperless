@@ -1,0 +1,22 @@
+# Logs
+logs/
+*.log
+npm-debug.log*
+pm2-error.log
+pm2-out.log
+
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.local
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+

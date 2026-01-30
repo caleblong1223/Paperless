@@ -409,8 +409,10 @@ class AlertService {
   }
 
   private createAlert(rule: AlertRule, context: any): SecurityAlert {
+    // Use a more unique ID to prevent duplicates during rapid calls (e.g., React strict mode)
+    const uniqueId = `${rule.id}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     const alert: SecurityAlert = {
-      id: `${rule.id}-${Date.now()}`,
+      id: uniqueId,
       type: rule.type,
       severity: rule.severity,
       message: this.generateAlertMessage(rule, context),

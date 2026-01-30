@@ -505,7 +505,13 @@ export class PanelWorkflowEngine extends EventEmitter {
       '220W': 'LINE_1',
       '220M6': 'LINE_1',
       '330W': 'LINE_1',
-      '450W': 'LINE_2'
+      '450W': 'LINE_2',
+      // Panel types from barcode (36, 40, 60, 72, 144)
+      '36': 'LINE_1',
+      '40': 'LINE_1',
+      '60': 'LINE_1',
+      '72': 'LINE_1',
+      '144': 'LINE_2'
     };
     
     return lineMapping[panelType] || 'LINE_1';

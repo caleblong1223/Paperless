@@ -467,15 +467,11 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           });
           
           if (historyData.success && historyData.data?.hasRelevantHistory === true) {
-            console.log('[HISTORY CHECK] ✅ Panel has relevant history, showing popup');
-            debugLog('✅ Panel has relevant history, showing popup');
+            console.log('[HISTORY CHECK] ✅ Panel has relevant history, showing indicator badge');
+            debugLog('✅ Panel has relevant history, showing indicator badge');
             setPanelHasRelevantHistory(true);
-            // Use setTimeout to ensure currentPanel is set before showing modal
-            setTimeout(() => {
-              console.log('[HISTORY CHECK] Setting showHistoryPopup to true');
-              setShowHistoryPopup(true);
-              debugLog('📋 History popup state set to true');
-            }, 100);
+            // Don't auto-open modal - just show the indicator badge
+            // User can click "View History" button if they want to see details
           } else {
             console.log('[HISTORY CHECK] ℹ️ No relevant history found', {
               success: historyData.success,
@@ -1162,9 +1158,6 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                currentStationId === 4 ? 'Simulation/Testing' :
                `Station ${stationInfo.id} - ${stationInfo.name}`}
             </h2>
-            <p className="text-gray-600">
-              Line {stationInfo.lineNumber} • {stationInfo.type.replace(/_/g, ' ')}
-            </p>
           </div>
           <div className="flex items-center space-x-2">
             {/* Network/Sync Status Indicator */}

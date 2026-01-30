@@ -112,7 +112,7 @@ export default function ReworkStation() {
   const rateLimitBackoffRef = useRef(0);
 
   // Load rework queue
-  const loadReworkQueue = useCallback(async () => {
+  const loadReworkQueue = useCallback(async (force = false) => {
     // Prevent concurrent calls
     if (isLoadingQueueRef.current) {
       console.log('[loadReworkQueue] Already loading, skipping duplicate call');
@@ -120,13 +120,20 @@ export default function ReworkStation() {
     }
 
     // Rate limiting: don't load more than once per 2 seconds
+    // But allow force reloads (e.g., when filter changes)
     const now = Date.now();
     const timeSinceLastLoad = now - lastLoadTimeRef.current;
     const minInterval = 2000 + rateLimitBackoffRef.current; // 2 seconds + backoff
 
-    if (timeSinceLastLoad < minInterval) {
+    if (!force && timeSinceLastLoad < minInterval) {
       console.log(`[loadReworkQueue] Rate limiting: ${minInterval - timeSinceLastLoad}ms remaining`);
       return;
+    }
+
+    // If forcing, reset rate limiting backoff to allow immediate reload
+    if (force) {
+      rateLimitBackoffRef.current = 0;
+      console.log('[loadReworkQueue] Force reload - bypassing rate limit');
     }
 
     try {
@@ -195,6 +202,11 @@ export default function ReworkStation() {
       setIsLoading(false);
     }
   }, [categoryFilter, priorityFilter]);
+  
+  // Reload queue when filters change - force reload to bypass rate limiting
+  useEffect(() => {
+    loadReworkQueue(true); // Force reload when filter changes
+  }, [categoryFilter, priorityFilter, loadReworkQueue]);
 
   // Load panel history and rework queue details
   const loadPanelHistory = useCallback(async (panelId: string) => {

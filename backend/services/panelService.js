@@ -369,10 +369,12 @@ export class PanelService {
                mo.target_quantity as mo_target_quantity,
                mo.default_template_id as mo_default_template_id,
                s.name as current_station_name,
-               s.station_type as current_station_type
+               s.station_type as current_station_type,
+               CASE WHEN pp.panel_id IS NOT NULL THEN 'ON_PALLET' ELSE p.status END as effective_status
         FROM panels p
         LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
         LEFT JOIN stations s ON p.current_station_id = s.id
+        LEFT JOIN pallet_panels pp ON p.id = pp.panel_id
         WHERE UPPER(TRIM(p.barcode)) = $1
       `;
 
@@ -384,9 +386,13 @@ export class PanelService {
 
       const panel = result.rows[0];
       
+      // Use effective_status if available (checks pallet assignment), otherwise use panel status
+      const panelStatus = panel.effective_status || panel.status;
+      
       // Add processing metadata
       return {
         ...panel,
+        status: panelStatus, // Override status with effective_status
         foundAt: new Date().toISOString(),
         hasOverrides: panel.manual_override,
         lineAssignment: {

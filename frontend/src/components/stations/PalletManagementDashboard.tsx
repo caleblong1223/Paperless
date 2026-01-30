@@ -119,6 +119,10 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const [showOrderSelectModal, setShowOrderSelectModal] = useState(false);
   const [currentOrderPage, setCurrentOrderPage] = useState(1);
   const orderPageSize = 10;
+  // Pagination for pallets
+  const [currentPalletPage, setCurrentPalletPage] = useState(1);
+  const [palletPageSize, setPalletPageSize] = useState(50);
+  const [totalPalletsCount, setTotalPalletsCount] = useState(0);
   const { isAuthenticated, isLoading: authLoading, tokens } = useAuth() as {
     isAuthenticated: boolean;
     isLoading: boolean;
@@ -242,9 +246,13 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const displayedPallets = useMemo(() => {
     // Filter out pallets with 0 panels (empty pallets)
     return pallets.filter(pallet => {
+      // Check both panelCount and currentPanelCount fields
       const panelCount = typeof pallet.panelCount === 'number' && Number.isFinite(pallet.panelCount) 
         ? pallet.panelCount 
-        : 0;
+        : (typeof pallet.currentPanelCount === 'number' && Number.isFinite(pallet.currentPanelCount)
+          ? pallet.currentPanelCount
+          : 0);
+      // Only show pallets with at least 1 panel
       return panelCount > 0;
     });
   }, [pallets]);
@@ -278,7 +286,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const palletsRateLimitBackoffRef = useRef(0);
 
   // Load pallets list
-  const loadPallets = useCallback(async () => {
+  const loadPallets = useCallback(async (force = false) => {
     if (!authReady) {
       return;
     }
@@ -289,23 +297,37 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       return;
     }
 
-    // Rate limiting: don't load more than once per 3 seconds
+    // Rate limiting: don't load more than once per 5 seconds (increased from 3 to reduce 429 errors)
+    // But allow force reloads (e.g., when filter changes)
     const now = Date.now();
     const timeSinceLastLoad = now - lastPalletsLoadTimeRef.current;
-    const minInterval = 3000 + palletsRateLimitBackoffRef.current; // 3 seconds + backoff
+    const minInterval = 5000 + palletsRateLimitBackoffRef.current; // 5 seconds + backoff
 
-    if (timeSinceLastLoad < minInterval) {
+    if (!force && timeSinceLastLoad < minInterval) {
       console.log(`[loadPallets] Rate limiting: ${minInterval - timeSinceLastLoad}ms remaining`);
       return;
+    }
+
+    // If forcing, reset rate limiting backoff to allow immediate reload
+    if (force) {
+      palletsRateLimitBackoffRef.current = 0;
+      console.log('[loadPallets] Force reload - bypassing rate limit');
     }
 
     try {
       isLoadingPalletsRef.current = true;
       setIsLoading(true);
       
-      // Build query string with filter if selected
-      const queryParams = selectedOrderFilter ? `?moId=${selectedOrderFilter}` : '';
-      const data = await apiClient.get(`/api/v1/pallets${queryParams}`);
+      // Build query string with filter, pagination, and limit
+      const offset = (currentPalletPage - 1) * palletPageSize;
+      const queryParams = new URLSearchParams();
+      if (selectedOrderFilter) {
+        queryParams.append('moId', selectedOrderFilter.toString());
+      }
+      queryParams.append('limit', palletPageSize.toString());
+      queryParams.append('offset', offset.toString());
+      
+      const data = await apiClient.get(`/api/v1/pallets?${queryParams.toString()}`);
       if (data) {
         const rawPallets = data.data?.pallets || [];
         // Map backend field names to frontend interface
@@ -329,6 +351,23 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
           };
         });
         setPallets(mappedPallets);
+        
+        // Update total count from pagination info
+        const paginationTotal = data.data?.pagination?.total;
+        if (paginationTotal !== undefined && paginationTotal !== null) {
+          setTotalPalletsCount(paginationTotal);
+        } else {
+          // Fallback: if we got a full page, there might be more
+          // Otherwise, assume this is all the pallets
+          if (mappedPallets.length === palletPageSize) {
+            // Got a full page, there might be more
+            setTotalPalletsCount((currentPalletPage * palletPageSize) + 1);
+          } else {
+            // Got less than a full page, this is all of them
+            setTotalPalletsCount((currentPalletPage - 1) * palletPageSize + mappedPallets.length);
+          }
+        }
+        
         // Success - reset backoff
         palletsRateLimitBackoffRef.current = 0;
         lastPalletsLoadTimeRef.current = now;
@@ -337,15 +376,26 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       console.error('Failed to load pallets:', error);
       // Handle 429 rate limit errors
       if (error?.status === 429) {
-        const retryAfter = error?.response?.headers?.get('Retry-After') || '60';
-        palletsRateLimitBackoffRef.current = Math.min(parseInt(retryAfter, 10) * 1000, 60000);
-        console.warn(`Rate limited on pallets endpoint. Backing off for ${retryAfter}s`);
+        const retryAfter = error?.response?.headers?.get('Retry-After') || error?.data?.retryAfter || '60';
+        const retrySeconds = parseInt(retryAfter, 10);
+        palletsRateLimitBackoffRef.current = Math.min(retrySeconds * 1000, 120000); // Max 2 minutes backoff
+        console.warn(`Rate limited on pallets endpoint. Backing off for ${retrySeconds}s`);
+        
+        // Show user-friendly message
+        alert(`Rate limit exceeded. Please wait ${retrySeconds} seconds before refreshing.`);
+        
+        // Auto-retry after the rate limit period (with buffer)
+        setTimeout(() => {
+          console.log('[loadPallets] Auto-retrying after rate limit...');
+          palletsRateLimitBackoffRef.current = 0;
+          loadPallets();
+        }, (retrySeconds + 5) * 1000); // Add 5 second buffer
       }
     } finally {
       isLoadingPalletsRef.current = false;
       setIsLoading(false);
     }
-  }, [authReady, selectedOrderFilter]);
+  }, [authReady, selectedOrderFilter, currentPalletPage, palletPageSize]);
 
   const downloadPalletSheet = useCallback(async (palletId: number, palletNumber: string) => {
     const token = tokens?.accessToken;
@@ -705,6 +755,12 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
         const retrySeconds = parseInt(retryAfter, 10);
         console.warn(`Rate limited on manufacturing orders endpoint. Backing off for ${retrySeconds}s`);
         
+        // Show user-friendly message (only once to avoid spam)
+        if (!error._userNotified) {
+          alert(`Rate limit exceeded. Please wait ${retrySeconds} seconds before refreshing.`);
+          error._userNotified = true;
+        }
+        
         // Auto-retry after the rate limit period (with some buffer)
         setTimeout(() => {
           console.log('[loadManufacturingOrders] Auto-retrying after rate limit...');
@@ -725,13 +781,23 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, authLoading, loadPallets, loadManufacturingOrders]);
 
-  // Reload pallets when filter changes
+  // Reload pallets when filter changes - reset to first page
+  useEffect(() => {
+    if (authReady && !authLoading) {
+      setCurrentPalletPage(1); // Reset to first page when filter changes
+      // Force reload when filter changes to bypass rate limiting
+      loadPallets(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedOrderFilter]);
+  
+  // Reload pallets when pagination changes
   useEffect(() => {
     if (authReady && !authLoading) {
       loadPallets();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedOrderFilter]);
+  }, [currentPalletPage, palletPageSize]);
 
   // Note: We don't reload pallets when order changes - filtering happens client-side
   // This prevents excessive API calls and rate limiting issues
@@ -832,19 +898,11 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
             <Button
               variant="secondary"
               title="Refresh the pallet list to get the latest data"
-              onClick={() => loadPallets()}
+              onClick={() => loadPallets(true)}
               disabled={isLoading}
             >
               <ArrowPathIcon className="h-4 w-4 mr-2" />
               {isLoading ? 'Loading...' : 'Refresh'}
-            </Button>
-            <Button
-              variant="secondary"
-              title="Create a new pallet for an existing manufacturing order"
-              onClick={() => setShowCreateModal(true)}
-            >
-              <PlusIcon className="h-4 w-4 mr-2" />
-              Create Pallet
             </Button>
           </div>
         </div>
@@ -991,6 +1049,76 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
             </div>
           )}
         </div>
+        
+        {/* Pagination Controls */}
+        {!isLoading && totalPalletsCount > 0 && (
+          <div className="mt-6 flex items-center justify-between border-t border-gray-200 pt-4">
+            <div className="flex items-center gap-4">
+              <div className="flex items-center gap-2">
+                <label className="text-sm text-gray-700">Items per page:</label>
+                <select
+                  value={palletPageSize}
+                  onChange={(e) => {
+                    setPalletPageSize(Number(e.target.value));
+                    setCurrentPalletPage(1); // Reset to first page when changing page size
+                  }}
+                  className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
+              </div>
+              <div className="text-sm text-gray-600">
+                Showing {((currentPalletPage - 1) * palletPageSize) + 1} to {Math.min(currentPalletPage * palletPageSize, totalPalletsCount)} of {totalPalletsCount} pallets
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCurrentPalletPage(prev => Math.max(1, prev - 1))}
+                disabled={currentPalletPage === 1}
+              >
+                Previous
+              </Button>
+              <div className="flex items-center gap-1">
+                {Array.from({ length: Math.min(5, Math.ceil(totalPalletsCount / palletPageSize)) }, (_, i) => {
+                  const totalPages = Math.ceil(totalPalletsCount / palletPageSize);
+                  let pageNum;
+                  if (totalPages <= 5) {
+                    pageNum = i + 1;
+                  } else if (currentPalletPage <= 3) {
+                    pageNum = i + 1;
+                  } else if (currentPalletPage >= totalPages - 2) {
+                    pageNum = totalPages - 4 + i;
+                  } else {
+                    pageNum = currentPalletPage - 2 + i;
+                  }
+                  return (
+                    <Button
+                      key={pageNum}
+                      variant={currentPalletPage === pageNum ? "primary" : "outline"}
+                      size="sm"
+                      onClick={() => setCurrentPalletPage(pageNum)}
+                      className="min-w-[2.5rem]"
+                    >
+                      {pageNum}
+                    </Button>
+                  );
+                })}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCurrentPalletPage(prev => Math.min(Math.ceil(totalPalletsCount / palletPageSize), prev + 1))}
+                disabled={currentPalletPage >= Math.ceil(totalPalletsCount / palletPageSize)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Pallet Details Modal */}

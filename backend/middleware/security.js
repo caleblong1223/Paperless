@@ -86,14 +86,39 @@ export const manufacturingRateLimit = rateLimit({
     return `ip-${ipKeyGenerator(req)}`;
   },
 
-  // Skip rate limiting for health checks and auth endpoints (they have their own rate limiting)
+  // Skip rate limiting for:
+  // - Health checks
+  // - Auth endpoints (they have their own rate limiting)
+  // - Authenticated API requests (internal system, all authenticated users are trusted employees)
   skip: (req) => {
-    return req.path === '/health' || 
-           req.path === '/status' || 
-           req.path === '/ready' ||
-           req.path === '/api/v1/auth/login' ||
-           req.path === '/api/v1/auth/logout' ||
-           req.path === '/api/v1/auth/refresh';
+    // Skip health checks
+    if (req.path === '/health' || 
+        req.path === '/status' || 
+        req.path === '/ready') {
+      return true;
+    }
+    
+    // Skip auth endpoints (they have their own rate limiting)
+    if (req.path === '/api/v1/auth/login' ||
+        req.path === '/api/v1/auth/logout' ||
+        req.path === '/api/v1/auth/refresh') {
+      return true;
+    }
+    
+    // Skip rate limiting for authenticated API requests (internal system)
+    // All authenticated users are trusted employees - no need to rate limit them
+    // Check for Authorization header (Bearer token)
+    const authHeader = req.headers.authorization || req.headers.Authorization;
+    if (authHeader && (authHeader.startsWith('Bearer ') || authHeader.startsWith('bearer '))) {
+      return true;
+    }
+    
+    // Also check if user is already authenticated (in case middleware order changes)
+    if (req.user && req.user.id) {
+      return true;
+    }
+    
+    return false;
   }
 });
 

@@ -82,9 +82,7 @@ const adminNavigation: NavigationItem[] = [
     icon: Cog6ToothIcon,
     submenu: [
       { name: 'General Settings', href: '/admin/settings', icon: Cog6ToothIcon },
-      { name: 'Performance', href: '/admin/performance', icon: ChartBarIcon },
       { name: 'Manual Sync', href: '/admin/manual-sync', icon: ShieldCheckIcon },
-      { name: 'Security', href: '/admin/security', icon: ShieldCheckIcon },
     ]
   },
 ]

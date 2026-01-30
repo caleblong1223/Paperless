@@ -98,8 +98,24 @@ export default function BarcodeAuditLog() {
           console.log('First audit log entry (raw):', response.data.logs[0])
         }
         
+        // Filter out routine scan events - only show significant status changes
+        const filteredLogs = response.data.logs.filter((log: any) => {
+          const action = (log.action || '').toUpperCase();
+          const category = (log.action_category || '').toUpperCase();
+          // Filter out routine scan events
+          // Keep: GENERATED, INSPECTION events, PALLET events, REWORK events, STATUS_CHANGE, etc.
+          // Remove: SCAN, SCANNED, RESCAN, BARCODE_SCAN, STATION_SCAN (routine scans)
+          if (['SCAN', 'SCANNED', 'RESCAN', 'BARCODE_SCAN'].includes(action)) {
+            return false;
+          }
+          if (category === 'STATION_SCAN' && !action.includes('INSPECTION') && !action.includes('PALLET') && !action.includes('REWORK')) {
+            return false;
+          }
+          return true;
+        });
+        
         // Transform snake_case to camelCase
-        const transformedLogs = response.data.logs.map(transformAuditLog)
+        const transformedLogs = filteredLogs.map(transformAuditLog)
         
         // Debug: Log first transformed entry
         if (transformedLogs.length > 0) {
@@ -201,7 +217,8 @@ export default function BarcodeAuditLog() {
       STATUS_CHANGED: 'bg-yellow-100 text-yellow-800',
       STATUS_CHANGE: 'bg-yellow-100 text-yellow-800',
       INSPECTION_PASS: 'bg-green-100 text-green-800',
-      INSPECTION_FAIL: 'bg-red-100 text-red-800'
+      INSPECTION_FAIL: 'bg-red-100 text-red-800',
+      FINAL_VISUAL_INSPECTION: 'bg-orange-100 text-orange-800'
     }
     return colors[normalized] || 'bg-gray-100 text-gray-800'
   }
@@ -214,7 +231,19 @@ export default function BarcodeAuditLog() {
     if (normalized === 'INSPECTION_FAIL') {
       return 'Inspection Failed'
     }
-    return action || '-'
+    if (normalized === 'STATUS_CHANGED' || normalized === 'STATUS_CHANGE') {
+      return 'Status Change'
+    }
+    if (normalized === 'FINAL_VISUAL_INSPECTION') {
+      return 'Final Visual Inspection'
+    }
+    // Convert snake_case to Title Case for other actions
+    return action
+      ? action
+          .split('_')
+          .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+          .join(' ')
+      : '-'
   }
 
   const totalPages = Math.ceil(total / limit)

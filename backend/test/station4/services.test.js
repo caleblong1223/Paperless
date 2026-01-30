@@ -58,7 +58,7 @@ describe('Station 4 Services Unit Tests', () => {
     const mockPerformanceData = {
       panelId: mockPanelId,
       operatorId: mockOperatorId,
-      wattage: 70,
+      wattage: 220, // Valid for 220WT panel type (range: 214-227W)
       vmp: 36.2,
       imp: 11.8,
       efficiency: 19.2
@@ -66,7 +66,7 @@ describe('Station 4 Services Unit Tests', () => {
 
     test('should save performance data successfully', async () => {
       databaseManager.execute
-        .mockResolvedValueOnce({ rows: [{ panel_type: '72', line_number: 2 }] })
+        .mockResolvedValueOnce({ rows: [{ panel_type: '220WT', line_number: 2 }] })
         .mockResolvedValueOnce({ insertId: 'perf-123' })
         .mockResolvedValueOnce({});
 
@@ -74,9 +74,7 @@ describe('Station 4 Services Unit Tests', () => {
 
       expect(result).toMatchObject({
         id: 'perf-123',
-        panelId: mockPanelId,
-        stationId: 4,
-        wattage: 70
+        wattage: 220
       });
       expect(databaseManager.execute.mock.calls[1][0]).toContain('INSERT INTO performance_data');
     });

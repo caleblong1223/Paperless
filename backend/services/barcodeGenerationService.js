@@ -689,9 +689,11 @@ class BarcodeGenerationService {
           mb.notes,
           p.current_station_id,
           p.status as panel_status,
+          CASE WHEN pp.panel_id IS NOT NULL THEN 'ON_PALLET' ELSE p.status END as effective_status,
           u.username as created_by_username
         FROM mo_barcodes mb
         LEFT JOIN panels p ON mb.panel_id = p.id
+        LEFT JOIN pallet_panels pp ON p.id = pp.panel_id
         LEFT JOIN users u ON mb.created_by = u.id
         WHERE ${whereConditions.join(' AND ')}
         ORDER BY mb.sequence_number ASC
@@ -711,8 +713,14 @@ class BarcodeGenerationService {
       
       const countResult = await databaseManager.query(countQuery, values.slice(0, -2));
       
+      // Map results to use effective_status when panel exists, otherwise use mb.status
+      const mappedBarcodes = result.rows.map(row => ({
+        ...row,
+        status: row.effective_status || row.status || 'GENERATED'
+      }));
+      
       return {
-        barcodes: result.rows,
+        barcodes: mappedBarcodes,
         total: parseInt(countResult.rows[0].total),
         limit,
         offset

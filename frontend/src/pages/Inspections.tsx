@@ -42,6 +42,7 @@ export default function Inspections() {
   const [totalCount, setTotalCount] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
   const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [filterStation, setFilterStation] = useState('')
   const [filterResult, setFilterResult] = useState('')
   const [filterStartDate, setFilterStartDate] = useState('')

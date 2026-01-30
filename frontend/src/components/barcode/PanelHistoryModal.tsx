@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
 // @ts-ignore - apiClient is a JavaScript file
 import apiClient from '../../services/apiClient'
 import Modal from '../ui/Modal'
@@ -166,7 +166,14 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose, stationId 
           
           setSunSimulatorSummary(sunSimSummary)
           setHasElHistory(hasEl)
-          setEvents(history.map((e: any) => ({
+          // Filter out routine scan events - only show significant status changes
+          const filteredHistory = history.filter((e: any) => {
+            const eventType = (e.eventType || e.event_type || '').toUpperCase();
+            // Filter out routine scan events
+            return !['SCAN', 'SCANNED', 'RESCAN', 'BARCODE_SCAN'].includes(eventType);
+          });
+          
+          setEvents(filteredHistory.map((e: any) => ({
             id: String(e.id),
             eventType: e.eventType || e.event_type,
             timestamp: e.timestamp,
@@ -190,7 +197,14 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose, stationId 
       try {
         const historyRes = await apiClient.get(`/api/v1/barcode/history/${encodeURIComponent(barcode)}`)
         history = Array.isArray(historyRes.data) ? historyRes.data : historyRes.data?.history || []
-        setEvents(history.map((e: any) => ({
+        // Filter out routine scan events - only show significant status changes
+        const filteredHistory = history.filter((e: any) => {
+          const eventType = (e.eventType || e.event_type || '').toUpperCase();
+          // Filter out routine scan events
+          return !['SCAN', 'SCANNED', 'RESCAN', 'BARCODE_SCAN'].includes(eventType);
+        });
+        
+        setEvents(filteredHistory.map((e: any) => ({
           id: String(e.id),
           eventType: e.eventType || e.event_type,
           timestamp: e.timestamp,

@@ -231,10 +231,8 @@ export default function SecurityDashboard() {
     const initializeDashboard = async () => {
       setIsLoading(true);
       try {
-        // Request notification permission
-        if (Notification.permission === 'default') {
-          await Notification.requestPermission();
-        }
+        // Don't request notification permission here - it requires a user gesture
+        // Permission should be requested via user interaction (e.g., a button click)
 
         // Load initial data
         const [metrics, compliance, manufacturing, events, alerts, config] = await Promise.all([

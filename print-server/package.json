@@ -1,0 +1,17 @@
+{
+  "name": "print-server",
+  "version": "1.0.0",
+  "description": "Print server for receiving and routing print jobs to connected printers",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": ["print", "server", "zpl", "zebra"],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}
+

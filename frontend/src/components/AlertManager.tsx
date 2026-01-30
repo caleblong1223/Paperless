@@ -98,10 +98,11 @@ const AlertManager: React.FC<AlertManagerProps> = ({
   }, [alerts, dismissedToasts]);
 
   // Request browser notification permission and show notifications
+  // Note: Notification.requestPermission() requires a user gesture, so we only check permission
+  // and show notifications if already granted. Permission should be requested via user interaction.
   useEffect(() => {
-    if (Notification.permission === 'default') {
-      Notification.requestPermission();
-    }
+    // Don't request permission here - it requires a user gesture
+    // Only use notifications if permission is already granted
 
     const criticalAlerts = alerts.filter(alert => 
       alert.severity === 'critical' && 

@@ -191,9 +191,6 @@ export default function MOBarcodeManagement({
           <p className="mt-1 text-sm text-gray-500">
             MO: {moOrderNumber} | Target: {targetQuantity} panels
           </p>
-          <p className="text-xs text-gray-400">
-            Debug: {barcodes.length} barcodes in state | Total Generated: {stats.generated}
-          </p>
         </div>
         <div className="flex gap-2">
           <Button

@@ -430,11 +430,15 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
   
   try {
     // First, try to find existing panel (case-insensitive search)
+    // Also check if panel is on a pallet to determine correct status
     const existingPanelQuery = `
-      SELECT id, barcode, panel_type, wattage_pmax, status, mo_id, line_assignment, 
-             current_station_id, created_at
-      FROM panels 
-      WHERE UPPER(TRIM(barcode)) = $1
+      SELECT 
+        p.id, p.barcode, p.panel_type, p.wattage_pmax, p.status, p.mo_id, 
+        p.line_assignment, p.current_station_id, p.created_at,
+        CASE WHEN pp.panel_id IS NOT NULL THEN 'ON_PALLET' ELSE p.status END as effective_status
+      FROM panels p
+      LEFT JOIN pallet_panels pp ON p.id = pp.panel_id
+      WHERE UPPER(TRIM(p.barcode)) = $1
       LIMIT 1
     `;
     const existingPanelResult = await db.query(existingPanelQuery, [normalizedBarcode]);
@@ -1050,12 +1054,15 @@ router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
   }
   
   // Convert to standard panel data format
+  // Use effective_status if available (checks pallet assignment), otherwise fall back to panel status
+  const panelStatus = existingPanel.effective_status || existingPanel.status || 'SCANNED';
+  
   const panelData = {
     id: existingPanel.id,
     barcode: existingPanel.barcode,
     panelType: existingPanel.panel_type,
     powerRating: existingPanel.wattage_pmax + 'W',
-    status: existingPanel.status || 'SCANNED',
+    status: panelStatus,
     manufacturingOrder: moOrderNumber,
     lineNumber: existingPanel.line_assignment === 'LINE_1' ? 1 : 2,
     stationNumber: Number(stationId) || 1,

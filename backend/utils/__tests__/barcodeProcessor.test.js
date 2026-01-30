@@ -146,7 +146,7 @@ describe('Barcode Processing System', () => {
         const result = determineLineAssignment(panelType);
         
         expect(result.lineNumber).toBe(1);
-        expect(result.lineName).toBe('LINE_1');
+        expect(result.lineName).toBe('Line 1');
         expect(result.panelType).toBe(panelType);
         expect(result.stationRange).toEqual([1, 2, 3, 4]);
         expect(result.isValid).toBe(true);
@@ -157,7 +157,7 @@ describe('Barcode Processing System', () => {
       const result = determineLineAssignment('144');
       
       expect(result.lineNumber).toBe(2);
-      expect(result.lineName).toBe('LINE_2');
+        expect(result.lineName).toBe('Line 2');
       expect(result.panelType).toBe('144');
       expect(result.stationRange).toEqual([5, 6, 7, 8]);
       expect(result.isValid).toBe(true);
@@ -181,7 +181,7 @@ describe('Barcode Processing System', () => {
       expect(result.validation.isValid).toBe(true);
       expect(result.lineAssignment.lineNumber).toBe(1);
       expect(result.manufacturing.panelTypeEnum).toBe('TYPE_36');
-      expect(result.manufacturing.lineType).toBe('LINE_1');
+      expect(result.manufacturing.lineType).toBe('Line 1');
       expect(result.manufacturing.initialStation).toBe(1);
       expect(result.processedAt).toBeDefined();
     });
@@ -193,7 +193,7 @@ describe('Barcode Processing System', () => {
       expect(result.success).toBe(true);
       expect(result.lineAssignment.lineNumber).toBe(2);
       expect(result.manufacturing.panelTypeEnum).toBe('TYPE_144');
-      expect(result.manufacturing.lineType).toBe('LINE_2');
+      expect(result.manufacturing.lineType).toBe('Line 2');
       expect(result.manufacturing.initialStation).toBe(5);
     });
 
@@ -330,12 +330,12 @@ describe('Barcode Processing System', () => {
       
       // Verify manufacturing metadata is suitable for database integration
       expect(result.manufacturing.panelTypeEnum).toBe('TYPE_36');
-      expect(result.manufacturing.lineType).toBe('LINE_1');
+      expect(result.manufacturing.lineType).toBe('Line 1');
       expect(result.manufacturing.initialStation).toBe(1);
       
       // Should match database enum values
       expect(result.manufacturing.panelTypeEnum).toMatch(/^TYPE_(36|40|60|72|144)$/);
-      expect(result.manufacturing.lineType).toMatch(/^LINE_[12]$/);
+      expect(result.manufacturing.lineType).toMatch(/^Line [12]$/);
     });
   });
 });

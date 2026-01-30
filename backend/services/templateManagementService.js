@@ -264,8 +264,43 @@ export class TemplateManagementService {
         name, description, category_id, template_type, label_type,
         panel_type, width_mm, height_mm, is_default = false,
         zpl_content, pdf_content, html_content, custom_content,
-        variables = []
+        variables = [],
+        initial_version
       } = templateData;
+
+      // Handle both old format (top-level content) and new format (initial_version.content)
+      const finalZplContent = zpl_content || initial_version?.zpl_content;
+      const finalPdfContent = pdf_content || initial_version?.pdf_content;
+      const finalHtmlContent = html_content || initial_version?.html_content;
+      const finalCustomContent = custom_content || initial_version?.custom_content;
+      const finalVariables = variables.length > 0 ? variables : (initial_version?.variables ? Object.entries(initial_version.variables).map(([key, value]) => ({
+        variable_name: key,
+        variable_type: this.inferVariableType(key),
+        default_value: value || '',
+        is_required: false,
+        display_order: 0
+      })) : []);
+
+      // Extract dimensions from ZPL content if not provided
+      let finalWidthMm = width_mm;
+      let finalHeightMm = height_mm;
+
+      if (finalZplContent && (!finalWidthMm || !finalHeightMm)) {
+        const pwMatch = finalZplContent.match(/\^PW(\d+)/);
+        const llMatch = finalZplContent.match(/\^LL(\d+)/);
+
+        if (pwMatch && llMatch) {
+          // Convert dots to millimeters (203 DPI = 8 dots per mm)
+          const widthDots = parseInt(pwMatch[1], 10);
+          const heightDots = parseInt(llMatch[1], 10);
+          finalWidthMm = Math.round((widthDots / 203) * 25.4); // Convert to mm
+          finalHeightMm = Math.round((heightDots / 203) * 25.4);
+        } else {
+          // Default dimensions if not found in ZPL
+          finalWidthMm = finalWidthMm || 50.8; // 2 inches
+          finalHeightMm = finalHeightMm || 25.4; // 1 inch
+        }
+      }
       
       // Start transaction
       await dbManager.query('BEGIN');
@@ -282,7 +317,7 @@ export class TemplateManagementService {
                     panel_type, width_mm, height_mm, is_active, is_default,
                     created_at, updated_at
         `, [name, description, category_id, template_type, label_type,
-            panel_type || null, width_mm, height_mm, is_default, userId]);
+            panel_type || null, finalWidthMm, finalHeightMm, is_default, userId]);
         
         const template = templateResult.rows[0];
         
@@ -294,11 +329,11 @@ export class TemplateManagementService {
           )
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
           RETURNING id, version_number, is_current, created_at
-        `, [template.id, '1.0', zpl_content, pdf_content, html_content, custom_content, true, userId]);
+        `, [template.id, initial_version?.version_number || '1.0', finalZplContent, finalPdfContent, finalHtmlContent, finalCustomContent, true, userId]);
         
         // Create variables
-        if (variables.length > 0) {
-          for (const variable of variables) {
+        if (finalVariables.length > 0) {
+          for (const variable of finalVariables) {
             await dbManager.query(`
               INSERT INTO label_template_variables (
                 template_id, variable_name, variable_type, default_value,
@@ -330,7 +365,7 @@ export class TemplateManagementService {
           data: {
             ...template,
             current_version: versionResult.rows[0],
-            variables: variables
+            variables: finalVariables
           }
         };
         

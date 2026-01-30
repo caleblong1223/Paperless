@@ -27,7 +27,7 @@ const config = {
   password: process.env.DB_PASSWORD || ''
 };
 
-const MIGRATION_FILE = join(__dirname, '../migrations/024_relax_criteria_validation_for_fail_results.sql');
+const MIGRATION_FILE = join(__dirname, '../migrations/076_relax_criteria_validation_for_fail_results.sql');
 
 async function runMigration() {
   const client = new Client(config);

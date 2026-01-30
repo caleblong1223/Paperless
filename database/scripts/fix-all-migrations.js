@@ -73,9 +73,9 @@ const filesToFix = [
   '011_create_foreign_key_relationships_and_constraints.sql',
   '012_create_performance_indexes_and_query_optimization.sql',
   '013_add_encryption_support.sql',
-  '013_create_database_triggers_and_stored_procedures.sql',
-  '014_populate_initial_data_and_test_dataset.sql',
-  '017_create_security_events_table.sql'
+  '065_create_database_triggers_and_stored_procedures.sql',
+  '066_populate_initial_data_and_test_dataset.sql',
+  '067_create_security_events_table.sql'
 ];
 
 filesToFix.forEach(filename => {

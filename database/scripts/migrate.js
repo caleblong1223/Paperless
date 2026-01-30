@@ -99,8 +99,46 @@ class MigrationRunner {
     const files = readdirSync(MIGRATIONS_DIR)
       .filter(file => file.endsWith('.sql'))
       .sort();
-    
+
     return files;
+  }
+
+  async checkForDuplicateNumbers(migrationFiles) {
+    const numberMap = new Map();
+    let hasDuplicates = false;
+
+    for (const filename of migrationFiles) {
+      const match = filename.match(/^(\d{3})_(.+)\.sql$/);
+      if (!match) continue; // Skip invalid filenames like template
+
+      const number = parseInt(match[1], 10);
+      if (numberMap.has(number)) {
+        numberMap.get(number).push(filename);
+      } else {
+        numberMap.set(number, [filename]);
+      }
+    }
+
+    console.log('\n🔍 Checking for duplicate migration numbers...');
+
+    for (const [number, files] of numberMap) {
+      if (files.length > 1) {
+        hasDuplicates = true;
+        console.log(`\n❌ DUPLICATE MIGRATION NUMBER ${number.toString().padStart(3, '0')}:`);
+        files.forEach(file => console.log(`   - ${file}`));
+      }
+    }
+
+    if (hasDuplicates) {
+      console.log('\n⚠️  WARNING: Duplicate migration numbers detected!');
+      console.log('   This can cause confusion and potential conflicts.');
+      console.log('   Consider running: node scripts/validate-migration-numbers.js suggest-renames');
+      console.log('   Or use the validation script to fix duplicates automatically.\n');
+    } else {
+      console.log('✅ No duplicate migration numbers found.\n');
+    }
+
+    return hasDuplicates;
   }
 
   generateChecksum(content) {
@@ -277,33 +315,36 @@ class MigrationRunner {
     try {
       await this.connect();
       await this.ensureMigrationTable();
-      
+
       const migrationFiles = await this.getMigrationFiles();
       const executedMigrations = await this.getExecutedMigrations();
-      
+
       console.log(`📁 Found ${migrationFiles.length} migration files`);
       console.log(`📊 ${executedMigrations.length} migrations already executed`);
-      
+
+      // Check for duplicate migration numbers
+      const hasDuplicates = await this.checkForDuplicateNumbers(migrationFiles);
+
       const pendingMigrations = migrationFiles.filter(
         file => !executedMigrations.includes(file)
       );
-      
+
       if (pendingMigrations.length === 0) {
         console.log('🎉 All migrations are up to date!');
         return;
       }
-      
+
       console.log(`⏳ Running ${pendingMigrations.length} pending migrations...`);
-      
+
       for (const migration of pendingMigrations) {
         await this.executeMigration(migration);
       }
-      
+
       console.log('🎉 All migrations completed successfully!');
-      
+
       // Show final status
       await this.showStatus();
-      
+
     } catch (error) {
       console.error('💥 Migration process failed:', error.message);
       process.exit(1);

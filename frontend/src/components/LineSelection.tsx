@@ -134,6 +134,7 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === storageKey && e.newValue) {
         if (e.newValue === 'LINE_1' || e.newValue === 'LINE_2') {
+          console.log('🔄 Storage event detected, updating line selection:', { key: e.key, newValue: e.newValue });
           setSelectedLine(e.newValue);
         }
       }
@@ -142,6 +143,25 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
     window.addEventListener('storage', handleStorageChange);
     return () => window.removeEventListener('storage', handleStorageChange);
   }, [storageKey]);
+
+  // Also check localStorage on every render to catch changes that might have been missed
+  // This is a fallback for cases where storage events don't fire
+  React.useEffect(() => {
+    const checkStorage = () => {
+      const current = localStorage.getItem(storageKey);
+      if (current && (current === 'LINE_1' || current === 'LINE_2') && current !== selectedLine) {
+        console.log('🔄 Storage sync: updating from localStorage check:', { current, selectedLine });
+        setSelectedLine(current);
+      }
+    };
+
+    // Check immediately
+    checkStorage();
+
+    // Also check periodically (fallback for edge cases)
+    const interval = setInterval(checkStorage, 1000);
+    return () => clearInterval(interval);
+  }, [storageKey, selectedLine]);
 
   return [selectedLine, updateLineSelection];
 }

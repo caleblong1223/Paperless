@@ -120,12 +120,10 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
 
   const [selectedLine, setSelectedLine] = useState<LineType>(() => {
     const saved = localStorage.getItem(storageKey);
-    console.log('🎯 Initializing useLineSelection:', { storageKey, saved, stationId, effectiveUserId });
     return (saved === 'LINE_1' || saved === 'LINE_2') ? saved : 'LINE_1';
   });
 
   const updateLineSelection = (line: LineType) => {
-    console.log('🔄 Updating line selection:', { storageKey, oldLine: selectedLine, newLine: line });
     setSelectedLine(line);
     localStorage.setItem(storageKey, line);
   };
@@ -134,7 +132,6 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === storageKey && e.newValue) {
         if (e.newValue === 'LINE_1' || e.newValue === 'LINE_2') {
-          console.log('🔄 Storage event detected, updating line selection:', { key: e.key, newValue: e.newValue });
           setSelectedLine(e.newValue);
         }
       }
@@ -144,18 +141,17 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
     return () => window.removeEventListener('storage', handleStorageChange);
   }, [storageKey]);
 
-  // Also check localStorage on every render to catch changes that might have been missed
-  // This is a fallback for cases where storage events don't fire
+  // Also check localStorage periodically to catch changes that might have been missed
+  // This is a fallback for cases where storage events don't fire reliably
   React.useEffect(() => {
     const checkStorage = () => {
       const current = localStorage.getItem(storageKey);
       if (current && (current === 'LINE_1' || current === 'LINE_2') && current !== selectedLine) {
-        console.log('🔄 Storage sync: updating from localStorage check:', { current, selectedLine });
         setSelectedLine(current);
       }
     };
 
-    // Check immediately
+    // Check immediately on mount
     checkStorage();
 
     // Also check periodically (fallback for edge cases)

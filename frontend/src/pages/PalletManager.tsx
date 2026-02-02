@@ -355,7 +355,6 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       const response = await makeAuthenticatedRequest(`/api/v1/pallets/${palletId}/sheet`, {
         method: 'GET'
       });
-      });
       console.log('Fetch response received, status:', response.status, response.statusText);
 
       if (!response.ok) {

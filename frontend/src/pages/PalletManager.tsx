@@ -43,6 +43,37 @@ const getAccessToken = () => {
   return null;
 };
 
+// Helper to handle API requests with proper error handling
+const makeAuthenticatedRequest = async (url: string, options: RequestInit = {}) => {
+  const token = getAccessToken();
+  if (!token) {
+    throw new Error('No access token available');
+  }
+
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+  // Handle 401 errors by triggering logout
+  if (response.status === 401) {
+    console.warn('Authentication failed, triggering logout');
+    // Clear auth data and redirect to login
+    localStorage.removeItem('auth_tokens');
+    localStorage.removeItem('auth_user');
+    localStorage.removeItem('auth_session');
+    localStorage.removeItem('auth_local_expiry');
+    window.location.href = '/login';
+    throw new Error('Authentication expired - redirecting to login');
+  }
+
+  return response;
+};
+
 interface ManufacturingOrderOption {
   id: number;
   orderNumber: string;
@@ -211,17 +242,12 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       const data = await requestDeduplication.execute(
         'pallet_info_current',
         async () => {
-          const response = await fetch('/api/v1/pallets/current', {
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'Content-Type': 'application/json'
-            }
-          });
-          
+          const response = await makeAuthenticatedRequest('/api/v1/pallets/current');
+
           if (response.status === 404) {
             return { status: 404, data: null };
           } else if (response.status === 401) {
-            console.warn('Authentication failed for pallet info request');
+            // makeAuthenticatedRequest already handles 401 by logging out
             return { status: 401, data: null };
           } else if (response.status === 429) {
             const retryAfter = parseInt(response.headers.get('Retry-After') || '60', 10);
@@ -809,20 +835,10 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
 
   // Activate a pallet to become the current working pallet
   const handleActivatePallet = useCallback(async (palletId: number) => {
-    const token = getAccessToken();
-    if (!token) {
-      alert('Authentication required');
-      return;
-    }
-
     try {
       setActivatingPalletId(palletId);
-      const response = await fetch(`/api/v1/pallets/${palletId}/activate`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
+      const response = await makeAuthenticatedRequest(`/api/v1/pallets/${palletId}/activate`, {
+        method: 'POST'
       });
 
       const data = await response.json().catch(() => ({}));

@@ -23,32 +23,22 @@ interface LineSelectionProps {
  * The selected line is stored in localStorage per inspector and station,
  * and persists across sessions.
  */
-export default function LineSelection({ 
-  stationId, 
-  userId, 
+export default function LineSelection({
+  stationId,
+  userId,
   onLineChange,
-  className = '' 
+  className = ''
 }: LineSelectionProps) {
-  // Get user ID from localStorage if not provided
-  const effectiveUserId = userId || localStorage.getItem('userId') || 'default';
-  
-  // Storage key for this inspector and station
-  const storageKey = `inspector_line_selection_${effectiveUserId}_station_${stationId}`;
-  
-  // Load persisted line selection
-  const [selectedLine, setSelectedLine] = useState<LineType>(() => {
-    const saved = localStorage.getItem(storageKey);
-    return (saved === 'LINE_1' || saved === 'LINE_2') ? saved : 'LINE_1';
-  });
+  // Use the centralized hook for line selection
+  const [selectedLine, setSelectedLine] = useLineSelection(stationId, userId);
 
-  // Save to localStorage whenever selection changes
+  // Call onLineChange when line changes (for backward compatibility)
   useEffect(() => {
-    localStorage.setItem(storageKey, selectedLine);
     onLineChange?.(selectedLine);
-  }, [selectedLine, storageKey, onLineChange]);
+  }, [selectedLine, onLineChange]);
 
   const handleToggle = () => {
-    setSelectedLine(prev => prev === 'LINE_1' ? 'LINE_2' : 'LINE_1');
+    setSelectedLine(selectedLine === 'LINE_1' ? 'LINE_2' : 'LINE_1');
   };
 
   return (
@@ -122,16 +112,21 @@ export default function LineSelection({
 }
 
 /**
- * Hook to get the current line selection for an inspector and station
+ * Hook to get and set the current line selection for an inspector and station
  */
-export function useLineSelection(stationId: number, userId?: string): LineType {
+export function useLineSelection(stationId: number, userId?: string): [LineType, (line: LineType) => void] {
   const effectiveUserId = userId || localStorage.getItem('userId') || 'default';
   const storageKey = `inspector_line_selection_${effectiveUserId}_station_${stationId}`;
-  
+
   const [selectedLine, setSelectedLine] = useState<LineType>(() => {
     const saved = localStorage.getItem(storageKey);
     return (saved === 'LINE_1' || saved === 'LINE_2') ? saved : 'LINE_1';
   });
+
+  const updateLineSelection = (line: LineType) => {
+    setSelectedLine(line);
+    localStorage.setItem(storageKey, line);
+  };
 
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
@@ -146,5 +141,5 @@ export function useLineSelection(stationId: number, userId?: string): LineType {
     return () => window.removeEventListener('storage', handleStorageChange);
   }, [storageKey]);
 
-  return selectedLine;
+  return [selectedLine, updateLineSelection];
 }

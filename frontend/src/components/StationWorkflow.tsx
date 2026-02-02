@@ -158,7 +158,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [workflowStatus, setWorkflowStatus] = useState<'idle' | 'scanning' | 'inspecting' | 'completed'>('idle');
   
   // Line selection - persistent per inspector and station
-  const lineSelection = useLineSelection(currentStationId || 1);
+  const [lineSelection] = useLineSelection(currentStationId || 1);
   
   // Offline sync status
   const [isOnline, setIsOnline] = useState(navigator.onLine);

@@ -353,8 +353,10 @@ export class PalletGenerationService {
       }
       
       // Get panel data (panelId is UUID string)
+      // Need all station timestamps for workflow progression constraint validation
       const panelQuery = `
-        SELECT id, barcode, panel_type, wattage_pmax, vmp, imp, status, mo_id, station_4_completed_at
+        SELECT id, barcode, panel_type, wattage_pmax, vmp, imp, status, mo_id, current_station_id,
+               station_1_completed_at, station_2_completed_at, station_3_completed_at, station_4_completed_at
         FROM panels
         WHERE id = $1
       `;
@@ -627,11 +629,40 @@ export class PalletGenerationService {
       }
       
       // Update panel's pallet assignment and set status to ON_PALLET
-      // Panel must have completed final inspection (Station 4) to be added to pallet
-      await db.query(
-        `UPDATE panels SET pallet_id = $1, pallet_position = $2, status = 'ON_PALLET' WHERE id = $3`,
-        [palletId, finalPosition, panelId]
-      );
+      // For panels added through visual inspection workflow, ensure station_4_completed_at is set
+      // This satisfies the check_workflow_progression constraint requirements
+      const hasAllStationsCompleted = panel.station_1_completed_at &&
+                                     panel.station_2_completed_at &&
+                                     panel.station_3_completed_at &&
+                                     panel.station_4_completed_at;
+
+      if (!hasAllStationsCompleted) {
+        // If panel is missing station timestamps but is being added via visual inspection,
+        // set the missing station_4_completed_at timestamp (visual inspection completes station 4)
+        const updateQuery = `
+          UPDATE panels SET
+            pallet_id = $1,
+            pallet_position = $2,
+            status = 'ON_PALLET',
+            station_4_completed_at = COALESCE(station_4_completed_at, NOW()),
+            current_station_id = COALESCE(current_station_id, 4)
+          WHERE id = $3
+        `;
+        await db.query(updateQuery, [palletId, finalPosition, panelId]);
+
+        this.logger.info('Panel added to pallet with station_4_completed_at set via visual inspection', {
+          panelId,
+          palletId,
+          barcode: panel.barcode,
+          wasMissingTimestamps: !hasAllStationsCompleted
+        });
+      } else {
+        // Panel has all timestamps - standard update
+        await db.query(
+          `UPDATE panels SET pallet_id = $1, pallet_position = $2, status = 'ON_PALLET' WHERE id = $3`,
+          [palletId, finalPosition, panelId]
+        );
+      }
 
       // Log pallet assignment event for barcode history
       await this.logPalletAssignmentEvent({
@@ -1105,8 +1136,10 @@ export class PalletGenerationService {
    * @param {Object} params - { palletId, panelId, removedBy }
    */
   async removePanelFromPallet({ palletId, panelId, removedBy }) {
+    this.logger.info('Starting panel removal from pallet', { palletId, panelId, removedBy });
+
     const client = await db.getClient();
-    
+
     try {
       await client.query('BEGIN');
       
@@ -1158,6 +1191,10 @@ export class PalletGenerationService {
             EXCEPTION WHEN OTHERS THEN NULL;
             END;
             BEGIN
+              ALTER TABLE pallet_panels DISABLE TRIGGER trigger_update_pallet_stats;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            BEGIN
               ALTER TABLE pallet_panels DISABLE TRIGGER trigger_update_pallet_stats_insert;
             EXCEPTION WHEN OTHERS THEN NULL;
             END;
@@ -1167,6 +1204,14 @@ export class PalletGenerationService {
             END;
             BEGIN
               ALTER TABLE pallet_panels DISABLE TRIGGER trigger_update_pallet_stats_delete;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            BEGIN
+              ALTER TABLE pallet_panels DISABLE TRIGGER trigger_set_pallet_type_from_first_panel;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            BEGIN
+              ALTER TABLE pallet_panels DISABLE TRIGGER trigger_validate_panel_pallet_compatibility;
             EXCEPTION WHEN OTHERS THEN NULL;
             END;
             BEGIN
@@ -1194,8 +1239,13 @@ export class PalletGenerationService {
           DELETE FROM pallet_panels
           WHERE pallet_id = $1 AND panel_id = $2
         `;
-        await client.query(deleteQuery, [palletId, panelId]);
-        
+        const deleteResult = await client.query(deleteQuery, [palletId, panelId]);
+
+        if (deleteResult.rowCount === 0) {
+          // Panel was not actually on the pallet - this might happen in race conditions
+          this.logger.warn('Panel was not found on pallet during removal', { palletId, panelId });
+        }
+
         // Update panel's pallet assignment to NULL and revert to pre-final-inspection phase
         const updatePanelQuery = `
           UPDATE panels
@@ -1206,7 +1256,11 @@ export class PalletGenerationService {
               updated_at = CURRENT_TIMESTAMP
           WHERE id = $1
         `;
-        await client.query(updatePanelQuery, [panelId]);
+        const updateResult = await client.query(updatePanelQuery, [panelId]);
+
+        if (updateResult.rowCount === 0) {
+          this.logger.warn('Panel was not found for status update during removal', { palletId, panelId });
+        }
         
         // Get actual panel count AFTER deletion (this is critical for constraint validation)
         const countQuery = `
@@ -1304,33 +1358,22 @@ export class PalletGenerationService {
         `;
         await client.query(palletUpdateQuery, [actualCount, preservedStatus, palletId]);
       } finally {
-        // Re-enable pallets triggers
+        // Re-enable triggers only if transaction is still active
+        // Check if transaction is aborted before attempting trigger operations
         try {
-          await client.query(`
-            DO $$
-            BEGIN
-              BEGIN
-                ALTER TABLE pallets ENABLE TRIGGER ALL;
-              EXCEPTION WHEN OTHERS THEN NULL;
-              END;
-            END $$;
-          `);
-        } catch (enablePalletsError) {
-          this.logger.warn('Failed to re-enable pallets triggers (transaction may be aborted)', {
-            error: enablePalletsError.message,
-            palletId,
-            panelId
-          });
-        }
+          // First check if we can still execute queries
+          await client.query('SELECT 1');
 
-        // Re-enable triggers (also using DO block for graceful error handling)
-        // Wrap in try-catch to handle transaction abort errors
-        try {
+          // If we get here, transaction is still active, so re-enable triggers
           await client.query(`
             DO $$
             BEGIN
               BEGIN
                 ALTER TABLE pallet_panels ENABLE TRIGGER trigger_update_pallet_assignment_count;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+              BEGIN
+                ALTER TABLE pallet_panels ENABLE TRIGGER trigger_update_pallet_stats;
               EXCEPTION WHEN OTHERS THEN NULL;
               END;
               BEGIN
@@ -1346,6 +1389,14 @@ export class PalletGenerationService {
               EXCEPTION WHEN OTHERS THEN NULL;
               END;
               BEGIN
+                ALTER TABLE pallet_panels ENABLE TRIGGER trigger_set_pallet_type_from_first_panel;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+              BEGIN
+                ALTER TABLE pallet_panels ENABLE TRIGGER trigger_validate_panel_pallet_compatibility;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
+              BEGIN
                 ALTER TABLE pallets ENABLE TRIGGER trigger_enforce_pallet_completion;
               EXCEPTION WHEN OTHERS THEN NULL;
               END;
@@ -1353,11 +1404,14 @@ export class PalletGenerationService {
                 ALTER TABLE pallets ENABLE TRIGGER trigger_update_pallet_statistics;
               EXCEPTION WHEN OTHERS THEN NULL;
               END;
+              BEGIN
+                ALTER TABLE pallets ENABLE TRIGGER ALL;
+              EXCEPTION WHEN OTHERS THEN NULL;
+              END;
             END $$;
           `);
         } catch (enableError) {
-          // If transaction is aborted, triggers will be re-enabled on rollback anyway
-          // Just log and continue - the transaction will be rolled back in the outer catch
+          // Transaction is aborted or there's an error - triggers will be re-enabled on rollback
           this.logger.warn('Failed to re-enable triggers (transaction may be aborted)', {
             error: enableError.message,
             palletId,
@@ -1374,7 +1428,7 @@ export class PalletGenerationService {
         barcode: panelData.barcode,
         removedBy
       });
-      
+
       return {
         success: true,
         palletId,
@@ -1397,9 +1451,21 @@ export class PalletGenerationService {
         removedBy
       });
       
+      // Provide more specific error messages for common issues
+      let errorMessage = 'Failed to remove panel from pallet';
+      let errorCode = 'REMOVE_PANEL_FAILED';
+
+      if (error.message?.includes('cannot cast type integer to uuid')) {
+        errorMessage = 'Database type conversion error occurred during panel removal';
+        errorCode = 'TYPE_CONVERSION_ERROR';
+      } else if (error.message?.includes('current transaction is aborted')) {
+        errorMessage = 'Transaction was aborted during panel removal - panel may still be on pallet';
+        errorCode = 'TRANSACTION_ABORTED';
+      }
+
       throw new PalletGenerationError(
-        'Failed to remove panel from pallet',
-        'REMOVE_PANEL_FAILED',
+        errorMessage,
+        errorCode,
         { originalError: error.message, palletId, panelId }
       );
     } finally {

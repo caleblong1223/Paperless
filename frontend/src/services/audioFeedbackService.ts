@@ -66,6 +66,10 @@ export class AudioFeedbackService {
         const response = await fetch(url);
         // Check if response is OK before trying to decode
         if (!response.ok) {
+          if (response.status === 404) {
+            // Expected - sound files are optional, tones will be generated as fallback
+            continue;
+          }
           console.warn(`Sound file not found: ${url} (${response.status})`);
           continue; // Skip this sound, will use generated tone as fallback
         }
@@ -79,8 +83,8 @@ export class AudioFeedbackService {
         this.audioCache.set(key, audioBuffer);
       } catch (error) {
         // Silently fail - will use generated tone as fallback
-        // Only log if it's not a 404 (file not found)
-        if (error instanceof Error && !error.message.includes('404')) {
+        // Only log unexpected errors (not 404 or decoding failures from missing files)
+        if (error instanceof Error && !error.message.includes('404') && !error.message.includes('Decoding failed')) {
           console.warn(`Failed to load sound: ${key}`, error);
         }
       }

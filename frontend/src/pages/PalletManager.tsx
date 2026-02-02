@@ -735,12 +735,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       
       // Check for relevant panel history (failures, repairs)
       try {
-        const historyResponse = await fetch(`/api/v1/barcode/history/${encodeURIComponent(barcode)}`, {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          }
-        });
+        const historyResponse = await makeAuthenticatedRequest(`/api/v1/barcode/history/${encodeURIComponent(barcode)}`);
         
         if (historyResponse.ok) {
           const historyData = await historyResponse.json();
@@ -886,12 +881,8 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       }
       
       // Add panel to pallet
-      const addResponse = await fetch(`/api/v1/pallets/${palletToEdit.id}/panels`, {
+      const addResponse = await makeAuthenticatedRequest(`/api/v1/pallets/${palletToEdit.id}/panels`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
         body: JSON.stringify({
           panelId: panel.id,
           panelBarcode: barcode,
@@ -1957,13 +1948,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                     // Check for relevant panel history (failures, repairs) before opening inspection
                     const panelBarcode = rescanInfo.panel.barcode;
                     try {
-                      const token = getAccessToken();
-                      const historyResponse = await fetch(`/api/v1/barcode/history/${encodeURIComponent(panelBarcode)}`, {
-                        headers: {
-                          'Authorization': `Bearer ${token}`,
-                          'Content-Type': 'application/json'
-                        }
-                      });
+                      const historyResponse = await makeAuthenticatedRequest(`/api/v1/barcode/history/${encodeURIComponent(panelBarcode)}`);
                       
                       if (historyResponse.ok) {
                         const historyData = await historyResponse.json();

@@ -567,6 +567,28 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
   try {
     
     if (existingPanel) {
+      // VALIDATION: Check if panel's line assignment matches inspector's line selection
+      // Only validate for stations 1-4 where line selection is relevant
+      if (numericId >= 1 && numericId <= 4 && inspectorLineSelection) {
+        if (existingPanel.line_assignment !== inspectorLineSelection) {
+          logger.warn('Panel line assignment mismatch - blocking scan', {
+            barcode: normalizedBarcode,
+            panelId: existingPanel.id,
+            panelLineAssignment: existingPanel.line_assignment,
+            inspectorLineSelection,
+            stationId: numericId
+          });
+          return res.status(403).json({
+            success: false,
+            error: `Panel is assigned to ${existingPanel.line_assignment.replace('_', ' ').toLowerCase()} but you selected ${inspectorLineSelection.replace('_', ' ').toLowerCase()}. Please switch to the correct line or scan a panel assigned to your selected line.`,
+            code: 'LINE_ASSIGNMENT_MISMATCH',
+            panelLineAssignment: existingPanel.line_assignment,
+            inspectorLineSelection,
+            panelId: existingPanel.id
+          });
+        }
+      }
+
       // Panel exists - check if it's been scanned at this station before
       // Use inspector's line selection if provided, otherwise default to LINE_1
       const lineForStation = inspectorLineSelection || 'LINE_1';
@@ -1297,7 +1319,42 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       }
       
       const numericStationId = stationIdResult.rows[0].id;
-      
+
+      // VALIDATION: Check if panel's line assignment matches inspector's line selection
+      // Only validate for stations 1-4 where line selection is relevant
+      if (numericId >= 1 && numericId <= 4 && inspectorLineSelection) {
+        // Get panel's line assignment
+        const panelLineQuery = `SELECT line_assignment FROM panels WHERE id = $1`;
+        const panelLineResult = await db.query(panelLineQuery, [panelId]);
+
+        if (panelLineResult.rows.length === 0) {
+          return res.status(404).json({
+            success: false,
+            error: 'Panel not found',
+            code: 'PANEL_NOT_FOUND',
+            panelId
+          });
+        }
+
+        const panelLineAssignment = panelLineResult.rows[0].line_assignment;
+        if (panelLineAssignment !== inspectorLineSelection) {
+          logger.warn('Panel line assignment mismatch - blocking inspection', {
+            panelId,
+            panelLineAssignment,
+            inspectorLineSelection,
+            stationId: numericId
+          });
+          return res.status(403).json({
+            success: false,
+            error: `Panel is assigned to ${panelLineAssignment.replace('_', ' ').toLowerCase()} but you selected ${inspectorLineSelection.replace('_', ' ').toLowerCase()}. Please switch to the correct line or scan a panel assigned to your selected line.`,
+            code: 'LINE_ASSIGNMENT_MISMATCH',
+            panelLineAssignment,
+            inspectorLineSelection,
+            panelId
+          });
+        }
+      }
+
       // Store verification note if needed (will be appended to notes later)
       let verificationNote = '';
       

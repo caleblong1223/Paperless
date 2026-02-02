@@ -292,8 +292,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_update_security_events_created_at
-  BEFORE UPDATE ON security_events
+DROP TRIGGER IF EXISTS trigger_update_security_events_created_at ON security_events;
+CREATE TRIGGER trigger_update_security_events_created_at BEFORE UPDATE ON security_events
   FOR EACH ROW
   EXECUTE FUNCTION update_security_events_created_at();
 

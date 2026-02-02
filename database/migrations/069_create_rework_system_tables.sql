@@ -63,10 +63,10 @@ CREATE TABLE failure_reasons (
 );
 
 -- Create indexes for failure_reasons
-CREATE INDEX idx_failure_reasons_category ON failure_reasons(category);
-CREATE INDEX idx_failure_reasons_severity ON failure_reasons(severity);
-CREATE INDEX idx_failure_reasons_active ON failure_reasons(is_active) WHERE is_active = TRUE;
-CREATE INDEX idx_failure_reasons_specialist ON failure_reasons(requires_specialist) WHERE requires_specialist = TRUE;
+CREATE INDEX IF NOT EXISTS idx_failure_reasons_category ON failure_reasons(category);
+CREATE INDEX IF NOT EXISTS idx_failure_reasons_severity ON failure_reasons(severity);
+CREATE INDEX IF NOT EXISTS idx_failure_reasons_active ON failure_reasons(is_active) WHERE is_active = TRUE;
+CREATE INDEX IF NOT EXISTS idx_failure_reasons_specialist ON failure_reasons(requires_specialist) WHERE requires_specialist = TRUE;
 
 -- ============================================================================
 -- Table 2: rework_queue - Active rework queue with priority management
@@ -145,22 +145,22 @@ CREATE TABLE rework_queue (
 );
 
 -- Create indexes for rework_queue
-CREATE INDEX idx_rework_queue_panel_id ON rework_queue(panel_id);
-CREATE INDEX idx_rework_queue_status ON rework_queue(status);
-CREATE INDEX idx_rework_queue_priority ON rework_queue(priority DESC, queued_at ASC);
-CREATE INDEX idx_rework_queue_failure_category ON rework_queue(failure_category);
-CREATE INDEX idx_rework_queue_severity ON rework_queue(severity);
-CREATE INDEX idx_rework_queue_assigned_to ON rework_queue(assigned_to_operator_id);
-CREATE INDEX idx_rework_queue_rework_station ON rework_queue(rework_station_id);
-CREATE INDEX idx_rework_queue_queued_at ON rework_queue(queued_at);
-CREATE INDEX idx_rework_queue_mo_id ON rework_queue(manufacturing_order_id);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_panel_id ON rework_queue(panel_id);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_status ON rework_queue(status);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_priority ON rework_queue(priority DESC, queued_at ASC);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_failure_category ON rework_queue(failure_category);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_severity ON rework_queue(severity);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_assigned_to ON rework_queue(assigned_to_operator_id);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_rework_station ON rework_queue(rework_station_id);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_queued_at ON rework_queue(queued_at);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_mo_id ON rework_queue(manufacturing_order_id);
 
 -- Composite indexes for common queries
-CREATE INDEX idx_rework_queue_status_priority ON rework_queue(status, priority DESC) 
+CREATE INDEX IF NOT EXISTS idx_rework_queue_status_priority ON rework_queue(status, priority DESC) 
     WHERE status IN ('QUEUED', 'ASSIGNED');
-CREATE INDEX idx_rework_queue_category_status ON rework_queue(failure_category, status);
-CREATE INDEX idx_rework_queue_line_status ON rework_queue(line_assignment, status);
-CREATE INDEX idx_rework_queue_aging ON rework_queue(queued_at, status) 
+CREATE INDEX IF NOT EXISTS idx_rework_queue_category_status ON rework_queue(failure_category, status);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_line_status ON rework_queue(line_assignment, status);
+CREATE INDEX IF NOT EXISTS idx_rework_queue_aging ON rework_queue(queued_at, status) 
     WHERE status IN ('QUEUED', 'ASSIGNED', 'IN_PROGRESS');
 
 -- ============================================================================
@@ -234,19 +234,19 @@ CREATE TABLE panel_process_cycles (
 );
 
 -- Create indexes for panel_process_cycles
-CREATE INDEX idx_process_cycles_panel_id ON panel_process_cycles(panel_id);
-CREATE INDEX idx_process_cycles_cycle_number ON panel_process_cycles(panel_id, cycle_number);
-CREATE INDEX idx_process_cycles_status ON panel_process_cycles(cycle_status);
-CREATE INDEX idx_process_cycles_type ON panel_process_cycles(cycle_type);
-CREATE INDEX idx_process_cycles_started_at ON panel_process_cycles(started_at);
-CREATE INDEX idx_process_cycles_completed_at ON panel_process_cycles(completed_at);
-CREATE INDEX idx_process_cycles_rework_queue ON panel_process_cycles(rework_queue_id);
-CREATE INDEX idx_process_cycles_first_pass ON panel_process_cycles(first_pass_yield) 
+CREATE INDEX IF NOT EXISTS idx_process_cycles_panel_id ON panel_process_cycles(panel_id);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_cycle_number ON panel_process_cycles(panel_id, cycle_number);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_status ON panel_process_cycles(cycle_status);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_type ON panel_process_cycles(cycle_type);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_started_at ON panel_process_cycles(started_at);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_completed_at ON panel_process_cycles(completed_at);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_rework_queue ON panel_process_cycles(rework_queue_id);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_first_pass ON panel_process_cycles(first_pass_yield) 
     WHERE first_pass_yield = FALSE;
 
 -- JSONB indexes for complex queries
-CREATE INDEX idx_process_cycles_stations_visited ON panel_process_cycles USING gin(stations_visited);
-CREATE INDEX idx_process_cycles_failure_points ON panel_process_cycles USING gin(failure_points);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_stations_visited ON panel_process_cycles USING gin(stations_visited);
+CREATE INDEX IF NOT EXISTS idx_process_cycles_failure_points ON panel_process_cycles USING gin(failure_points);
 
 -- ============================================================================
 -- Table 4: rework_actions - Detailed rework action logging
@@ -326,25 +326,25 @@ CREATE TABLE rework_actions (
 );
 
 -- Create indexes for rework_actions
-CREATE INDEX idx_rework_actions_cycle_id ON rework_actions(process_cycle_id);
-CREATE INDEX idx_rework_actions_queue_id ON rework_actions(rework_queue_id);
-CREATE INDEX idx_rework_actions_panel_id ON rework_actions(panel_id);
-CREATE INDEX idx_rework_actions_type ON rework_actions(action_type);
-CREATE INDEX idx_rework_actions_performed_by ON rework_actions(performed_by);
-CREATE INDEX idx_rework_actions_started_at ON rework_actions(action_started_at);
-CREATE INDEX idx_rework_actions_completed_at ON rework_actions(action_completed_at);
-CREATE INDEX idx_rework_actions_verification ON rework_actions(verification_result);
-CREATE INDEX idx_rework_actions_verified_by ON rework_actions(verified_by);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_cycle_id ON rework_actions(process_cycle_id);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_queue_id ON rework_actions(rework_queue_id);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_panel_id ON rework_actions(panel_id);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_type ON rework_actions(action_type);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_performed_by ON rework_actions(performed_by);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_started_at ON rework_actions(action_started_at);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_completed_at ON rework_actions(action_completed_at);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_verification ON rework_actions(verification_result);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_verified_by ON rework_actions(verified_by);
 
 -- Composite indexes for analytics
-CREATE INDEX idx_rework_actions_type_time ON rework_actions(action_type, time_spent_minutes);
-CREATE INDEX idx_rework_actions_operator_effectiveness ON rework_actions(performed_by, effectiveness_rating);
-CREATE INDEX idx_rework_actions_date_type ON rework_actions(DATE(action_started_at), action_type);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_type_time ON rework_actions(action_type, time_spent_minutes);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_operator_effectiveness ON rework_actions(performed_by, effectiveness_rating);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_date_type ON rework_actions(DATE(action_started_at), action_type);
 
 -- JSONB indexes
-CREATE INDEX idx_rework_actions_parts_used ON rework_actions USING gin(parts_used);
-CREATE INDEX idx_rework_actions_before_photos ON rework_actions USING gin(before_photos);
-CREATE INDEX idx_rework_actions_after_photos ON rework_actions USING gin(after_photos);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_parts_used ON rework_actions USING gin(parts_used);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_before_photos ON rework_actions USING gin(before_photos);
+CREATE INDEX IF NOT EXISTS idx_rework_actions_after_photos ON rework_actions USING gin(after_photos);
 
 -- ============================================================================
 -- Triggers for automated updates
@@ -362,8 +362,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_update_failure_count
-AFTER INSERT ON rework_queue
+DROP TRIGGER IF EXISTS trigger_update_failure_count ON rework_queue;
+CREATE TRIGGER trigger_update_failure_count AFTER INSERT ON rework_queue
 FOR EACH ROW
 EXECUTE FUNCTION update_failure_reason_count();
 
@@ -384,8 +384,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_rework_queue_timestamps
-BEFORE UPDATE ON rework_queue
+DROP TRIGGER IF EXISTS trigger_rework_queue_timestamps ON rework_queue;
+CREATE TRIGGER trigger_rework_queue_timestamps BEFORE UPDATE ON rework_queue
 FOR EACH ROW
 EXECUTE FUNCTION update_rework_queue_timestamps();
 
@@ -406,8 +406,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_process_cycle_timestamps
-BEFORE UPDATE ON panel_process_cycles
+DROP TRIGGER IF EXISTS trigger_process_cycle_timestamps ON panel_process_cycles;
+CREATE TRIGGER trigger_process_cycle_timestamps BEFORE UPDATE ON panel_process_cycles
 FOR EACH ROW
 EXECUTE FUNCTION update_process_cycle_timestamps();
 
@@ -426,8 +426,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_rework_action_duration
-BEFORE UPDATE ON rework_actions
+DROP TRIGGER IF EXISTS trigger_rework_action_duration ON rework_actions;
+CREATE TRIGGER trigger_rework_action_duration BEFORE UPDATE ON rework_actions
 FOR EACH ROW
 EXECUTE FUNCTION update_rework_action_duration();
 

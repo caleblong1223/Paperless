@@ -16,7 +16,7 @@ CREATE TABLE example_table (
 
 -- Example CREATE INDEX:
 /*
-CREATE INDEX idx_example_table_name ON example_table(name);
+CREATE INDEX IF NOT EXISTS idx_example_table_name ON example_table(name);
 */
 
 -- Example ADD COLUMN:
@@ -39,8 +39,8 @@ ALTER TABLE child_table ADD CONSTRAINT fk_child_parent
 
 -- Example CREATE TRIGGER:
 /*
-CREATE TRIGGER update_example_table_updated_at 
-    BEFORE UPDATE ON example_table 
+DROP TRIGGER IF EXISTS update_example_table_updated_at ON example_table;
+CREATE TRIGGER update_example_table_updated_at BEFORE UPDATE ON example_table 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 */

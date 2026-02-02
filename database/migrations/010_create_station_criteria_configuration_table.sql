@@ -117,27 +117,27 @@ CREATE TABLE station_criteria_configurations (
 );
 
 -- Create indexes for efficient querying
-CREATE INDEX idx_station_criteria_station_id ON station_criteria_configurations(station_id);
-CREATE INDEX idx_station_criteria_name ON station_criteria_configurations(criteria_name);
-CREATE INDEX idx_station_criteria_type ON station_criteria_configurations(criteria_type);
-CREATE INDEX idx_station_criteria_category ON station_criteria_configurations(criteria_category);
-CREATE INDEX idx_station_criteria_parameter_name ON station_criteria_configurations(parameter_name);
-CREATE INDEX idx_station_criteria_active ON station_criteria_configurations(is_active);
-CREATE INDEX idx_station_criteria_effective_from ON station_criteria_configurations(effective_from);
-CREATE INDEX idx_station_criteria_created_at ON station_criteria_configurations(created_at);
-CREATE INDEX idx_station_criteria_updated_at ON station_criteria_configurations(updated_at);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_station_id ON station_criteria_configurations(station_id);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_name ON station_criteria_configurations(criteria_name);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_type ON station_criteria_configurations(criteria_type);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_category ON station_criteria_configurations(criteria_category);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_parameter_name ON station_criteria_configurations(parameter_name);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_active ON station_criteria_configurations(is_active);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_effective_from ON station_criteria_configurations(effective_from);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_created_at ON station_criteria_configurations(created_at);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_updated_at ON station_criteria_configurations(updated_at);
 
 -- Create composite indexes for common query patterns
-CREATE INDEX idx_station_criteria_station_active ON station_criteria_configurations(station_id, is_active);
-CREATE INDEX idx_station_criteria_type_active ON station_criteria_configurations(criteria_type, is_active);
-CREATE INDEX idx_station_criteria_category_active ON station_criteria_configurations(criteria_category, is_active);
-CREATE INDEX idx_station_criteria_station_type ON station_criteria_configurations(station_id, criteria_type, is_active);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_station_active ON station_criteria_configurations(station_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_type_active ON station_criteria_configurations(criteria_type, is_active);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_category_active ON station_criteria_configurations(criteria_category, is_active);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_station_type ON station_criteria_configurations(station_id, criteria_type, is_active);
 
 -- Create GIN indexes for JSONB and array fields
-CREATE INDEX idx_station_criteria_value_json_gin ON station_criteria_configurations USING GIN (parameter_value_json);
-CREATE INDEX idx_station_criteria_metadata_gin ON station_criteria_configurations USING GIN (metadata);
-CREATE INDEX idx_station_criteria_tags_gin ON station_criteria_configurations USING GIN (tags);
-CREATE INDEX idx_station_criteria_allowed_values_gin ON station_criteria_configurations USING GIN (allowed_values);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_value_json_gin ON station_criteria_configurations USING GIN (parameter_value_json);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_metadata_gin ON station_criteria_configurations USING GIN (metadata);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_tags_gin ON station_criteria_configurations USING GIN (tags);
+CREATE INDEX IF NOT EXISTS idx_station_criteria_allowed_values_gin ON station_criteria_configurations USING GIN (allowed_values);
 
 -- Add constraints
 ALTER TABLE station_criteria_configurations ADD CONSTRAINT check_criteria_name_length 
@@ -164,8 +164,8 @@ ALTER TABLE station_criteria_configurations ADD CONSTRAINT check_warning_thresho
     CHECK (warning_threshold > 0);
 
 -- Add trigger to update updated_at
-CREATE TRIGGER update_station_criteria_configurations_updated_at 
-    BEFORE UPDATE ON station_criteria_configurations 
+DROP TRIGGER IF EXISTS update_station_criteria_configurations_updated_at ON station_criteria_configurations;
+CREATE TRIGGER update_station_criteria_configurations_updated_at BEFORE UPDATE ON station_criteria_configurations 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 

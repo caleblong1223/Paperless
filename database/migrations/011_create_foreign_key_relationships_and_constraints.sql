@@ -290,7 +290,7 @@ CREATE TRIGGER trigger_update_pallet_assignment_count
 -- - Indexes on panels.mo_id, created_by, last_updated_by not explicitly needed as they're FK columns
 
 -- Indexes on manufacturing_orders - only created_by exists (no assigned_to)
-CREATE INDEX idx_manufacturing_orders_created_by ON manufacturing_orders(created_by);
+CREATE INDEX IF NOT EXISTS idx_manufacturing_orders_created_by ON manufacturing_orders(created_by);
 
 -- Indexes on pallets already created in migration 006
 -- Note: pallets table has created_by, completed_by, shipped_by (not updated_by)
@@ -299,11 +299,11 @@ CREATE INDEX idx_manufacturing_orders_created_by ON manufacturing_orders(created
 
 -- Indexes on inspections - no created_by column exists (uses inspector_id instead)
 -- Index idx_inspections_panel_id already created in migration 007
--- CREATE INDEX idx_inspections_panel_id ON inspections(panel_id);
+-- CREATE INDEX IF NOT EXISTS idx_inspections_panel_id ON inspections(panel_id);
 -- Index idx_inspections_station_id already created in migration 007
--- CREATE INDEX idx_inspections_station_id ON inspections(station_id);
+-- CREATE INDEX IF NOT EXISTS idx_inspections_station_id ON inspections(station_id);
 -- Index idx_inspections_inspector_id already created in migration 007
--- CREATE INDEX idx_inspections_inspector_id ON inspections(inspector_id);
+-- CREATE INDEX IF NOT EXISTS idx_inspections_inspector_id ON inspections(inspector_id);
 -- Inspections table doesn't have manufacturing_order_id
 
 -- Indexes for inspection_criteria_results - table doesn't exist
@@ -319,24 +319,24 @@ CREATE INDEX idx_manufacturing_orders_created_by ON manufacturing_orders(created
 
 -- Manufacturing order queries
 -- Manufacturing order indexes - no start_date column exists
--- CREATE INDEX idx_manufacturing_orders_status_date ON manufacturing_orders(status, start_date);
-CREATE INDEX idx_manufacturing_orders_priority_status ON manufacturing_orders(priority, status);
+-- CREATE INDEX IF NOT EXISTS idx_manufacturing_orders_status_date ON manufacturing_orders(status, start_date);
+CREATE INDEX IF NOT EXISTS idx_manufacturing_orders_priority_status ON manufacturing_orders(priority, status);
 
 -- Panel queries
 -- Index idx_panels_mo_status already created in migration 005
--- CREATE INDEX idx_panels_mo_status ON panels(mo_id, status);
-CREATE INDEX idx_panels_barcode_status ON panels(barcode, status);
+-- CREATE INDEX IF NOT EXISTS idx_panels_mo_status ON panels(mo_id, status);
+CREATE INDEX IF NOT EXISTS idx_panels_barcode_status ON panels(barcode, status);
 
 -- Inspection queries
 -- Index idx_inspections_panel_station already created in migration 007
--- CREATE INDEX idx_inspections_panel_station ON inspections(panel_id, station_id);
+-- CREATE INDEX IF NOT EXISTS idx_inspections_panel_station ON inspections(panel_id, station_id);
 -- Inspection indexes - no inspection_date column exists (uses created_at)
--- CREATE INDEX idx_inspections_station_date ON inspections(station_id, inspection_date);
--- CREATE INDEX idx_inspections_result_date ON inspections(result, inspection_date);
+-- CREATE INDEX IF NOT EXISTS idx_inspections_station_date ON inspections(station_id, inspection_date);
+-- CREATE INDEX IF NOT EXISTS idx_inspections_result_date ON inspections(result, inspection_date);
 
 -- Pallet queries
 -- Composite index on pallets.mo_id and status already created in migration 006
-CREATE INDEX idx_pallets_pallet_number_status ON pallets(pallet_number, status);
+CREATE INDEX IF NOT EXISTS idx_pallets_pallet_number_status ON pallets(pallet_number, status);
 
 -- ============================================================================
 -- VIEWS FOR COMMON QUERY PATTERNS

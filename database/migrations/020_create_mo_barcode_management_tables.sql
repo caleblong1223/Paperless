@@ -66,29 +66,29 @@ CREATE TABLE barcode_audit_log (
 );
 
 -- Create indexes for performance
-CREATE UNIQUE INDEX idx_mo_barcodes_barcode ON mo_barcodes(barcode);
-CREATE INDEX idx_mo_barcodes_mo_id ON mo_barcodes(mo_id);
-CREATE INDEX idx_mo_barcodes_status ON mo_barcodes(status);
-CREATE INDEX idx_mo_barcodes_panel_id ON mo_barcodes(panel_id);
-CREATE INDEX idx_mo_barcodes_created_at ON mo_barcodes(created_at);
-CREATE INDEX idx_mo_barcodes_deleted_at ON mo_barcodes(deleted_at) WHERE deleted_at IS NOT NULL;
-CREATE INDEX idx_mo_barcodes_active ON mo_barcodes(mo_id, status) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mo_barcodes_barcode ON mo_barcodes(barcode);
+CREATE INDEX IF NOT EXISTS idx_mo_barcodes_mo_id ON mo_barcodes(mo_id);
+CREATE INDEX IF NOT EXISTS idx_mo_barcodes_status ON mo_barcodes(status);
+CREATE INDEX IF NOT EXISTS idx_mo_barcodes_panel_id ON mo_barcodes(panel_id);
+CREATE INDEX IF NOT EXISTS idx_mo_barcodes_created_at ON mo_barcodes(created_at);
+CREATE INDEX IF NOT EXISTS idx_mo_barcodes_deleted_at ON mo_barcodes(deleted_at) WHERE deleted_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_mo_barcodes_active ON mo_barcodes(mo_id, status) WHERE deleted_at IS NULL;
 
 -- Composite index for common queries
-CREATE INDEX idx_mo_barcodes_mo_status_active ON mo_barcodes(mo_id, status) 
+CREATE INDEX IF NOT EXISTS idx_mo_barcodes_mo_status_active ON mo_barcodes(mo_id, status) 
     WHERE deleted_at IS NULL;
 
 -- Indexes for audit log
-CREATE INDEX idx_barcode_audit_barcode ON barcode_audit_log(barcode);
-CREATE INDEX idx_barcode_audit_mo_id ON barcode_audit_log(mo_id);
-CREATE INDEX idx_barcode_audit_action ON barcode_audit_log(action);
-CREATE INDEX idx_barcode_audit_performed_by ON barcode_audit_log(performed_by);
-CREATE INDEX idx_barcode_audit_performed_at ON barcode_audit_log(performed_at);
-CREATE INDEX idx_barcode_audit_station_id ON barcode_audit_log(station_id);
-CREATE INDEX idx_barcode_audit_action_category ON barcode_audit_log(action_category);
+CREATE INDEX IF NOT EXISTS idx_barcode_audit_barcode ON barcode_audit_log(barcode);
+CREATE INDEX IF NOT EXISTS idx_barcode_audit_mo_id ON barcode_audit_log(mo_id);
+CREATE INDEX IF NOT EXISTS idx_barcode_audit_action ON barcode_audit_log(action);
+CREATE INDEX IF NOT EXISTS idx_barcode_audit_performed_by ON barcode_audit_log(performed_by);
+CREATE INDEX IF NOT EXISTS idx_barcode_audit_performed_at ON barcode_audit_log(performed_at);
+CREATE INDEX IF NOT EXISTS idx_barcode_audit_station_id ON barcode_audit_log(station_id);
+CREATE INDEX IF NOT EXISTS idx_barcode_audit_action_category ON barcode_audit_log(action_category);
 
 -- Composite index for filtering
-CREATE INDEX idx_barcode_audit_filters ON barcode_audit_log(mo_id, action, performed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_barcode_audit_filters ON barcode_audit_log(mo_id, action, performed_at DESC);
 
 -- Add foreign key constraints
 ALTER TABLE mo_barcodes ADD CONSTRAINT fk_mo_barcodes_mo_id 
@@ -134,12 +134,12 @@ ALTER TABLE mo_barcodes ADD CONSTRAINT check_year_code_format
     CHECK (year_code ~ '^[0-9]{2}$');
 
 -- Add unique constraint for MO + sequence number
-CREATE UNIQUE INDEX idx_mo_barcodes_mo_sequence ON mo_barcodes(mo_id, sequence_number) 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mo_barcodes_mo_sequence ON mo_barcodes(mo_id, sequence_number) 
     WHERE deleted_at IS NULL;
 
 -- Create trigger to automatically update updated_at timestamp
-CREATE TRIGGER update_mo_barcodes_updated_at 
-    BEFORE UPDATE ON mo_barcodes 
+DROP TRIGGER IF EXISTS update_mo_barcodes_updated_at ON mo_barcodes;
+CREATE TRIGGER update_mo_barcodes_updated_at BEFORE UPDATE ON mo_barcodes 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 

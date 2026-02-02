@@ -20,9 +20,9 @@ CREATE TABLE encryption_keys (
     metadata JSONB
 );
 
-CREATE INDEX idx_encryption_keys_device_id ON encryption_keys(device_id);
-CREATE INDEX idx_encryption_keys_status ON encryption_keys(status);
-CREATE INDEX idx_encryption_keys_expires_at ON encryption_keys(expires_at);
+CREATE INDEX IF NOT EXISTS idx_encryption_keys_device_id ON encryption_keys(device_id);
+CREATE INDEX IF NOT EXISTS idx_encryption_keys_status ON encryption_keys(status);
+CREATE INDEX IF NOT EXISTS idx_encryption_keys_expires_at ON encryption_keys(expires_at);
 
 CREATE OR REPLACE FUNCTION update_encryption_keys_timestamp()
 RETURNS TRIGGER AS $$
@@ -32,8 +32,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_update_encryption_keys_timestamp
-    BEFORE UPDATE ON encryption_keys
+DROP TRIGGER IF EXISTS trigger_update_encryption_keys_timestamp ON encryption_keys;
+CREATE TRIGGER trigger_update_encryption_keys_timestamp BEFORE UPDATE ON encryption_keys
     FOR EACH ROW
     EXECUTE FUNCTION update_encryption_keys_timestamp();
 

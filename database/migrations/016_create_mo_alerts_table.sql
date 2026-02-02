@@ -39,23 +39,23 @@ CREATE TABLE mo_alerts (
 );
 
 -- Create indexes for performance
-CREATE INDEX idx_mo_alerts_mo_id ON mo_alerts(mo_id);
-CREATE INDEX idx_mo_alerts_status ON mo_alerts(status);
-CREATE INDEX idx_mo_alerts_severity ON mo_alerts(severity);
-CREATE INDEX idx_mo_alerts_alert_type ON mo_alerts(alert_type);
-CREATE INDEX idx_mo_alerts_created_at ON mo_alerts(created_at);
-CREATE INDEX idx_mo_alerts_station_id ON mo_alerts(station_id);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_mo_id ON mo_alerts(mo_id);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_status ON mo_alerts(status);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_severity ON mo_alerts(severity);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_alert_type ON mo_alerts(alert_type);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_created_at ON mo_alerts(created_at);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_station_id ON mo_alerts(station_id);
 
 -- Create composite indexes for common queries
-CREATE INDEX idx_mo_alerts_mo_status ON mo_alerts(mo_id, status);
-CREATE INDEX idx_mo_alerts_severity_status ON mo_alerts(severity, status);
-CREATE INDEX idx_mo_alerts_type_status ON mo_alerts(alert_type, status);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_mo_status ON mo_alerts(mo_id, status);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_severity_status ON mo_alerts(severity, status);
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_type_status ON mo_alerts(alert_type, status);
 
 -- Create partial indexes for active alerts
-CREATE INDEX idx_mo_alerts_active ON mo_alerts(created_at) 
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_active ON mo_alerts(created_at) 
     WHERE status = 'ACTIVE';
 
-CREATE INDEX idx_mo_alerts_critical_active ON mo_alerts(created_at) 
+CREATE INDEX IF NOT EXISTS idx_mo_alerts_critical_active ON mo_alerts(created_at) 
     WHERE status = 'ACTIVE' AND severity = 'critical';
 
 -- Add foreign key constraints
@@ -100,8 +100,8 @@ ALTER TABLE mo_alerts ADD CONSTRAINT check_station_id_valid
     CHECK (station_id IS NULL OR station_id BETWEEN 1 AND 4);
 
 -- Create trigger to automatically update updated_at
-CREATE TRIGGER update_mo_alerts_updated_at 
-    BEFORE UPDATE ON mo_alerts 
+DROP TRIGGER IF EXISTS update_mo_alerts_updated_at ON mo_alerts;
+CREATE TRIGGER update_mo_alerts_updated_at BEFORE UPDATE ON mo_alerts 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 
@@ -127,8 +127,8 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- Create trigger for auto-resolving alerts on MO completion
-CREATE TRIGGER auto_resolve_mo_alerts_trigger 
-    AFTER UPDATE ON manufacturing_orders 
+DROP TRIGGER IF EXISTS auto_resolve_mo_alerts_trigger ON manufacturing_orders;
+CREATE TRIGGER auto_resolve_mo_alerts_trigger AFTER UPDATE ON manufacturing_orders 
     FOR EACH ROW 
     EXECUTE FUNCTION auto_resolve_mo_alerts_on_completion();
 

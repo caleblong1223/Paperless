@@ -21,14 +21,14 @@ CREATE TABLE user_sessions (
 );
 
 -- Create indexes for performance
-CREATE INDEX idx_user_sessions_session_id ON user_sessions(session_id);
-CREATE INDEX idx_user_sessions_user_id ON user_sessions(user_id);
-CREATE INDEX idx_user_sessions_active ON user_sessions(is_active);
-CREATE INDEX idx_user_sessions_expires_at ON user_sessions(expires_at);
-CREATE INDEX idx_user_sessions_last_activity ON user_sessions(last_activity);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_session_id ON user_sessions(session_id);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_active ON user_sessions(is_active);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_expires_at ON user_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_last_activity ON user_sessions(last_activity);
 
 -- Create composite index for active sessions by user
-CREATE INDEX idx_user_sessions_user_active ON user_sessions(user_id, is_active) WHERE is_active = true;
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user_active ON user_sessions(user_id, is_active) WHERE is_active = true;
 
 -- Add constraints
 ALTER TABLE user_sessions ADD CONSTRAINT check_session_id_length 
@@ -59,8 +59,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_user_sessions_updated_at
-    BEFORE UPDATE ON user_sessions
+DROP TRIGGER IF EXISTS trigger_user_sessions_updated_at ON user_sessions;
+CREATE TRIGGER trigger_user_sessions_updated_at BEFORE UPDATE ON user_sessions
     FOR EACH ROW
     EXECUTE FUNCTION update_user_sessions_updated_at();
 

@@ -69,6 +69,10 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- Create audit triggers for customers table
+DROP TRIGGER IF EXISTS trigger_customer_audit_insert ON customers;
+DROP TRIGGER IF EXISTS trigger_customer_audit_update ON customers;
+DROP TRIGGER IF EXISTS trigger_customer_audit_delete ON customers;
+
 CREATE TRIGGER trigger_customer_audit_insert
     AFTER INSERT ON customers
     FOR EACH ROW

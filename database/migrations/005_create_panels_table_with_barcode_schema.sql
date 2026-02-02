@@ -59,20 +59,20 @@ CREATE TABLE panels (
 );
 
 -- Create indexes for performance optimization
-CREATE UNIQUE INDEX idx_panels_barcode ON panels(barcode);
-CREATE INDEX idx_panels_mo_id ON panels(mo_id);
-CREATE INDEX idx_panels_status ON panels(status);
-CREATE INDEX idx_panels_current_station ON panels(current_station_id);
-CREATE INDEX idx_panels_line_assignment ON panels(line_assignment);
-CREATE INDEX idx_panels_panel_type ON panels(panel_type);
-CREATE INDEX idx_panels_pallet_id ON panels(pallet_id);
-CREATE INDEX idx_panels_created_at ON panels(created_at);
-CREATE INDEX idx_panels_completed_at ON panels(completed_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_panels_barcode ON panels(barcode);
+CREATE INDEX IF NOT EXISTS idx_panels_mo_id ON panels(mo_id);
+CREATE INDEX IF NOT EXISTS idx_panels_status ON panels(status);
+CREATE INDEX IF NOT EXISTS idx_panels_current_station ON panels(current_station_id);
+CREATE INDEX IF NOT EXISTS idx_panels_line_assignment ON panels(line_assignment);
+CREATE INDEX IF NOT EXISTS idx_panels_panel_type ON panels(panel_type);
+CREATE INDEX IF NOT EXISTS idx_panels_pallet_id ON panels(pallet_id);
+CREATE INDEX IF NOT EXISTS idx_panels_created_at ON panels(created_at);
+CREATE INDEX IF NOT EXISTS idx_panels_completed_at ON panels(completed_at);
 
 -- Composite indexes for common query patterns
-CREATE INDEX idx_panels_mo_status ON panels(mo_id, status);
-CREATE INDEX idx_panels_station_status ON panels(current_station_id, status) WHERE current_station_id IS NOT NULL;
-CREATE INDEX idx_panels_line_status ON panels(line_assignment, status);
+CREATE INDEX IF NOT EXISTS idx_panels_mo_status ON panels(mo_id, status);
+CREATE INDEX IF NOT EXISTS idx_panels_station_status ON panels(current_station_id, status) WHERE current_station_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_panels_line_status ON panels(line_assignment, status);
 
 -- Add foreign key constraints
 ALTER TABLE panels ADD CONSTRAINT fk_panels_mo_id 
@@ -121,8 +121,8 @@ ALTER TABLE panels ADD CONSTRAINT check_line_assignment_logic
     );
 
 -- Create trigger to automatically update updated_at timestamp
-CREATE TRIGGER update_panels_updated_at 
-    BEFORE UPDATE ON panels 
+DROP TRIGGER IF EXISTS update_panels_updated_at ON panels;
+CREATE TRIGGER update_panels_updated_at BEFORE UPDATE ON panels 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 

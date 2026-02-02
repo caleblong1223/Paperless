@@ -29,13 +29,13 @@ ALTER TABLE stations ADD CONSTRAINT unique_line_station
     UNIQUE (line, station_number);
 
 -- Create indexes for performance
-CREATE INDEX idx_stations_type ON stations(station_type);
-CREATE INDEX idx_stations_line ON stations(line);
-CREATE INDEX idx_stations_active ON stations(is_active);
-CREATE INDEX idx_stations_line_number ON stations(line, station_number);
+CREATE INDEX IF NOT EXISTS idx_stations_type ON stations(station_type);
+CREATE INDEX IF NOT EXISTS idx_stations_line ON stations(line);
+CREATE INDEX IF NOT EXISTS idx_stations_active ON stations(is_active);
+CREATE INDEX IF NOT EXISTS idx_stations_line_number ON stations(line, station_number);
 
 -- Create GIN index for criteria configuration JSONB queries
-CREATE INDEX idx_stations_criteria_config ON stations USING gin(criteria_config);
+CREATE INDEX IF NOT EXISTS idx_stations_criteria_config ON stations USING gin(criteria_config);
 
 -- Add constraints
 ALTER TABLE stations ADD CONSTRAINT check_station_number_positive 
@@ -45,8 +45,8 @@ ALTER TABLE stations ADD CONSTRAINT check_name_not_empty
     CHECK (char_length(trim(name)) > 0);
 
 -- Create trigger to automatically update updated_at
-CREATE TRIGGER update_stations_updated_at 
-    BEFORE UPDATE ON stations 
+DROP TRIGGER IF EXISTS update_stations_updated_at ON stations;
+CREATE TRIGGER update_stations_updated_at BEFORE UPDATE ON stations 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 

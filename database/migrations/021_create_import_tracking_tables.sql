@@ -99,12 +99,12 @@ CREATE TABLE import_sessions (
 );
 
 -- Create indexes for import_sessions
-CREATE INDEX idx_import_sessions_import_id ON import_sessions(import_id);
-CREATE INDEX idx_import_sessions_status ON import_sessions(status);
-CREATE INDEX idx_import_sessions_mo_id ON import_sessions(mo_id);
-CREATE INDEX idx_import_sessions_started_at ON import_sessions(started_at DESC);
-CREATE INDEX idx_import_sessions_initiated_by ON import_sessions(initiated_by);
-CREATE INDEX idx_import_sessions_file_format ON import_sessions(file_format);
+CREATE INDEX IF NOT EXISTS idx_import_sessions_import_id ON import_sessions(import_id);
+CREATE INDEX IF NOT EXISTS idx_import_sessions_status ON import_sessions(status);
+CREATE INDEX IF NOT EXISTS idx_import_sessions_mo_id ON import_sessions(mo_id);
+CREATE INDEX IF NOT EXISTS idx_import_sessions_started_at ON import_sessions(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_import_sessions_initiated_by ON import_sessions(initiated_by);
+CREATE INDEX IF NOT EXISTS idx_import_sessions_file_format ON import_sessions(file_format);
 
 -- ============================================================================
 -- Table 2: import_records - Track individual panel records within each import
@@ -166,12 +166,12 @@ CREATE TABLE import_records (
 );
 
 -- Create indexes for import_records
-CREATE INDEX idx_import_records_session_id ON import_records(import_session_id);
-CREATE INDEX idx_import_records_barcode ON import_records(barcode);
-CREATE INDEX idx_import_records_panel_id ON import_records(panel_id);
-CREATE INDEX idx_import_records_action ON import_records(action);
-CREATE INDEX idx_import_records_has_errors ON import_records(has_errors);
-CREATE INDEX idx_import_records_processed ON import_records(processed);
+CREATE INDEX IF NOT EXISTS idx_import_records_session_id ON import_records(import_session_id);
+CREATE INDEX IF NOT EXISTS idx_import_records_barcode ON import_records(barcode);
+CREATE INDEX IF NOT EXISTS idx_import_records_panel_id ON import_records(panel_id);
+CREATE INDEX IF NOT EXISTS idx_import_records_action ON import_records(action);
+CREATE INDEX IF NOT EXISTS idx_import_records_has_errors ON import_records(has_errors);
+CREATE INDEX IF NOT EXISTS idx_import_records_processed ON import_records(processed);
 
 -- ============================================================================
 -- Table 3: import_errors - Track errors and warnings during import
@@ -220,12 +220,12 @@ CREATE TABLE import_errors (
 );
 
 -- Create indexes for import_errors
-CREATE INDEX idx_import_errors_session_id ON import_errors(import_session_id);
-CREATE INDEX idx_import_errors_record_id ON import_errors(import_record_id);
-CREATE INDEX idx_import_errors_severity ON import_errors(severity);
-CREATE INDEX idx_import_errors_error_code ON import_errors(error_code);
-CREATE INDEX idx_import_errors_error_category ON import_errors(error_category);
-CREATE INDEX idx_import_errors_occurred_at ON import_errors(occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_import_errors_session_id ON import_errors(import_session_id);
+CREATE INDEX IF NOT EXISTS idx_import_errors_record_id ON import_errors(import_record_id);
+CREATE INDEX IF NOT EXISTS idx_import_errors_severity ON import_errors(severity);
+CREATE INDEX IF NOT EXISTS idx_import_errors_error_code ON import_errors(error_code);
+CREATE INDEX IF NOT EXISTS idx_import_errors_error_category ON import_errors(error_category);
+CREATE INDEX IF NOT EXISTS idx_import_errors_occurred_at ON import_errors(occurred_at DESC);
 
 -- ============================================================================
 -- Table 4: import_file_archive - Archive uploaded files for audit trail
@@ -258,8 +258,8 @@ CREATE TABLE import_file_archive (
 );
 
 -- Create indexes for import_file_archive
-CREATE INDEX idx_import_file_archive_session_id ON import_file_archive(import_session_id);
-CREATE INDEX idx_import_file_archive_delete_after ON import_file_archive(delete_after);
+CREATE INDEX IF NOT EXISTS idx_import_file_archive_session_id ON import_file_archive(import_session_id);
+CREATE INDEX IF NOT EXISTS idx_import_file_archive_delete_after ON import_file_archive(delete_after);
 
 -- ============================================================================
 -- Triggers for automatic updates
@@ -274,8 +274,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_update_import_sessions_timestamp
-    BEFORE UPDATE ON import_sessions
+DROP TRIGGER IF EXISTS trigger_update_import_sessions_timestamp ON import_sessions;
+CREATE TRIGGER trigger_update_import_sessions_timestamp BEFORE UPDATE ON import_sessions
     FOR EACH ROW
     EXECUTE FUNCTION update_import_session_timestamp();
 
@@ -433,8 +433,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_update_import_error_counts
-    AFTER INSERT ON import_errors
+DROP TRIGGER IF EXISTS trigger_update_import_error_counts ON import_errors;
+CREATE TRIGGER trigger_update_import_error_counts AFTER INSERT ON import_errors
     FOR EACH ROW
     EXECUTE FUNCTION update_import_error_counts();
 

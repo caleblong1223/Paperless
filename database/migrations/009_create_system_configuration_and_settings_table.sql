@@ -104,26 +104,26 @@ CREATE TABLE system_configurations (
 );
 
 -- Create indexes for efficient querying
-CREATE INDEX idx_system_configs_key ON system_configurations(config_key);
-CREATE INDEX idx_system_configs_category ON system_configurations(config_category);
-CREATE INDEX idx_system_configs_subcategory ON system_configurations(config_subcategory);
-CREATE INDEX idx_system_configs_scope ON system_configurations(scope);
-CREATE INDEX idx_system_configs_scope_id ON system_configurations(scope_id);
-CREATE INDEX idx_system_configs_active ON system_configurations(is_active);
-CREATE INDEX idx_system_configs_effective_from ON system_configurations(effective_from);
-CREATE INDEX idx_system_configs_created_at ON system_configurations(created_at);
-CREATE INDEX idx_system_configs_updated_at ON system_configurations(updated_at);
+CREATE INDEX IF NOT EXISTS idx_system_configs_key ON system_configurations(config_key);
+CREATE INDEX IF NOT EXISTS idx_system_configs_category ON system_configurations(config_category);
+CREATE INDEX IF NOT EXISTS idx_system_configs_subcategory ON system_configurations(config_subcategory);
+CREATE INDEX IF NOT EXISTS idx_system_configs_scope ON system_configurations(scope);
+CREATE INDEX IF NOT EXISTS idx_system_configs_scope_id ON system_configurations(scope_id);
+CREATE INDEX IF NOT EXISTS idx_system_configs_active ON system_configurations(is_active);
+CREATE INDEX IF NOT EXISTS idx_system_configs_effective_from ON system_configurations(effective_from);
+CREATE INDEX IF NOT EXISTS idx_system_configs_created_at ON system_configurations(created_at);
+CREATE INDEX IF NOT EXISTS idx_system_configs_updated_at ON system_configurations(updated_at);
 
 -- Create composite indexes for common query patterns
-CREATE INDEX idx_system_configs_category_active ON system_configurations(config_category, is_active);
-CREATE INDEX idx_system_configs_scope_active ON system_configurations(scope, scope_id, is_active);
-CREATE INDEX idx_system_configs_key_version ON system_configurations(config_key, version);
+CREATE INDEX IF NOT EXISTS idx_system_configs_category_active ON system_configurations(config_category, is_active);
+CREATE INDEX IF NOT EXISTS idx_system_configs_scope_active ON system_configurations(scope, scope_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_system_configs_key_version ON system_configurations(config_key, version);
 
 -- Create GIN indexes for JSONB and array fields
-CREATE INDEX idx_system_configs_value_json_gin ON system_configurations USING GIN (config_value_json);
-CREATE INDEX idx_system_configs_metadata_gin ON system_configurations USING GIN (metadata);
-CREATE INDEX idx_system_configs_tags_gin ON system_configurations USING GIN (tags);
-CREATE INDEX idx_system_configs_allowed_values_gin ON system_configurations USING GIN (allowed_values);
+CREATE INDEX IF NOT EXISTS idx_system_configs_value_json_gin ON system_configurations USING GIN (config_value_json);
+CREATE INDEX IF NOT EXISTS idx_system_configs_metadata_gin ON system_configurations USING GIN (metadata);
+CREATE INDEX IF NOT EXISTS idx_system_configs_tags_gin ON system_configurations USING GIN (tags);
+CREATE INDEX IF NOT EXISTS idx_system_configs_allowed_values_gin ON system_configurations USING GIN (allowed_values);
 
 -- Add constraints
 ALTER TABLE system_configurations ADD CONSTRAINT check_config_key_length 
@@ -138,8 +138,8 @@ ALTER TABLE system_configurations ADD CONSTRAINT check_version_positive
     CHECK (version > 0);
 
 -- Add trigger to update updated_at
-CREATE TRIGGER update_system_configurations_updated_at 
-    BEFORE UPDATE ON system_configurations 
+DROP TRIGGER IF EXISTS update_system_configurations_updated_at ON system_configurations;
+CREATE TRIGGER update_system_configurations_updated_at BEFORE UPDATE ON system_configurations 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 

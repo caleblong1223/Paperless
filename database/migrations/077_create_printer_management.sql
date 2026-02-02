@@ -149,13 +149,13 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_update_printer_configs_updated_at
-    BEFORE UPDATE ON printer_configurations
+DROP TRIGGER IF EXISTS trigger_update_printer_configs_updated_at ON printer_configurations;
+CREATE TRIGGER trigger_update_printer_configs_updated_at BEFORE UPDATE ON printer_configurations
     FOR EACH ROW
     EXECUTE FUNCTION update_printer_config_updated_at();
 
-CREATE TRIGGER trigger_update_printer_status_updated_at
-    BEFORE UPDATE ON printer_status
+DROP TRIGGER IF EXISTS trigger_update_printer_status_updated_at ON printer_status;
+CREATE TRIGGER trigger_update_printer_status_updated_at BEFORE UPDATE ON printer_status
     FOR EACH ROW
     EXECUTE FUNCTION update_printer_config_updated_at();
 

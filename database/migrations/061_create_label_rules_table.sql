@@ -34,11 +34,11 @@ CREATE TABLE IF NOT EXISTS label_rules (
 );
 
 -- Create indexes for label_rules
-CREATE INDEX idx_label_rules_enabled ON label_rules(enabled);
-CREATE INDEX idx_label_rules_label_type ON label_rules(label_type);
-CREATE INDEX idx_label_rules_match_type ON label_rules(match_type);
-CREATE INDEX idx_label_rules_priority ON label_rules(priority DESC);
-CREATE INDEX idx_label_rules_lookup ON label_rules(enabled, label_type, match_type, priority DESC)
+CREATE INDEX IF NOT EXISTS idx_label_rules_enabled ON label_rules(enabled);
+CREATE INDEX IF NOT EXISTS idx_label_rules_label_type ON label_rules(label_type);
+CREATE INDEX IF NOT EXISTS idx_label_rules_match_type ON label_rules(match_type);
+CREATE INDEX IF NOT EXISTS idx_label_rules_priority ON label_rules(priority DESC);
+CREATE INDEX IF NOT EXISTS idx_label_rules_lookup ON label_rules(enabled, label_type, match_type, priority DESC)
     WHERE enabled = true;
 
 -- Update label_print_jobs table for new features
@@ -64,13 +64,19 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+DROP TRIGGER IF EXISTS trigger_update_label_rules_updated_at ON label_rules;
+
 CREATE TRIGGER trigger_update_label_rules_updated_at
     BEFORE UPDATE ON label_rules
     FOR EACH ROW
     EXECUTE FUNCTION update_label_rules_updated_at();
 
 -- Insert some default label rules (only for existing templates)
-INSERT INTO label_rules (label_type, match_type, template_id, copies, priority, match_value) VALUES
-('PANEL_BARCODE_LABEL', 'default', 1, 1, 0, NULL),
-('PACKOUT_LONG_STICKER', 'default', 2, 1, 0, NULL)
+-- Use a subquery to only insert if the referenced templates exist
+INSERT INTO label_rules (label_type, match_type, template_id, copies, priority, match_value)
+SELECT * FROM (VALUES
+    ('PANEL_BARCODE_LABEL', 'default', 1, 1, 0, NULL::TEXT),
+    ('PACKOUT_LONG_STICKER', 'default', 2, 1, 0, NULL::TEXT)
+) AS v(label_type, match_type, template_id, copies, priority, match_value)
+WHERE EXISTS (SELECT 1 FROM label_templates WHERE id = v.template_id)
 ON CONFLICT (label_type, match_type, match_value) DO NOTHING;

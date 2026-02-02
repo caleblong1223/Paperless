@@ -33,17 +33,17 @@ CREATE TABLE users (
 );
 
 -- Create indexes for performance
-CREATE INDEX idx_users_username ON users(username);
-CREATE INDEX idx_users_email ON users(email);
-CREATE INDEX idx_users_role ON users(role);
-CREATE INDEX idx_users_active ON users(is_active);
-CREATE INDEX idx_users_last_login ON users(last_login);
+CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+CREATE INDEX IF NOT EXISTS idx_users_active ON users(is_active);
+CREATE INDEX IF NOT EXISTS idx_users_last_login ON users(last_login);
 
 -- Create composite index for active users by role
-CREATE INDEX idx_users_active_role ON users(is_active, role) WHERE is_active = true;
+CREATE INDEX IF NOT EXISTS idx_users_active_role ON users(is_active, role) WHERE is_active = true;
 
 -- Create GIN index for station assignments JSONB queries
-CREATE INDEX idx_users_station_assignments ON users USING gin(station_assignments);
+CREATE INDEX IF NOT EXISTS idx_users_station_assignments ON users USING gin(station_assignments);
 
 -- Add constraints
 ALTER TABLE users ADD CONSTRAINT check_username_length 
@@ -68,8 +68,8 @@ END;
 $$ language 'plpgsql';
 
 -- Create trigger to automatically update updated_at
-CREATE TRIGGER update_users_updated_at 
-    BEFORE UPDATE ON users 
+DROP TRIGGER IF EXISTS update_users_updated_at ON users;
+CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 

@@ -156,40 +156,40 @@ CREATE TABLE audit_logs (
 );
 
 -- Create indexes for efficient querying
-CREATE INDEX idx_audit_logs_event_type ON audit_logs(event_type);
-CREATE INDEX idx_audit_logs_event_category ON audit_logs(event_category);
-CREATE INDEX idx_audit_logs_user_id ON audit_logs(user_id);
-CREATE INDEX idx_audit_logs_target_table ON audit_logs(target_table);
-CREATE INDEX idx_audit_logs_target_id ON audit_logs(target_id);
-CREATE INDEX idx_audit_logs_target_barcode ON audit_logs(target_barcode);
-CREATE INDEX idx_audit_logs_action ON audit_logs(action);
-CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at);
-CREATE INDEX idx_audit_logs_event_timestamp ON audit_logs(event_timestamp);
-CREATE INDEX idx_audit_logs_severity_level ON audit_logs(severity_level);
-CREATE INDEX idx_audit_logs_station_id ON audit_logs(station_id);
-CREATE INDEX idx_audit_logs_manufacturing_order_id ON audit_logs(manufacturing_order_id);
-CREATE INDEX idx_audit_logs_pallet_id ON audit_logs(pallet_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_event_type ON audit_logs(event_type);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_event_category ON audit_logs(event_category);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs(user_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_target_table ON audit_logs(target_table);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_target_id ON audit_logs(target_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_target_barcode ON audit_logs(target_barcode);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_event_timestamp ON audit_logs(event_timestamp);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_severity_level ON audit_logs(severity_level);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_station_id ON audit_logs(station_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_manufacturing_order_id ON audit_logs(manufacturing_order_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_pallet_id ON audit_logs(pallet_id);
 
 -- Create composite indexes for common query patterns
-CREATE INDEX idx_audit_logs_user_timestamp ON audit_logs(user_id, event_timestamp);
-CREATE INDEX idx_audit_logs_target_timestamp ON audit_logs(target_table, target_id, event_timestamp);
-CREATE INDEX idx_audit_logs_station_timestamp ON audit_logs(station_id, event_timestamp);
-CREATE INDEX idx_audit_logs_mo_timestamp ON audit_logs(manufacturing_order_id, event_timestamp);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_user_timestamp ON audit_logs(user_id, event_timestamp);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_target_timestamp ON audit_logs(target_table, target_id, event_timestamp);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_station_timestamp ON audit_logs(station_id, event_timestamp);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_mo_timestamp ON audit_logs(manufacturing_order_id, event_timestamp);
 
 -- Create GIN index for JSONB fields
-CREATE INDEX idx_audit_logs_old_values_gin ON audit_logs USING GIN (old_values);
-CREATE INDEX idx_audit_logs_new_values_gin ON audit_logs USING GIN (new_values);
-CREATE INDEX idx_audit_logs_metadata_gin ON audit_logs USING GIN (metadata);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_old_values_gin ON audit_logs USING GIN (old_values);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_new_values_gin ON audit_logs USING GIN (new_values);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_metadata_gin ON audit_logs USING GIN (metadata);
 
 -- Create GIN index for tags array
-CREATE INDEX idx_audit_logs_tags_gin ON audit_logs USING GIN (tags);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_tags_gin ON audit_logs USING GIN (tags);
 
 -- Add constraints
 -- Constraints removed - using enum types provides type safety
 
 -- Add trigger to update event_timestamp
-CREATE TRIGGER update_audit_logs_event_timestamp 
-    BEFORE UPDATE ON audit_logs 
+DROP TRIGGER IF EXISTS update_audit_logs_event_timestamp ON audit_logs;
+CREATE TRIGGER update_audit_logs_event_timestamp BEFORE UPDATE ON audit_logs 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 

@@ -18,7 +18,7 @@ ALTER TABLE pallets DISABLE TRIGGER trigger_audit_pallets;
 -- INITIAL USER DATA
 -- ============================================================================
 
--- Insert system administrator
+-- Insert system administrator (only if not exists)
 INSERT INTO users (
     id,
     username,
@@ -41,7 +41,7 @@ INSERT INTO users (
     true,
     CURRENT_TIMESTAMP,
     CURRENT_TIMESTAMP
-);
+) ON CONFLICT (id) DO NOTHING;
 
 -- Insert production manager
 INSERT INTO users (
@@ -66,7 +66,7 @@ INSERT INTO users (
     true,
     CURRENT_TIMESTAMP,
     CURRENT_TIMESTAMP
-);
+) ON CONFLICT (id) DO NOTHING;
 
 -- Insert quality control inspectors
 INSERT INTO users (
@@ -80,10 +80,11 @@ INSERT INTO users (
     is_active,
     created_at,
     updated_at
-) VALUES 
+) VALUES
     ('550e8400-e29b-41d4-a716-446655440003', 'inspector1', 'inspector1@solarpanel.com', '$2b$12$.qLGbg.DvBIcHqtWs15exeaFEn/K/0DpNyqxPQ/qbjBG1f1IbCMti', 'John', 'Smith', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), -- password: inspector123
     ('550e8400-e29b-41d4-a716-446655440004', 'inspector2', 'inspector2@solarpanel.com', '$2b$12$.qLGbg.DvBIcHqtWs15exeaFEn/K/0DpNyqxPQ/qbjBG1f1IbCMti', 'Sarah', 'Johnson', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), -- password: inspector123
-    ('550e8400-e29b-41d4-a716-446655440005', 'inspector3', 'inspector3@solarpanel.com', '$2b$12$.qLGbg.DvBIcHqtWs15exeaFEn/K/0DpNyqxPQ/qbjBG1f1IbCMti', 'Mike', 'Davis', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP); -- password: inspector123
+    ('550e8400-e29b-41d4-a716-446655440005', 'inspector3', 'inspector3@solarpanel.com', '$2b$12$.qLGbg.DvBIcHqtWs15exeaFEn/K/0DpNyqxPQ/qbjBG1f1IbCMti', 'Mike', 'Davis', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) -- password: inspector123
+ON CONFLICT (id) DO NOTHING;
 
 -- Insert production operators
 INSERT INTO users (
@@ -97,10 +98,11 @@ INSERT INTO users (
     is_active,
     created_at,
     updated_at
-) VALUES 
+) VALUES
     ('550e8400-e29b-41d4-a716-446655440006', 'operator1', 'operator1@solarpanel.com', '$2b$12$VT12YtR9M4IwZx7qHIb7m.RpX7fNJ/sen5sL1Eg1vbk93/RjS/4c6', 'Alex', 'Wilson', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), -- password: operator123
     ('550e8400-e29b-41d4-a716-446655440007', 'operator2', 'operator2@solarpanel.com', '$2b$12$VT12YtR9M4IwZx7qHIb7m.RpX7fNJ/sen5sL1Eg1vbk93/RjS/4c6', 'Emily', 'Brown', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), -- password: operator123
-    ('550e8400-e29b-41d4-a716-446655440008', 'operator3', 'operator3@solarpanel.com', '$2b$12$VT12YtR9M4IwZx7qHIb7m.RpX7fNJ/sen5sL1Eg1vbk93/RjS/4c6', 'David', 'Miller', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP); -- password: operator123
+    ('550e8400-e29b-41d4-a716-446655440008', 'operator3', 'operator3@solarpanel.com', '$2b$12$VT12YtR9M4IwZx7qHIb7m.RpX7fNJ/sen5sL1Eg1vbk93/RjS/4c6', 'David', 'Miller', 'STATION_INSPECTOR', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) -- password: operator123
+ON CONFLICT (id) DO NOTHING;
 
 -- ============================================================================
 -- INITIAL STATION DATA
@@ -119,6 +121,7 @@ INSERT INTO manufacturing_orders (
     order_number,
     panel_type,
     target_quantity,
+    completed_quantity,
     priority,
     status,
     year_code,
@@ -129,12 +132,12 @@ INSERT INTO manufacturing_orders (
     completed_at,
     created_at,
     updated_at
-) VALUES 
-        ('MO-2024-001', 'TYPE_36', 100, 1, 'ACTIVE', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '5 days', CURRENT_DATE + INTERVAL '10 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-        ('MO-2024-002', 'TYPE_72', 50, 0, 'DRAFT', '24', 'BLACK', 'BLACK', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE + INTERVAL '2 days', CURRENT_DATE + INTERVAL '15 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-        ('MO-2024-003', 'TYPE_60', 75, 2, 'ACTIVE', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '2 days', CURRENT_DATE + INTERVAL '5 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-        ('MO-2024-004', 'TYPE_40', 200, 0, 'DRAFT', '24', 'BLACK', 'BLACK', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE + INTERVAL '5 days', CURRENT_DATE + INTERVAL '20 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-        ('MO-2024-005', 'TYPE_36', 25, 1, 'COMPLETED', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '15 days', CURRENT_DATE - INTERVAL '5 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+) VALUES
+        ('MO-2024-001', 'TYPE_36', 100, 0, 1, 'ACTIVE', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '5 days', CURRENT_DATE + INTERVAL '10 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('MO-2024-002', 'TYPE_72', 50, 0, 0, 'DRAFT', '24', 'BLACK', 'BLACK', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE + INTERVAL '2 days', CURRENT_DATE + INTERVAL '15 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('MO-2024-003', 'TYPE_60', 75, 0, 2, 'ACTIVE', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '2 days', CURRENT_DATE + INTERVAL '5 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('MO-2024-004', 'TYPE_40', 200, 0, 0, 'DRAFT', '24', 'BLACK', 'BLACK', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE + INTERVAL '5 days', CURRENT_DATE + INTERVAL '20 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('MO-2024-005', 'TYPE_36', 25, 25, 1, 'COMPLETED', '24', 'SILVER', 'WHITE', '550e8400-e29b-41d4-a716-446655440001', CURRENT_DATE - INTERVAL '15 days', CURRENT_DATE - INTERVAL '5 days', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- ============================================================================
 -- TEST PANELS DATA
@@ -163,8 +166,8 @@ INSERT INTO panels (
     station_3_completed_at,
     station_4_completed_at
 ) VALUES 
-    ('880e8400-e29b-41d4-a716-446655440001', 'CRS24WB360001', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'COMPLETED', 5, 600.5, 41.2, 14.6, 'Test panel - passed all inspections', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', CURRENT_TIMESTAMP - INTERVAL '3 hours', CURRENT_TIMESTAMP - INTERVAL '2 hours', CURRENT_TIMESTAMP - INTERVAL '1 hour'),
-    ('880e8400-e29b-41d4-a716-446655440002', 'CRS24WB360002', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'COMPLETED', 5, 598.2, 40.8, 14.7, 'Test panel - passed all inspections', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', CURRENT_TIMESTAMP - INTERVAL '3 hours', CURRENT_TIMESTAMP - INTERVAL '2 hours', CURRENT_TIMESTAMP - INTERVAL '1 hour'),
+    ('880e8400-e29b-41d4-a716-446655440001', 'CRS24WB360001', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'COMPLETED', 24, 600.5, 41.2, 14.6, 'Test panel - passed all inspections', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', CURRENT_TIMESTAMP - INTERVAL '3 hours', CURRENT_TIMESTAMP - INTERVAL '2 hours', CURRENT_TIMESTAMP - INTERVAL '1 hour'),
+    ('880e8400-e29b-41d4-a716-446655440002', 'CRS24WB360002', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'COMPLETED', 24, 598.2, 40.8, 14.7, 'Test panel - passed all inspections', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', CURRENT_TIMESTAMP - INTERVAL '3 hours', CURRENT_TIMESTAMP - INTERVAL '2 hours', CURRENT_TIMESTAMP - INTERVAL '1 hour'),
     ('880e8400-e29b-41d4-a716-446655440003', 'CRS24WB360003', 'TYPE_36', 'SILVER', 'TRANSPARENT', 'LINE_1', 'COMPLETED', 5, 601.1, 41.5, 14.5, 'Test panel - passed all inspections', '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', CURRENT_TIMESTAMP - INTERVAL '3 hours', CURRENT_TIMESTAMP - INTERVAL '2 hours', CURRENT_TIMESTAMP - INTERVAL '1 hour');
 
 -- Insert sample panels for active manufacturing orders
@@ -210,8 +213,8 @@ INSERT INTO pallets (
     created_at,
     updated_at
 ) VALUES 
-        ('PLT000001', 5, 25, 3, 'OPEN', 'TYPE_36', 'LINE_1', 1799.8, 599.9, 598.2, 601.1, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-        ('PLT000002', 1, 25, 0, 'OPEN', 'TYPE_36', 'LINE_1', NULL, NULL, NULL, NULL, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        ('PLT000001', 24, 25, 3, 'OPEN', 'TYPE_36', 'LINE_1', 1799.8, 599.9, 598.2, 601.1, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('PLT000002', 8, 25, 0, 'OPEN', 'TYPE_36', 'LINE_1', NULL, NULL, NULL, NULL, '550e8400-e29b-41d4-a716-446655440002', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- ============================================================================
 -- TEST INSPECTIONS DATA

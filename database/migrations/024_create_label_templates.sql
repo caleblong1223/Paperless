@@ -147,13 +147,13 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trigger_update_label_templates_updated_at
-    BEFORE UPDATE ON label_templates
+DROP TRIGGER IF EXISTS trigger_update_label_templates_updated_at ON label_templates;
+CREATE TRIGGER trigger_update_label_templates_updated_at BEFORE UPDATE ON label_templates
     FOR EACH ROW
     EXECUTE FUNCTION update_label_template_updated_at();
 
-CREATE TRIGGER trigger_update_label_template_categories_updated_at
-    BEFORE UPDATE ON label_template_categories
+DROP TRIGGER IF EXISTS trigger_update_label_template_categories_updated_at ON label_template_categories;
+CREATE TRIGGER trigger_update_label_template_categories_updated_at BEFORE UPDATE ON label_template_categories
     FOR EACH ROW
     EXECUTE FUNCTION update_label_template_updated_at();
 

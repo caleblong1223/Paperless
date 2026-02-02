@@ -683,73 +683,90 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 -- ============================================================================
 
 -- Audit triggers for all main tables
+DROP TRIGGER IF EXISTS trigger_audit_panels ON panels;
 CREATE TRIGGER trigger_audit_panels
     AFTER INSERT OR UPDATE OR DELETE ON panels
     FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
+DROP TRIGGER IF EXISTS trigger_audit_manufacturing_orders ON manufacturing_orders;
 CREATE TRIGGER trigger_audit_manufacturing_orders
     AFTER INSERT OR UPDATE OR DELETE ON manufacturing_orders
     FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
+DROP TRIGGER IF EXISTS trigger_audit_pallets ON pallets;
 CREATE TRIGGER trigger_audit_pallets
     AFTER INSERT OR UPDATE OR DELETE ON pallets
     FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
+DROP TRIGGER IF EXISTS trigger_audit_inspections ON inspections;
 CREATE TRIGGER trigger_audit_inspections
     AFTER INSERT OR UPDATE OR DELETE ON inspections
     FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
+DROP TRIGGER IF EXISTS trigger_audit_users ON users;
 CREATE TRIGGER trigger_audit_users
     AFTER INSERT OR UPDATE OR DELETE ON users
     FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
+DROP TRIGGER IF EXISTS trigger_audit_stations ON stations;
 CREATE TRIGGER trigger_audit_stations
     AFTER INSERT OR UPDATE OR DELETE ON stations
     FOR EACH ROW EXECUTE FUNCTION log_audit_event_trigger();
 
 -- Data validation triggers
+DROP TRIGGER IF EXISTS trigger_validate_panel_data ON panels;
 CREATE TRIGGER trigger_validate_panel_data
     BEFORE INSERT OR UPDATE ON panels
     FOR EACH ROW EXECUTE FUNCTION validate_panel_data();
 
+DROP TRIGGER IF EXISTS trigger_validate_manufacturing_order_data ON manufacturing_orders;
 CREATE TRIGGER trigger_validate_manufacturing_order_data
     BEFORE INSERT OR UPDATE ON manufacturing_orders
     FOR EACH ROW EXECUTE FUNCTION validate_manufacturing_order_data();
 
+DROP TRIGGER IF EXISTS trigger_validate_inspection_data ON inspections;
 CREATE TRIGGER trigger_validate_inspection_data
     BEFORE INSERT OR UPDATE ON inspections
     FOR EACH ROW EXECUTE FUNCTION validate_inspection_data();
 
 -- Automatic update triggers
+DROP TRIGGER IF EXISTS trigger_update_panels_timestamps ON panels;
 CREATE TRIGGER trigger_update_panels_timestamps
     BEFORE UPDATE ON panels
     FOR EACH ROW EXECUTE FUNCTION update_timestamps();
 
+DROP TRIGGER IF EXISTS trigger_update_manufacturing_orders_timestamps ON manufacturing_orders;
 CREATE TRIGGER trigger_update_manufacturing_orders_timestamps
     BEFORE UPDATE ON manufacturing_orders
     FOR EACH ROW EXECUTE FUNCTION update_timestamps();
 
+DROP TRIGGER IF EXISTS trigger_update_pallets_timestamps ON pallets;
 CREATE TRIGGER trigger_update_pallets_timestamps
     BEFORE UPDATE ON pallets
     FOR EACH ROW EXECUTE FUNCTION update_timestamps();
 
+DROP TRIGGER IF EXISTS trigger_update_inspections_timestamps ON inspections;
 CREATE TRIGGER trigger_update_inspections_timestamps
     BEFORE UPDATE ON inspections
     FOR EACH ROW EXECUTE FUNCTION update_timestamps();
 
+DROP TRIGGER IF EXISTS trigger_update_users_timestamps ON users;
 CREATE TRIGGER trigger_update_users_timestamps
     BEFORE UPDATE ON users
     FOR EACH ROW EXECUTE FUNCTION update_timestamps();
 
+DROP TRIGGER IF EXISTS trigger_update_stations_timestamps ON stations;
 CREATE TRIGGER trigger_update_stations_timestamps
     BEFORE UPDATE ON stations
     FOR EACH ROW EXECUTE FUNCTION update_timestamps();
 
 -- Statistics update triggers
+DROP TRIGGER IF EXISTS trigger_update_manufacturing_order_stats ON panels;
 CREATE TRIGGER trigger_update_manufacturing_order_stats
     AFTER INSERT OR UPDATE OR DELETE ON panels
     FOR EACH ROW EXECUTE FUNCTION update_manufacturing_order_stats();
 
+DROP TRIGGER IF EXISTS trigger_update_pallet_stats ON pallet_panels;
 CREATE TRIGGER trigger_update_pallet_stats
     AFTER INSERT OR DELETE ON pallet_panels
     FOR EACH ROW EXECUTE FUNCTION update_pallet_stats();

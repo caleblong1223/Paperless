@@ -42,15 +42,15 @@ CREATE TABLE manufacturing_orders (
 );
 
 -- Create indexes for performance
-CREATE INDEX idx_mo_order_number ON manufacturing_orders(order_number);
-CREATE INDEX idx_mo_status ON manufacturing_orders(status);
-CREATE INDEX idx_mo_panel_type ON manufacturing_orders(panel_type);
-CREATE INDEX idx_mo_created_by ON manufacturing_orders(created_by);
-CREATE INDEX idx_mo_created_at ON manufacturing_orders(created_at);
-CREATE INDEX idx_mo_priority_status ON manufacturing_orders(priority DESC, status);
+CREATE INDEX IF NOT EXISTS idx_mo_order_number ON manufacturing_orders(order_number);
+CREATE INDEX IF NOT EXISTS idx_mo_status ON manufacturing_orders(status);
+CREATE INDEX IF NOT EXISTS idx_mo_panel_type ON manufacturing_orders(panel_type);
+CREATE INDEX IF NOT EXISTS idx_mo_created_by ON manufacturing_orders(created_by);
+CREATE INDEX IF NOT EXISTS idx_mo_created_at ON manufacturing_orders(created_at);
+CREATE INDEX IF NOT EXISTS idx_mo_priority_status ON manufacturing_orders(priority DESC, status);
 
 -- Create partial indexes for active orders
-CREATE INDEX idx_mo_active_orders ON manufacturing_orders(created_at) 
+CREATE INDEX IF NOT EXISTS idx_mo_active_orders ON manufacturing_orders(created_at) 
     WHERE status IN ('DRAFT', 'ACTIVE', 'PAUSED');
 
 -- Add constraints
@@ -81,8 +81,8 @@ ALTER TABLE manufacturing_orders ADD CONSTRAINT check_completion_dates
     );
 
 -- Create trigger to automatically update updated_at
-CREATE TRIGGER update_mo_updated_at 
-    BEFORE UPDATE ON manufacturing_orders 
+DROP TRIGGER IF EXISTS update_mo_updated_at ON manufacturing_orders;
+CREATE TRIGGER update_mo_updated_at BEFORE UPDATE ON manufacturing_orders 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 
@@ -109,8 +109,8 @@ END;
 $$ language 'plpgsql';
 
 -- Create trigger for auto-status updates
-CREATE TRIGGER update_mo_auto_status 
-    BEFORE UPDATE ON manufacturing_orders 
+DROP TRIGGER IF EXISTS update_mo_auto_status ON manufacturing_orders;
+CREATE TRIGGER update_mo_auto_status BEFORE UPDATE ON manufacturing_orders 
     FOR EACH ROW 
     EXECUTE FUNCTION update_mo_status();
 

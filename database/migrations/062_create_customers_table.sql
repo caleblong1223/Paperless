@@ -19,14 +19,14 @@ CREATE TABLE IF NOT EXISTS customers (
 );
 
 -- Create indexes for customers table
-CREATE INDEX idx_customers_name ON customers(name);
-CREATE INDEX idx_customers_business ON customers(business);
-CREATE INDEX idx_customers_city ON customers(city);
-CREATE INDEX idx_customers_state ON customers(state);
-CREATE INDEX idx_customers_created_at ON customers(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
+CREATE INDEX IF NOT EXISTS idx_customers_business ON customers(business);
+CREATE INDEX IF NOT EXISTS idx_customers_city ON customers(city);
+CREATE INDEX IF NOT EXISTS idx_customers_state ON customers(state);
+CREATE INDEX IF NOT EXISTS idx_customers_created_at ON customers(created_at DESC);
 
 -- Create a unique constraint to prevent duplicate customers (same name and business)
-CREATE UNIQUE INDEX idx_customers_unique_name_business ON customers(name, business) WHERE business IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_unique_name_business ON customers(name, business) WHERE business IS NOT NULL;
 
 -- Create trigger to update updated_at on customers
 CREATE OR REPLACE FUNCTION update_customers_updated_at()
@@ -36,6 +36,8 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trigger_update_customers_updated_at ON customers;
 
 CREATE TRIGGER trigger_update_customers_updated_at
     BEFORE UPDATE ON customers

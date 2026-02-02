@@ -3912,12 +3912,10 @@ router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
       throw queryError;
     }
     
-    // Filter out rows where all relevant fields are null
-    const filteredHistory = historyResult.rows.filter(row => 
-      row.success === false || 
-      row.notes || 
-      row.quality_notes ||
-      row.error_message
+    // Filter to only include previously failed inspections
+    // The red "!" indicator should only appear for panels that have failed inspections
+    const filteredHistory = historyResult.rows.filter(row =>
+      row.success === false
     );
     
     logger.debug('History query results', { 

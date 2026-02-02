@@ -63,28 +63,28 @@ CREATE TABLE inspections (
 -- Create indexes for performance optimization
 
 -- Primary lookup indexes
-CREATE INDEX idx_inspections_panel_id ON inspections(panel_id);
-CREATE INDEX idx_inspections_station_id ON inspections(station_id);
-CREATE INDEX idx_inspections_inspector_id ON inspections(inspector_id);
-CREATE INDEX idx_inspections_inspection_type ON inspections(inspection_type);
-CREATE INDEX idx_inspections_overall_result ON inspections(overall_result);
-CREATE INDEX idx_inspections_created_at ON inspections(created_at);
-CREATE INDEX idx_inspections_inspection_completed_at ON inspections(inspection_completed_at);
+CREATE INDEX IF NOT EXISTS idx_inspections_panel_id ON inspections(panel_id);
+CREATE INDEX IF NOT EXISTS idx_inspections_station_id ON inspections(station_id);
+CREATE INDEX IF NOT EXISTS idx_inspections_inspector_id ON inspections(inspector_id);
+CREATE INDEX IF NOT EXISTS idx_inspections_inspection_type ON inspections(inspection_type);
+CREATE INDEX IF NOT EXISTS idx_inspections_overall_result ON inspections(overall_result);
+CREATE INDEX IF NOT EXISTS idx_inspections_created_at ON inspections(created_at);
+CREATE INDEX IF NOT EXISTS idx_inspections_inspection_completed_at ON inspections(inspection_completed_at);
 
 -- Composite indexes for common query patterns
-CREATE INDEX idx_inspections_panel_station ON inspections(panel_id, station_id);
-CREATE INDEX idx_inspections_station_result ON inspections(station_id, overall_result);
-CREATE INDEX idx_inspections_inspector_date ON inspections(inspector_id, DATE(created_at));
-CREATE INDEX idx_inspections_panel_sequence ON inspections(panel_id, inspection_sequence);
-CREATE INDEX idx_inspections_rework_tracking ON inspections(is_rework, original_failure_station_id) 
+CREATE INDEX IF NOT EXISTS idx_inspections_panel_station ON inspections(panel_id, station_id);
+CREATE INDEX IF NOT EXISTS idx_inspections_station_result ON inspections(station_id, overall_result);
+CREATE INDEX IF NOT EXISTS idx_inspections_inspector_date ON inspections(inspector_id, DATE(created_at));
+CREATE INDEX IF NOT EXISTS idx_inspections_panel_sequence ON inspections(panel_id, inspection_sequence);
+CREATE INDEX IF NOT EXISTS idx_inspections_rework_tracking ON inspections(is_rework, original_failure_station_id) 
     WHERE is_rework = TRUE;
 
 -- Time-based indexes for reporting
-CREATE INDEX idx_inspections_date_station ON inspections(DATE(created_at), station_id);
-CREATE INDEX idx_inspections_shift_tracking ON inspections(DATE(created_at), EXTRACT(hour FROM created_at), station_id);
+CREATE INDEX IF NOT EXISTS idx_inspections_date_station ON inspections(DATE(created_at), station_id);
+CREATE INDEX IF NOT EXISTS idx_inspections_shift_tracking ON inspections(DATE(created_at), EXTRACT(hour FROM created_at), station_id);
 
 -- JSONB indexes for criteria results queries
-CREATE INDEX idx_inspections_criteria_results ON inspections USING gin(criteria_results);
+CREATE INDEX IF NOT EXISTS idx_inspections_criteria_results ON inspections USING gin(criteria_results);
 
 -- Add foreign key constraints
 ALTER TABLE inspections ADD CONSTRAINT fk_inspections_panel_id 
@@ -144,8 +144,8 @@ ALTER TABLE inspections ADD CONSTRAINT check_timestamp_logic
     );
 
 -- Create automatic timestamp update trigger
-CREATE TRIGGER update_inspections_updated_at 
-    BEFORE UPDATE ON inspections 
+DROP TRIGGER IF EXISTS update_inspections_updated_at ON inspections;
+CREATE TRIGGER update_inspections_updated_at BEFORE UPDATE ON inspections 
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 
@@ -283,8 +283,8 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- Trigger to update panel status based on inspection result
-CREATE TRIGGER trigger_update_panel_status_from_inspection
-    AFTER INSERT ON inspections
+DROP TRIGGER IF EXISTS trigger_update_panel_status_from_inspection ON inspections;
+CREATE TRIGGER trigger_update_panel_status_from_inspection AFTER INSERT ON inspections
     FOR EACH ROW
     EXECUTE FUNCTION update_panel_status_from_inspection();
 

@@ -612,15 +612,8 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
     try {
       setIsScanning(true);
       setScanError(null);
-      const token = getAccessToken();
-      
       // First, get the panel information
-      const panelResponse = await fetch(`/api/v1/panels/${barcode}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      const panelResponse = await makeAuthenticatedRequest(`/api/v1/panels/${barcode}`);
       
       if (!panelResponse.ok) {
         throw new Error('Panel not found or not ready for pallet');
@@ -649,12 +642,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       
       try {
         // Check if panel is already assigned to a pallet
-        const assignmentResponse = await fetch(`/api/v1/panels/${barcode}/assignment`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-          }
-        });
+        const assignmentResponse = await makeAuthenticatedRequest(`/api/v1/panels/${barcode}/assignment`);
         
         if (assignmentResponse.ok) {
           const assignmentData = await assignmentResponse.json();
@@ -881,19 +869,9 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
     
     try {
       setIsScanning(true);
-      const token = getAccessToken();
-      if (!token) {
-        alert('Authentication required');
-        return;
-      }
-      
+
       // Get panel by barcode
-      const panelResponse = await fetch(`/api/v1/panels/${barcode}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      const panelResponse = await makeAuthenticatedRequest(`/api/v1/panels/${barcode}`);
       
       if (!panelResponse.ok) {
         throw new Error('Panel not found');

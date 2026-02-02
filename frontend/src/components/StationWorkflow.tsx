@@ -27,7 +27,7 @@ import { offlineInspectionService } from '../services/offlineInspectionService';
 import PanelHistoryModal from './barcode/PanelHistoryModal';
 import { ClockIcon } from '@heroicons/react/24/outline';
 import { getDisplayValue } from '../utils/panelTypeMapping';
-import LineSelection, { type LineType } from './LineSelection';
+import LineSelection, { type LineType, useLineSelection } from './LineSelection';
 
 // Debug logging - enabled for history debugging
 const DEBUG = import.meta.env.DEV || true; // Enable debug logging for history feature
@@ -158,12 +158,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   const [workflowStatus, setWorkflowStatus] = useState<'idle' | 'scanning' | 'inspecting' | 'completed'>('idle');
   
   // Line selection - persistent per inspector and station
-  const [lineSelection, setLineSelection] = useState<LineType>(() => {
-    const userId = localStorage.getItem('userId') || 'default';
-    const storageKey = `inspector_line_selection_${userId}_station_${currentStationId || 1}`;
-    const saved = localStorage.getItem(storageKey);
-    return (saved === 'LINE_1' || saved === 'LINE_2') ? saved : 'LINE_1';
-  });
+  const lineSelection = useLineSelection(currentStationId || 1);
   
   // Offline sync status
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -311,9 +306,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   // Load station-level criteria (pass/fail lists with line-specific differences)
   useEffect(() => {
     const loadStationCriteria = async () => {
-      if (!currentStationId || !stationInfo) return;
+      if (!currentStationId) return;
       try {
-        const line = stationInfo.lineNumber === 2 ? 'LINE_2' : 'LINE_1';
+        // Use lineSelection (user's selected line) instead of stationInfo.lineNumber
+        const line = lineSelection;
         const criteria = await stationWorkflowService.getStationCriteria(currentStationId, line);
         setStationCriteria(criteria);
       } catch (err) {
@@ -321,7 +317,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       }
     };
     loadStationCriteria();
-  }, [currentStationId, stationInfo]);
+  }, [currentStationId, lineSelection]);
 
   // Load queue status on mount and when station or line selection changes
   useEffect(() => {
@@ -1293,7 +1289,6 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         <div className="card bg-blue-50 border-2 border-blue-200">
           <LineSelection
             stationId={currentStationId}
-            onLineChange={(line) => setLineSelection(line)}
           />
         </div>
       )}

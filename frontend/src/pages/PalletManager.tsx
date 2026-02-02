@@ -54,7 +54,7 @@ const makeAuthenticatedRequest = async (url: string, options: RequestInit = {}) 
     ...options,
     headers: {
       'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
+      ...(options.method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     },
   });
@@ -314,13 +314,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
   // Load comprehensive pallet data
   const loadPalletData = useCallback(async (palletId: number, openModal = true) => {
     try {
-      const token = getAccessToken();
-      const response = await fetch(`/api/v1/pallets/${palletId}/data`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      const response = await makeAuthenticatedRequest(`/api/v1/pallets/${palletId}/data`);
       
       if (response.ok) {
         const data = await response.json();
@@ -338,18 +332,8 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
   const loadCompletedPallets = useCallback(async (moId: number) => {
     try {
       setIsLoadingCompletedPallets(true);
-      const token = getAccessToken();
-      
-      if (!token) {
-        return;
-      }
-      
-      const response = await fetch(`/api/v1/pallets/mo/${moId}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
+
+      const response = await makeAuthenticatedRequest(`/api/v1/pallets/mo/${moId}`);
       
       if (response.ok) {
         const data = await response.json();
@@ -365,20 +349,12 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
 
   // Generate pallet sheet
   const downloadPalletSheet = useCallback(async (palletId: number, palletNumber: string) => {
-    const token = getAccessToken();
-    if (!token) {
-      alert('Authentication required to download pallet sheet.');
-      return;
-    }
-
     try {
       setDownloadingPalletId(palletId);
       console.log('Starting Excel download for pallet:', palletId);
-      const response = await fetch(`/api/v1/pallets/${palletId}/sheet`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+      const response = await makeAuthenticatedRequest(`/api/v1/pallets/${palletId}/sheet`, {
+        method: 'GET'
+      });
       });
       console.log('Fetch response received, status:', response.status, response.statusText);
 
@@ -478,19 +454,10 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
   }, []);
 
   const printPalletSheet = useCallback(async (palletId: number) => {
-    const token = getAccessToken();
-    if (!token) {
-      alert('Authentication required to print pallet sheet.');
-      return;
-    }
-
     try {
       setPrintingPalletId(palletId);
-      const response = await fetch(`/api/v1/pallets/${palletId}/sheet`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+      const response = await makeAuthenticatedRequest(`/api/v1/pallets/${palletId}/sheet`, {
+        method: 'GET'
       });
 
       if (!response.ok) {
@@ -566,13 +533,8 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
   // Create manual pallet
   const createManualPallet = useCallback(async (moId: number, capacity: number, quantity?: number) => {
     try {
-      const token = getAccessToken();
-      const response = await fetch('/api/v1/pallets', {
+      const response = await makeAuthenticatedRequest('/api/v1/pallets', {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
         body: JSON.stringify({
           moId,
           manual: true,

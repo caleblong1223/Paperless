@@ -1837,6 +1837,18 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       // If final station PASS, explicitly finalize the panel to avoid strict trigger blocking
       if (overallResult === true && numericId === maxStationNumber) {
         try {
+          // First, copy electrical data from the inspection to the panels table
+          const electricalDataQuery = `
+            UPDATE panels
+            SET wattage_pmax = COALESCE(wattage_pmax, i.wattage_pmax),
+                vmp = COALESCE(vmp, i.vmp),
+                imp = COALESCE(imp, i.imp)
+            FROM inspections i
+            WHERE panels.id = $1 AND i.panel_id = $1 AND i.station_id = $2 AND i.overall_result = true
+          `;
+          await db.query(electricalDataQuery, [panelId, numericStationId]);
+
+          // Then finalize the panel with timestamps and status
           const setClauses = [];
           for (let sn = 1; sn <= numericId; sn++) {
             setClauses.push(`station_${sn}_completed_at = COALESCE(station_${sn}_completed_at, CURRENT_TIMESTAMP)`);

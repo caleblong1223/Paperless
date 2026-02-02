@@ -567,47 +567,40 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
   try {
     
     if (existingPanel) {
-      // VALIDATION: Check if panel's line assignment matches the scanning context
-      // For stations 1-4, validate line assignment against either explicit selection or station default
+      // VALIDATION: Check if panel's line assignment matches inspector's line selection
+      // For stations 1-4, REQUIRE explicit line selection to avoid ambiguity
       if (numericId >= 1 && numericId <= 4) {
-        // Determine the effective line for this scan (explicit selection or station default)
-        let effectiveLine = inspectorLineSelection;
-
-        // If no explicit line selection, use the station's line as default
-        if (!effectiveLine) {
-          // Get the station's line from database
-          const stationLineQuery = `
-            SELECT line FROM stations
-            WHERE station_number = $1 AND line = (
-              SELECT line FROM stations WHERE station_number = $1 LIMIT 1
-            )
-            LIMIT 1
-          `;
-          const stationLineResult = await db.query(stationLineQuery, [numericId]);
-          if (stationLineResult.rows.length > 0) {
-            effectiveLine = stationLineResult.rows[0].line;
-          } else {
-            // Fallback to LINE_1 if station lookup fails
-            effectiveLine = 'LINE_1';
-          }
+        if (!inspectorLineSelection) {
+          logger.warn('Line selection required for station scan', {
+            barcode: normalizedBarcode,
+            panelId: existingPanel.id,
+            stationId: numericId,
+            stationHasMultipleLines: true
+          });
+          return res.status(400).json({
+            success: false,
+            error: 'Line selection is required for stations 1-4. Please select LINE_1 or LINE_2 before scanning.',
+            code: 'LINE_SELECTION_REQUIRED',
+            stationId: numericId,
+            panelId: existingPanel.id
+          });
         }
 
-        // Now validate that panel's line assignment matches the effective scanning line
-        if (existingPanel.line_assignment !== effectiveLine) {
+        // Validate that panel's line assignment matches the selected line
+        if (existingPanel.line_assignment !== inspectorLineSelection) {
           logger.warn('Panel line assignment mismatch - blocking scan', {
             barcode: normalizedBarcode,
             panelId: existingPanel.id,
             panelLineAssignment: existingPanel.line_assignment,
-            effectiveScanLine: effectiveLine,
-            inspectorLineSelection: inspectorLineSelection || 'none (using station default)',
+            inspectorLineSelection,
             stationId: numericId
           });
           return res.status(403).json({
             success: false,
-            error: `Panel is assigned to ${existingPanel.line_assignment.replace('_', ' ').toLowerCase()} but you're scanning on ${effectiveLine.replace('_', ' ').toLowerCase()}. Please switch to the correct line or scan a panel assigned to your current line.`,
+            error: `Panel is assigned to ${existingPanel.line_assignment.replace('_', ' ').toLowerCase()} but you selected ${inspectorLineSelection.replace('_', ' ').toLowerCase()}. Please switch to the correct line or scan a panel assigned to your selected line.`,
             code: 'LINE_ASSIGNMENT_MISMATCH',
             panelLineAssignment: existingPanel.line_assignment,
-            effectiveScanLine: effectiveLine,
+            inspectorLineSelection,
             panelId: existingPanel.id
           });
         }
@@ -1344,8 +1337,8 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       
       const numericStationId = stationIdResult.rows[0].id;
 
-      // VALIDATION: Check if panel's line assignment matches the inspection context
-      // For stations 1-4, validate line assignment against either explicit selection or station default
+      // VALIDATION: Check if panel's line assignment matches inspector's line selection
+      // For stations 1-4, REQUIRE explicit line selection to avoid ambiguity
       if (numericId >= 1 && numericId <= 4) {
         // Get panel's line assignment
         const panelLineQuery = `SELECT line_assignment FROM panels WHERE id = $1`;
@@ -1362,43 +1355,35 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
 
         const panelLineAssignment = panelLineResult.rows[0].line_assignment;
 
-        // Determine the effective line for this inspection (explicit selection or station default)
-        let effectiveLine = inspectorLineSelection;
-
-        // If no explicit line selection, use the station's line as default
-        if (!effectiveLine) {
-          // Get the station's line from database
-          const stationLineQuery = `
-            SELECT line FROM stations
-            WHERE station_number = $1 AND line = (
-              SELECT line FROM stations WHERE station_number = $1 LIMIT 1
-            )
-            LIMIT 1
-          `;
-          const stationLineResult = await db.query(stationLineQuery, [numericId]);
-          if (stationLineResult.rows.length > 0) {
-            effectiveLine = stationLineResult.rows[0].line;
-          } else {
-            // Fallback to LINE_1 if station lookup fails
-            effectiveLine = 'LINE_1';
-          }
+        if (!inspectorLineSelection) {
+          logger.warn('Line selection required for inspection', {
+            panelId,
+            panelLineAssignment,
+            stationId: numericId
+          });
+          return res.status(400).json({
+            success: false,
+            error: 'Line selection is required for stations 1-4. Please select LINE_1 or LINE_2 before submitting inspections.',
+            code: 'LINE_SELECTION_REQUIRED',
+            stationId: numericId,
+            panelId
+          });
         }
 
-        // Now validate that panel's line assignment matches the effective inspection line
-        if (panelLineAssignment !== effectiveLine) {
+        // Validate that panel's line assignment matches the selected line
+        if (panelLineAssignment !== inspectorLineSelection) {
           logger.warn('Panel line assignment mismatch - blocking inspection', {
             panelId,
             panelLineAssignment,
-            effectiveInspectionLine: effectiveLine,
-            inspectorLineSelection: inspectorLineSelection || 'none (using station default)',
+            inspectorLineSelection,
             stationId: numericId
           });
           return res.status(403).json({
             success: false,
-            error: `Panel is assigned to ${panelLineAssignment.replace('_', ' ').toLowerCase()} but you're inspecting on ${effectiveLine.replace('_', ' ').toLowerCase()}. Please switch to the correct line or scan a panel assigned to your current line.`,
+            error: `Panel is assigned to ${panelLineAssignment.replace('_', ' ').toLowerCase()} but you selected ${inspectorLineSelection.replace('_', ' ').toLowerCase()}. Please switch to the correct line or scan a panel assigned to your selected line.`,
             code: 'LINE_ASSIGNMENT_MISMATCH',
             panelLineAssignment,
-            effectiveInspectionLine: effectiveLine,
+            inspectorLineSelection,
             panelId
           });
         }

@@ -159,6 +159,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   
   // Line selection - persistent per inspector and station
   const [lineSelection] = useLineSelection(currentStationId || 1);
+  console.log('📍 StationWorkflow lineSelection:', { currentStationId, lineSelection });
   
   // Offline sync status
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -422,6 +423,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       }
       
       // Online mode: Continue with normal server request
+      debugLog('🔍 Scanning with line selection:', { currentStationId, barcode, lineSelection });
       const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode, lineSelection);
       debugLog('✅ Panel scanned:', panelInfo);
       

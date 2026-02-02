@@ -120,10 +120,12 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
 
   const [selectedLine, setSelectedLine] = useState<LineType>(() => {
     const saved = localStorage.getItem(storageKey);
+    console.log('🎯 Initializing useLineSelection:', { storageKey, saved, stationId, effectiveUserId });
     return (saved === 'LINE_1' || saved === 'LINE_2') ? saved : 'LINE_1';
   });
 
   const updateLineSelection = (line: LineType) => {
+    console.log('🔄 Updating line selection:', { storageKey, oldLine: selectedLine, newLine: line });
     setSelectedLine(line);
     localStorage.setItem(storageKey, line);
   };

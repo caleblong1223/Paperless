@@ -965,6 +965,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
 
       // Complete entire workflow in one go (no stepping through)
       setWorkflowStatus('completed');
+      setWorkflowState(null); // Clear workflow state to hide inspection interface
       setCurrentStep(null);
       setInspectionCriteria([]);
       setSelectedCommonFailChecklist(new Set()); // Clear common failure checklist

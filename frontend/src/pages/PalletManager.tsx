@@ -548,6 +548,10 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
         setLastPalletAction(`Manual pallet created: ${data.data.palletNumber}`);
         setShowManualPalletModal(false);
         loadPalletInfo(); // Refresh pallet info
+        // Refresh completed pallets list if we have an MO ID
+        if (data.data.moId) {
+          loadCompletedPallets(data.data.moId);
+        }
       } else {
         // Handle error response
         const errorMessage = data.message || data.error || 'Failed to create manual pallet';
@@ -1063,14 +1067,18 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
     }
   }, [palletInfo?.moId, loadCompletedPallets]);
 
-  // Auto-refresh pallet info every 30 seconds (with rate limiting protection built into loadPalletInfo)
+  // Auto-refresh pallet info every 15 seconds (with rate limiting protection built into loadPalletInfo)
   useEffect(() => {
     const interval = setInterval(() => {
       // loadPalletInfo has built-in rate limiting, so it will skip if called too frequently
       loadPalletInfo();
-    }, 30000);
+      // Also refresh completed pallets for current pallet's MO if available
+      if (palletInfo?.moId) {
+        loadCompletedPallets(palletInfo.moId);
+      }
+    }, 15000);
     return () => clearInterval(interval);
-  }, [loadPalletInfo]);
+  }, [loadPalletInfo, loadCompletedPallets, palletInfo?.moId]);
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto p-6">
@@ -2190,11 +2198,15 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
                         const data = await addResponse.json();
                         throw new Error(data.error || 'Failed to add panel to pallet');
                       }
-                      setLastPalletAction(isRescan 
+                      setLastPalletAction(isRescan
                         ? `✅ Panel ${finalPanel.barcode} re-graded as ${finalGrade}${previousGrade ? ` (was ${previousGrade})` : ''} and added to pallet ${palletInfo.palletNumber}`
                         : `✅ Panel ${finalPanel.barcode} added to pallet ${palletInfo.palletNumber}`
                       );
                       await loadPalletInfo();
+                      // Also refresh the completed pallets list for the manufacturing order
+                      if (palletInfo.moId) {
+                        await loadCompletedPallets(palletInfo.moId);
+                      }
                     } else if (finalGrade === 'INVESTIGATE') {
                       // Send to be Investigated: do not add to pallet, send to investigation workflow (rework dashboard)
                       // Panel was already removed above if it was on a pallet

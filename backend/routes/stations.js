@@ -160,7 +160,7 @@ router.get('/criteria-configs', asyncHandler(async (req, res) => {
 /**
  * @route   GET /api/v1/stations/daily-stats
  * @desc    Get today's panel counts for all stations
- * @access  Private (All roles)
+ * @access  Public
  */
 router.get('/daily-stats', asyncHandler(async (req, res) => {
   try {

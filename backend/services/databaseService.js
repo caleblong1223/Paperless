@@ -501,19 +501,19 @@ export class DatabaseService {
       client = await databaseManager.getClient();
       
       let query = `
-        SELECT 
+        SELECT
           be.id,
           be.event_type,
           be.timestamp,
           be.station_id,
           be.barcode,
           -- Only set success for inspection events, NULL for scans
-          CASE 
+          CASE
             WHEN be.event_type LIKE 'INSPECTION%' THEN be.success
             ELSE NULL
           END as success,
           -- Only set error_message for failed inspections
-          CASE 
+          CASE
             WHEN be.event_type LIKE 'INSPECTION%' AND be.success = false THEN be.error_message
             ELSE NULL
           END as error_message,
@@ -527,7 +527,7 @@ export class DatabaseService {
           p.line_assignment,
           p.status as panel_status,
           COALESCE(s.name, s_insp.name,
-            CASE 
+            CASE
               WHEN pal.pallet_number IS NOT NULL THEN 'Pallet Manager'
               ELSE 'Unknown Station'
             END
@@ -541,7 +541,7 @@ export class DatabaseService {
         LEFT JOIN LATERAL (
           SELECT insp.station_id, insp.inspection_completed_at
           FROM inspections insp
-          WHERE insp.panel_id = p.id 
+          WHERE insp.panel_id = p.id
             AND be.event_type LIKE 'INSPECTION%'
             AND ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - be.timestamp))) < 60
           ORDER BY ABS(EXTRACT(EPOCH FROM (insp.inspection_completed_at - be.timestamp)))

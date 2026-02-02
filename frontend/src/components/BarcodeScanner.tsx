@@ -149,8 +149,11 @@ export default function BarcodeScanner({
 
         if (videoDevices.length > 0) {
           setCameras(videoDevices);
-          setSelectedCamera(videoDevices[0].id);
-          console.log('[BarcodeScanner] ✅ Cameras initialized, selected:', videoDevices[0].id);
+          // Prefer a camera with a valid deviceId, but fall back to first camera if none have valid IDs
+          const cameraWithValidId = videoDevices.find(device => device.id && device.id.trim() !== '');
+          const selectedCameraId = cameraWithValidId ? cameraWithValidId.id : videoDevices[0].id;
+          setSelectedCamera(selectedCameraId);
+          console.log('[BarcodeScanner] ✅ Cameras initialized, selected:', selectedCameraId);
         } else {
           console.warn('[BarcodeScanner] ⚠️ No cameras found. User will need to grant permission first.');
           setErrorMessage('No cameras detected. Click "Start Camera" to grant permission.');
@@ -269,8 +272,11 @@ export default function BarcodeScanner({
           
           if (videoDevices.length > 0) {
             setCameras(videoDevices);
-            cameraToUse = videoDevices[0].id;
-            setSelectedCamera(videoDevices[0].id);
+            // Prefer a camera with a valid deviceId, but fall back to first camera if none have valid IDs
+            const cameraWithValidId = videoDevices.find(device => device.id && device.id.trim() !== '');
+            const selectedCameraId = cameraWithValidId ? cameraWithValidId.id : videoDevices[0].id;
+            cameraToUse = selectedCameraId;
+            setSelectedCamera(selectedCameraId);
             console.log('[BarcodeScanner] ✅ Cameras enumerated:', videoDevices);
           }
         } catch (enumError) {
@@ -314,8 +320,9 @@ export default function BarcodeScanner({
       }
 
       // Request camera stream with selected camera or default
+      // Only use deviceId constraint if we have a valid non-empty device ID
       const constraints: MediaStreamConstraints = {
-        video: cameraToUse ? {
+        video: (cameraToUse && cameraToUse.trim() !== '') ? {
           deviceId: { exact: cameraToUse },
           width: { ideal: 1920 },
           height: { ideal: 1080 }
@@ -333,12 +340,16 @@ export default function BarcodeScanner({
         stream = await navigator.mediaDevices.getUserMedia(constraints);
       } catch (constraintError: any) {
         // If deviceId constraint fails, try with just facingMode
-        if (constraintError.name === 'OverconstrainedError' && cameraToUse) {
-          console.warn('[BarcodeScanner] DeviceId constraint failed, trying with facingMode only');
+        if ((constraintError.name === 'OverconstrainedError' ||
+             constraintError.name === 'NotFoundError' ||
+             constraintError.name === 'InvalidStateError') &&
+            cameraToUse && cameraToUse.trim() !== '') {
+          console.warn('[BarcodeScanner] DeviceId constraint failed, trying with facingMode only:', constraintError.name);
           stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: 'environment' }
           });
         } else {
+          console.warn('[BarcodeScanner] Camera access failed:', constraintError.name, constraintError.message);
           throw constraintError;
         }
       }

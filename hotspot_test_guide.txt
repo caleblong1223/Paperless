@@ -1,0 +1,65 @@
+HOTSPOT CONNECTIVITY TEST GUIDE
+=================================
+
+This will test if Mac and Windows can communicate when NOT on the isolated WiFi network.
+
+STEP 1: Enable Phone Hotspot
+============================
+1. On your phone: Settings → Personal Hotspot → Turn ON
+2. Set hotspot name and password
+3. Note the hotspot network name
+
+STEP 2: Connect Both Devices to Hotspot
+========================================
+1. On Windows PC: Connect to the hotspot WiFi network
+2. On Mac: Connect to the SAME hotspot WiFi network
+3. Verify both devices show "Connected" to hotspot
+
+STEP 3: Check New IP Addresses
+==============================
+On Windows:
+ipconfig
+(Look for IPv4 Address - it will be different, like 192.168.43.x or 172.20.10.x)
+
+On Mac:
+ifconfig | grep "inet "
+(Look for new IP address)
+
+STEP 4: Update Print Server IP (if needed)
+==========================================
+If Windows gets a new IP (not 10.20.10.109), update it:
+
+netsh interface ip set address name="Wi-Fi" static [NEW_IP] 255.255.255.0 [HOTSPOT_GATEWAY]
+
+Example:
+netsh interface ip set address name="Wi-Fi" static 192.168.43.50 255.255.255.0 192.168.43.1
+
+STEP 5: Test Connectivity
+========================
+From Mac terminal:
+ping [WINDOWS_NEW_IP]
+
+From Windows Command Prompt:
+ping [MAC_NEW_IP]
+
+STEP 6: Test Print Server
+========================
+From Mac:
+curl http://[WINDOWS_NEW_IP]:4177/health
+
+If this works, the problem is definitely AP isolation on your main WiFi!
+
+STEP 7: Switch Back (Optional)
+==============================
+To return to original network:
+1. Disconnect from hotspot on both devices
+2. Reconnect to original WiFi
+3. Reset Windows IP back to 10.20.10.109 if needed
+
+EXPECTED RESULTS:
+================
+
+✅ Hotspot Test Works: Problem is AP isolation on main WiFi
+❌ Hotspot Test Fails: Different network issue (firewall, etc.)
+
+If hotspot works, ask network admin to disable AP isolation!

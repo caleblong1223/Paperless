@@ -1,0 +1,80 @@
+MANUAL PM2 FIX COMMANDS FOR WINDOWS
+===================================
+
+Copy and paste these commands ONE BY ONE into Command Prompt (run as Administrator):
+
+1. KILL EXISTING PROCESSES:
+   taskkill /f /im pm2.exe
+   taskkill /f /im node.exe
+   timeout /t 2 /nobreak
+
+2. CLEAR PM2 CACHE:
+   rmdir /s /q "%USERPROFILE%\.pm2"
+   rmdir /s /q "%APPDATA%\npm-cache"
+
+3. REINSTALL PM2:
+   npm uninstall -g pm2
+   npm cache clean --force
+   npm install -g pm2@latest
+
+4. SET ENVIRONMENT VARIABLES:
+   set PM2_HOME=%USERPROFILE%\.pm2
+   setx PM2_HOME "%USERPROFILE%\.pm2"
+
+5. CREATE PM2 DIRECTORY WITH PERMISSIONS:
+   mkdir "%USERPROFILE%\.pm2"
+   icacls "%USERPROFILE%\.pm2" /grant "%USERNAME%:(OI)(CI)F" /T
+
+6. START PM2 DAEMON:
+   pm2 kill
+   pm2 resurrect
+   timeout /t 3 /nobreak
+
+7. TEST PM2:
+   pm2 ping
+   pm2 list
+
+8. START PRINT SERVER:
+   cd "C:\print-server"
+   pm2 start ecosystem.config.js
+   pm2 save
+   pm2 list
+
+9. OPEN FIREWALL:
+   netsh advfirewall firewall add rule name="Print Server" dir=in action=allow protocol=TCP localport=4177
+
+10. TEST PRINT SERVER:
+    curl http://localhost:4177/health
+
+ALTERNATIVE: SIMPLE STARTUP (if PM2 fails)
+==========================================
+
+1. START DIRECTLY:
+   cd "C:\print-server"
+   node server.js
+
+2. OPEN FIREWALL:
+   netsh advfirewall firewall add rule name="Print Server" dir=in action=allow protocol=TCP localport=4177
+
+3. TEST:
+   curl http://localhost:4177/health
+
+NODE.JS VERSION CHECK:
+=====================
+
+node --version
+
+If it's v24.x, consider downgrading:
+1. Download Node.js v20 from: https://nodejs.org/download/release/v20.18.0/
+2. Install it
+3. Restart Command Prompt
+4. Run: npm install -g pm2@latest
+
+TEST FROM MACOS:
+===============
+
+curl http://10.20.10.109:4177/health
+
+curl -X POST http://10.20.10.109:4177/print \
+  -H "Content-Type: application/json" \
+  -d "{\"zpl\":\"^XA^FO50,50^A0N,50,50^FDTEST^FS^XZ\",\"printer\":\"packout-printer\",\"copies\":1,\"jobId\":\"test-001\"}"

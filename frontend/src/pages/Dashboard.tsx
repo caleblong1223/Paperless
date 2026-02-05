@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo, memo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   QrCodeIcon,
@@ -14,6 +14,7 @@ import {
 import PanelHistoryModal from '../components/barcode/PanelHistoryModal'
 import BarcodeScanner from '../components/BarcodeScanner'
 import ExportFilterModal, { type ExportFilters } from '../components/ExportFilterModal'
+import { useLineSelection } from '../components/LineSelection'
 import apiClient from '../services/apiClient'
 
 interface StationDailyStats {
@@ -25,6 +26,28 @@ interface StationDailyStats {
   failedToday: number;
   totalToday: number;
 }
+
+// Memoized component for individual station items to prevent unnecessary re-renders
+const StationItem = memo(({ station }: { station: StationDailyStats }) => (
+  <div className="flex justify-between items-center py-1 border-b border-gray-100 last:border-0">
+    <span className="text-gray-600">
+      {station.stationName || `Station ${station.stationNumber}`}
+    </span>
+    <div className="flex items-center space-x-3 text-sm">
+      <span className="text-green-600 font-medium" title="Passed today">
+        ✓ {station.passedToday}
+      </span>
+      <span className="text-red-600 font-medium" title="Failed today">
+        ✗ {station.failedToday}
+      </span>
+      <span className="text-gray-500 font-semibold" title="Total panels today">
+        {station.totalToday} panels
+      </span>
+    </div>
+  </div>
+))
+
+StationItem.displayName = 'StationItem'
 
 export default function Dashboard() {
   const navigate = useNavigate()
@@ -47,16 +70,18 @@ export default function Dashboard() {
   const [showExportModal, setShowExportModal] = useState(false)
   const [selectedExportType, setSelectedExportType] = useState<string | null>(null)
 
-  const loadStationStats = useCallback(async () => {
+  const loadStationStats = useCallback(async (showLoading = true) => {
     try {
-      setIsLoadingStats(true)
+      if (showLoading) {
+        setIsLoadingStats(true)
+      }
       const token = localStorage.getItem('auth_tokens')
       const accessToken = token ? JSON.parse(token).accessToken : null
-      
+
       const response = await fetch('/api/v1/stations/daily-stats', {
         headers: accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}
       })
-      
+
       if (response.ok) {
         const data = await response.json()
         if (data.success && Array.isArray(data.data)) {
@@ -66,14 +91,57 @@ export default function Dashboard() {
     } catch (error) {
       console.error('Failed to load station stats:', error)
     } finally {
-      setIsLoadingStats(false)
+      if (showLoading) {
+        setIsLoadingStats(false)
+      }
     }
   }, [])
 
+  // Memoize filtered stations to prevent recalculation on every render
+  const filteredStations = useMemo(() => {
+    return stationStats.filter(station => selectedLine === 'ALL' || station.line === selectedLine)
+  }, [stationStats, selectedLine])
+
+  // Memoize line filter handlers to prevent unnecessary re-renders
+  const handleLineFilterAll = useCallback(() => setSelectedLine('ALL'), [])
+
+  // Update both local state and localStorage for immediate sync with StationWorkflow
+  const handleLineFilterLine1 = useCallback(() => {
+    setSelectedLine('LINE_1')
+    // Update localStorage so StationWorkflow sees the change immediately
+    const userId = localStorage.getItem('userId') || 'default'
+    // Update global line selection (fallback for any station)
+    localStorage.setItem(`inspector_line_selection_${userId}_global`, 'LINE_1')
+    // Update for common station IDs (1-4 are the main ones that need line selection)
+    for (let stationId = 1; stationId <= 4; stationId++) {
+      localStorage.setItem(`inspector_line_selection_${userId}_station_${stationId}`, 'LINE_1')
+    }
+    // Dispatch immediate event for instant sync
+    window.dispatchEvent(new CustomEvent('lineSelectionChange', { detail: { line: 'LINE_1' } }))
+    // Load fresh data in background without showing loading state
+    loadStationStats(false)
+  }, [loadStationStats])
+
+  const handleLineFilterLine2 = useCallback(() => {
+    setSelectedLine('LINE_2')
+    // Update localStorage so StationWorkflow sees the change immediately
+    const userId = localStorage.getItem('userId') || 'default'
+    // Update global line selection (fallback for any station)
+    localStorage.setItem(`inspector_line_selection_${userId}_global`, 'LINE_2')
+    // Update for common station IDs (1-4 are the main ones that need line selection)
+    for (let stationId = 1; stationId <= 4; stationId++) {
+      localStorage.setItem(`inspector_line_selection_${userId}_station_${stationId}`, 'LINE_2')
+    }
+    // Dispatch immediate event for instant sync
+    window.dispatchEvent(new CustomEvent('lineSelectionChange', { detail: { line: 'LINE_2' } }))
+    // Load fresh data in background without showing loading state
+    loadStationStats(false)
+  }, [loadStationStats])
+
   useEffect(() => {
-    loadStationStats()
-    // Refresh every 30 seconds
-    const interval = setInterval(loadStationStats, 30000)
+    loadStationStats(false) // Background load on mount
+    // Refresh every 30 seconds in background
+    const interval = setInterval(() => loadStationStats(false), 30000)
     return () => clearInterval(interval)
   }, [loadStationStats])
 
@@ -228,7 +296,7 @@ export default function Dashboard() {
               {/* Line Filter */}
               <div className="flex rounded-lg border border-gray-300 overflow-hidden">
                 <button
-                  onClick={() => setSelectedLine('ALL')}
+                  onClick={handleLineFilterAll}
                   className={`px-3 py-1 text-xs font-medium transition-colors ${
                     selectedLine === 'ALL'
                       ? 'bg-blue-600 text-white'
@@ -238,7 +306,7 @@ export default function Dashboard() {
                   All Lines
                 </button>
                 <button
-                  onClick={() => setSelectedLine('LINE_1')}
+                  onClick={handleLineFilterLine1}
                   className={`px-3 py-1 text-xs font-medium transition-colors ${
                     selectedLine === 'LINE_1'
                       ? 'bg-blue-600 text-white'
@@ -248,7 +316,7 @@ export default function Dashboard() {
                   Line 1
                 </button>
                 <button
-                  onClick={() => setSelectedLine('LINE_2')}
+                  onClick={handleLineFilterLine2}
                   className={`px-3 py-1 text-xs font-medium transition-colors ${
                     selectedLine === 'LINE_2'
                       ? 'bg-blue-600 text-white'
@@ -259,7 +327,7 @@ export default function Dashboard() {
                 </button>
               </div>
               <button
-                onClick={loadStationStats}
+                onClick={() => loadStationStats(true)}
                 disabled={isLoadingStats}
                 className="text-sm text-gray-500 hover:text-gray-700 flex items-center"
               >
@@ -272,26 +340,9 @@ export default function Dashboard() {
                 {isLoadingStats ? 'Loading...' : 'No station data available'}
               </div>
             ) : (
-              stationStats
-                .filter(station => selectedLine === 'ALL' || station.line === selectedLine)
-                .map(station => (
-                  <div key={station.id} className="flex justify-between items-center py-1 border-b border-gray-100 last:border-0">
-                    <span className="text-gray-600">
-                      {station.stationName || `Station ${station.stationNumber}`}
-                    </span>
-                    <div className="flex items-center space-x-3 text-sm">
-                      <span className="text-green-600 font-medium" title="Passed today">
-                        ✓ {station.passedToday}
-                      </span>
-                      <span className="text-red-600 font-medium" title="Failed today">
-                        ✗ {station.failedToday}
-                      </span>
-                      <span className="text-gray-500 font-semibold" title="Total panels today">
-                        {station.totalToday} panels
-                      </span>
-                    </div>
-                  </div>
-                ))
+              filteredStations.map(station => (
+                <StationItem key={station.id} station={station} />
+              ))
             )}
           </div>
         )}

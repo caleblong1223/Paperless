@@ -1,0 +1,83 @@
+IPHONE HOTSPOT SETUP FOR PRINT SERVER TESTING
+==============================================
+
+Network Name: "Caleb Long's iPhone"
+
+STEP 1: Enable iPhone Hotspot
+=============================
+1. iPhone: Settings → Personal Hotspot → Turn ON
+2. Set password if needed
+3. Network name should show as "Caleb Long's iPhone"
+
+STEP 2: Connect Windows PC to Hotspot
+=====================================
+1. Connect to WiFi network: "Caleb Long's iPhone"
+2. Check what IP Windows gets: ipconfig
+3. Note the IP, subnet mask, and gateway
+
+STEP 3: Set Windows Static IP (IMPORTANT)
+========================================
+Windows will get a DHCP IP from hotspot, but we want 10.20.10.109.
+Find your WiFi adapter name first:
+
+netsh interface show interface
+
+Then set the static IP (replace "Wi-Fi" with your adapter name):
+
+netsh interface ip set address name="Wi-Fi" static 10.20.10.109 255.255.255.0 172.20.10.1
+netsh interface ip set dns name="Wi-Fi" static 8.8.8.8
+
+NOTE: Hotspot gateway is usually 172.20.10.1, not 10.20.10.1!
+
+STEP 4: Connect Mac to Hotspot
+==============================
+1. Connect Mac to WiFi: "Caleb Long's iPhone"
+2. Check Mac IP: ifconfig | grep "inet 172"
+3. Note the Mac's IP address
+
+STEP 5: Test Connectivity
+========================
+
+From Mac terminal:
+ping 10.20.10.109
+
+From Windows Command Prompt:
+ping [MAC_IP]
+
+STEP 6: Test Print Server
+========================
+
+From Mac:
+curl http://10.20.10.109:4177/health
+
+curl -X POST http://10.20.10.109:4177/print \
+  -H "Content-Type: application/json" \
+  -d '{"zpl":"^XA^FO50,50^A0N,50,50^FDHOTSPOT TEST^FS^XZ","printer":"packout-printer","copies":1,"jobId":"hotspot-test"}'
+
+STEP 7: Return to Main Network
+==============================
+
+1. Disconnect both devices from hotspot
+2. They will automatically reconnect to main WiFi
+3. If needed, reset Windows IP back to 10.20.10.109 on main network
+
+EXPECTED IP RANGES:
+==================
+
+iPhone Hotspot typically assigns:
+- Gateway: 172.20.10.1
+- IP Range: 172.20.10.2 - 172.20.10.x
+- Subnet: 255.255.255.240 (or similar)
+
+You can force Windows to use 10.20.10.109, but make sure it's in the same subnet.
+
+TROUBLESHOOTING:
+================
+
+If hotspot connectivity fails:
+1. Check if both devices are connected to "Caleb Long's iPhone"
+2. Verify Windows IP is set correctly
+3. Check hotspot data usage limits
+4. Try restarting hotspot
+
+If this works, the main WiFi definitely has AP isolation!

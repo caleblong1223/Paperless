@@ -220,7 +220,7 @@ function renderZPL(ctx: CanvasRenderingContext2D, zpl: string, context: ZPLConte
 
     // ^GFA - Graphics Field ASCII (compressed graphics)
     // Format: ^GFA,totalBytes,bytesPerRow,bytesPerRow,:compressionType:data
-    // Note: Graphics rendering is complex and may fail - skip for now
+    // Note: Graphics rendering is complex and may fail - try basic rendering
     // ^GFA can appear after other commands on the same line (e.g., ^FO0,0^GFA,...)
     // The format is: ^GFA,195840,195840,00060,:Z64:data
     // Data may be on the same line or continue on next lines
@@ -230,7 +230,7 @@ function renderZPL(ctx: CanvasRenderingContext2D, zpl: string, context: ZPLConte
       const bytesPerRow = parseInt(gfaMatch[2], 10);
       const compressionType = gfaMatch[4] || 'Z64'; // Compression type (Z64, ASCII, etc.)
       let graphicsData = gfaMatch[5] || ''; // Data on same line (base64 encoded) - may be empty if data is on next line
-      
+
       // Find the graphics data (usually continues on next lines until ^FS or next ^ command)
       for (let j = i + 1; j < lines.length && j < i + 200; j++) {
         const nextLine = lines[j].trim();
@@ -245,45 +245,51 @@ function renderZPL(ctx: CanvasRenderingContext2D, zpl: string, context: ZPLConte
           graphicsData += nextLine;
         }
       }
-      
+
       if (graphicsData) {
-        // Skip graphics rendering for now - it's too complex and error-prone
-        // The graphics data is base64 compressed and requires proper decoding
-        console.debug('Skipping graphics rendering (complex format)', {
-          bytesPerRow,
-          compressionType,
-          dataLength: graphicsData.length,
-          labelWidth: context.labelWidth,
-          labelHeight: context.labelHeight
-        });
-        hasGraphics = true; // Mark as found but not rendered
-        // Draw a placeholder rectangle to indicate graphics area
-        // Use the full label dimensions for graphics (canvas is already scaled)
-        ctx.fillStyle = '#F0F0F0';
-        ctx.fillRect(0, 0, context.labelWidth, context.labelHeight);
-        
-        // Draw a border to make it more visible
-        ctx.strokeStyle = '#CCCCCC';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(0, 0, context.labelWidth, context.labelHeight);
-        
-        // Draw placeholder message - ensure it's visible even on very tall labels
-        // Use a fixed position near the top instead of center for better visibility
-        const messageY = Math.min(100, context.labelHeight / 4); // Top quarter or 100px, whichever is smaller
-        ctx.fillStyle = '#666666';
-        ctx.font = 'bold 18px Arial';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        ctx.fillText('Graphics-Based Label Detected', context.labelWidth / 2, messageY);
-        ctx.font = '14px Arial';
-        ctx.fillText('This label contains complex graphics (^GFA commands)', context.labelWidth / 2, messageY + 30);
-        ctx.fillText('that cannot be rendered in the browser.', context.labelWidth / 2, messageY + 50);
-        ctx.font = 'bold 12px Arial';
-        ctx.fillStyle = '#0066CC';
-        ctx.fillText('Please use the Labelary viewer link below', context.labelWidth / 2, messageY + 80);
-        ctx.fillText('for a complete and accurate preview.', context.labelWidth / 2, messageY + 100);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
+        // Try to render graphics - attempt basic rendering
+        try {
+          const renderedGraphics = renderGraphics(ctx, graphicsData, bytesPerRow, context, compressionType);
+          if (renderedGraphics) {
+            hasGraphics = true;
+            console.debug('Successfully rendered graphics', {
+              bytesPerRow,
+              compressionType,
+              dataLength: graphicsData.length
+            });
+          } else {
+            throw new Error('Graphics rendering returned null');
+          }
+        } catch (graphicsError) {
+          console.warn('Graphics rendering failed, using fallback', {
+            error: graphicsError.message,
+            bytesPerRow,
+            compressionType,
+            dataLength: graphicsData.length
+          });
+          hasGraphics = true; // Mark as found but not rendered
+
+          // Draw a placeholder rectangle to indicate graphics area
+          ctx.fillStyle = '#F8F9FA';
+          ctx.fillRect(context.x, context.y, Math.max(200, context.labelWidth * 0.8), Math.max(150, context.labelHeight * 0.6));
+
+          // Draw a border to make it more visible
+          ctx.strokeStyle = '#E9ECEF';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(context.x, context.y, Math.max(200, context.labelWidth * 0.8), Math.max(150, context.labelHeight * 0.6));
+
+          // Draw placeholder message
+          const messageY = context.y + 20;
+          ctx.fillStyle = '#6C757D';
+          ctx.font = '12px Arial';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText('Label Graphics', context.x + Math.max(100, context.labelWidth * 0.4), messageY);
+          ctx.font = '10px Arial';
+          ctx.fillText('(Complex format - preview limited)', context.x + Math.max(100, context.labelWidth * 0.4), messageY + 18);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+        }
       }
       currentCommand = null;
       continue;
@@ -386,23 +392,21 @@ function renderBarcode(
   }
 }
 
-// Graphics rendering function - currently unused but kept for future implementation
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function renderGraphics(
   ctx: CanvasRenderingContext2D,
   graphicsData: string,
   bytesPerRow: number,
   context: ZPLContext,
   compressionType: string = 'Z64'
-) {
+): boolean {
   try {
     // ZPL graphics are compressed ASCII
     // Z64 = Base64 compression, ASCII = hex, etc.
     let decodedData: Uint8Array;
-    
+
     // Remove any control characters and whitespace that might interfere
     const cleanGraphicsData = graphicsData.replace(/[\r\n\t\s]/g, '');
-    
+
     if (compressionType === 'Z64' || compressionType.includes('64')) {
       // Base64 decode
       try {
@@ -410,14 +414,14 @@ function renderGraphics(
         const base64Data = cleanGraphicsData.replace(/[^A-Za-z0-9+/=]/g, '');
         if (base64Data.length === 0) {
           console.warn('No base64 data found in graphics');
-          return;
+          return false;
         }
         decodedData = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
-        console.debug('Decoded graphics:', { 
-          originalLength: graphicsData.length, 
+        console.debug('Decoded graphics:', {
+          originalLength: graphicsData.length,
           base64Length: base64Data.length,
           decodedLength: decodedData.length,
-          bytesPerRow 
+          bytesPerRow
         });
       } catch (e) {
         console.warn('Base64 decode failed, trying direct ASCII:', e);
@@ -433,20 +437,20 @@ function renderGraphics(
         decodedData[i] = cleanGraphicsData.charCodeAt(i);
       }
     }
-    
+
     if (!decodedData || decodedData.length === 0) {
       console.warn('No decoded graphics data');
-      return;
+      return false;
     }
-    
+
     const rows = Math.ceil(decodedData.length / bytesPerRow);
     const width = bytesPerRow * 8;
     const height = rows;
-    
+
     // Initialize image data with white background
     const imageData = ctx.createImageData(width, height);
     const data = imageData.data;
-    
+
     // Fill with white first
     for (let i = 0; i < data.length; i += 4) {
       data[i] = 255;     // R
@@ -454,11 +458,11 @@ function renderGraphics(
       data[i + 2] = 255; // B
       data[i + 3] = 255; // A
     }
-    
+
     let dataIndex = 0;
     for (let i = 0; i < decodedData.length; i++) {
       const byte = decodedData[i];
-      
+
       // Convert byte to 8 pixels (1 bit per pixel, MSB first)
       // In ZPL graphics, 1 = black, 0 = white
       for (let bit = 7; bit >= 0; bit--) {
@@ -476,7 +480,7 @@ function renderGraphics(
         }
       }
     }
-    
+
     // Create temporary canvas for the image
     const tempCanvas = document.createElement('canvas');
     tempCanvas.width = width;
@@ -487,15 +491,12 @@ function renderGraphics(
       // Scale to match DPI conversion
       const scale = 96 / context.dpi;
       ctx.drawImage(tempCanvas, context.x, context.y, width * scale, height * scale);
+      return true;
     }
   } catch (err) {
     console.error('Graphics rendering error:', err);
-    // Draw a placeholder rectangle
-    ctx.fillStyle = '#CCCCCC';
-    ctx.fillRect(context.x, context.y, 100, 100);
-    ctx.fillStyle = '#000000';
-    ctx.font = '12px Arial';
-    ctx.fillText('Graphics', context.x + 5, context.y + 50);
   }
+
+  return false;
 }
 

@@ -1,5 +1,3 @@
-import { jest } from '@jest/globals';
-
 const loadMiddleware = async () => {
   jest.resetModules();
   return await import('../middleware/security.js');

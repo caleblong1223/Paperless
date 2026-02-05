@@ -7,15 +7,17 @@
 import { OfflineStateManager, OfflineState, OfflineError, OfflineWarning, OptimisticUpdate } from '../offlineStateManager';
 
 // Mock dependencies
-const mockAddListener = jest.fn().mockReturnValue(() => {});
-const mockGetStatus = jest.fn();
+jest.mock('../networkService', () => {
+  const mockAddListener = jest.fn().mockReturnValue(() => {});
+  const mockGetStatus = jest.fn();
 
-jest.mock('../networkService', () => ({
-  networkService: {
-    addListener: mockAddListener,
-    getStatus: mockGetStatus
-  }
-}));
+  return {
+    networkService: {
+      addListener: mockAddListener,
+      getStatus: mockGetStatus
+    }
+  };
+});
 
 jest.mock('../BackgroundSyncService', () => ({
   backgroundSyncService: {

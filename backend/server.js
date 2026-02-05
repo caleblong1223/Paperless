@@ -118,14 +118,9 @@ if (performanceMonitoringService && typeof performanceMonitoringService.initiali
   console.log('ℹ️ Performance monitoring service loaded without initialize()');
 }
 
-// Initialize printer service for label printing persistence
+// Initialize printer service (will be done after database setup)
 import printerService from './services/printerService.js';
-if (printerService && typeof printerService.initialize === 'function') {
-  await printerService.initialize();
-  console.log('✅ Printer service initialized');
-} else {
-  console.log('ℹ️ Printer service loaded without initialize()');
-}
+console.log('ℹ️ Printer service imported (will initialize after database setup)');
 
 // Initialize import watch service (Sun Simulator & EL folder watchers)
 import importWatchService from './services/importWatchService.js';
@@ -220,6 +215,30 @@ app.use('/', healthRoutes.default);
 // Add main API routes
 app.use('/', mainRoutes.default);
 console.log('✅ Routes and health checks added');
+
+// Catch-all route for direct panel ID requests (must be after all other routes)
+// This handles cases where code might be requesting /12345 instead of /api/v1/panels/12345
+app.get('/:id', (req, res) => {
+  const { id } = req.params;
+  console.log(`🔍 Catch-all route hit: ${req.path}, id: ${id}`);
+
+  // Check if this looks like a panel ID (numeric only)
+  if (/^\d+$/.test(id) && id.length > 0) {
+    // Redirect to the proper panels API endpoint
+    const redirectUrl = `/api/v1/panels/${id}`;
+    console.log(`🔄 Redirecting legacy panel request /${id} to ${redirectUrl}`);
+    res.redirect(301, redirectUrl);
+  } else {
+    // Not a panel ID or doesn't match expected pattern, pass to next handler (404)
+    console.log(`❌ Not a valid panel ID: ${id}, passing to 404 handler`);
+    res.status(404).json({
+      success: false,
+      error: 'Not found',
+      code: 'ROUTE_NOT_FOUND',
+      message: `Route not found: ${req.method} ${req.path}`
+    });
+  }
+});
 
 // Add error handling middleware (must be after routes)
 app.use(loggerMiddleware.errorLogger);

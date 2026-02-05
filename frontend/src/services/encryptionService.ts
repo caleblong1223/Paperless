@@ -73,11 +73,16 @@ export class EncryptionService {
     const processEnv = typeof globalThis !== 'undefined' && (globalThis as any).process?.env;
     const nodeEnv = processEnv?.NODE_ENV;
     const playwrightEnv = processEnv?.PLAYWRIGHT;
-    const viteMode = typeof import.meta !== 'undefined' && import.meta.env?.MODE;
-    
-    this.testMode = 
-      typeof window === 'undefined' || 
-      nodeEnv === 'test' || 
+
+    // Check for Vite mode safely
+    let viteMode: string | undefined;
+    if (typeof globalThis !== 'undefined' && (globalThis as any).import?.meta?.env) {
+      viteMode = (globalThis as any).import.meta.env.MODE;
+    }
+
+    this.testMode =
+      typeof window === 'undefined' ||
+      nodeEnv === 'test' ||
       playwrightEnv === 'true' ||
       viteMode === 'test';
 

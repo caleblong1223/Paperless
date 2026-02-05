@@ -5,6 +5,7 @@ import { labelPrintingApi } from '../../services/labelPrintingApi'
 import { useAuth } from '../../contexts/AuthContext'
 import Modal from '../ui/Modal'
 import Input from '../ui/Input'
+import Select from '../ui/Select'
 import { useToast } from '../ui/ToastProvider'
 
 interface PrintSettingsState {
@@ -26,14 +27,14 @@ export default function PrintSettingsTab() {
   
   // Print settings state
   const [printSettings, setPrintSettings] = useState<PrintSettingsState>({
-    primaryPrintServer: 'http://print.crossroads.local:4177',
+    primaryPrintServer: 'http://localhost:4177',
     fallbackPrintServer: 'http://localhost:4177',
     printTimeout: 800,
     maxRetries: 3,
     retryDelay: 1000,
-    defaultPrinterIdForLabels: '',
-    defaultPrinterIdForPallets: '',
-    defaultPrinterIdForGeneral: ''
+    defaultPrinterIdForLabels: 'packout-label-printer',
+    defaultPrinterIdForPallets: 'packout-printer',
+    defaultPrinterIdForGeneral: 'packout-printer'
   })
   const [printerConfigs, setPrinterConfigs] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -57,12 +58,23 @@ export default function PrintSettingsTab() {
     port: 9100,
     connection_string: '',
     location: '',
+    usb_port: '', // New field for USB port selection
     department: '',
     printer_type_id: undefined as number | undefined,
     connection_timeout: 5000,
     retry_attempts: 3,
     retry_delay: 1000
   })
+
+  // USB port options
+  const usbPortOptions = [
+    { value: '', label: 'Auto-detect' },
+    { value: 'USB001', label: 'USB001' },
+    { value: 'USB002', label: 'USB002' },
+    { value: 'USB003', label: 'USB003' },
+    { value: 'USB004', label: 'USB004' },
+    { value: 'USB005', label: 'USB005' }
+  ]
 
   // Load print settings and printer configurations
   useEffect(() => {
@@ -74,15 +86,15 @@ export default function PrintSettingsTab() {
           labelPrintingApi.getPrinterConfigurations({ is_active: true }).catch(() => [])
         ])
         setPrintSettings({
-          primaryPrintServer: settings.primaryPrintServer || 'http://print.crossroads.local:4177',
+          primaryPrintServer: settings.primaryPrintServer || 'http://localhost:4177',
           fallbackPrintServer: settings.fallbackPrintServer || 'http://localhost:4177',
           printTimeout: settings.printTimeout || 800,
           maxRetries: settings.maxRetries || 3,
           retryDelay: settings.retryDelay || 1000,
           defaultPrinterId: settings.defaultPrinterId || '',
-          defaultPrinterIdForLabels: (settings as any).defaultPrinterIdForLabels || '',
-          defaultPrinterIdForPallets: (settings as any).defaultPrinterIdForPallets || '',
-          defaultPrinterIdForGeneral: (settings as any).defaultPrinterIdForGeneral || ''
+          defaultPrinterIdForLabels: (settings as any).defaultPrinterIdForLabels || 'packout-label-printer',
+          defaultPrinterIdForPallets: (settings as any).defaultPrinterIdForPallets || 'packout-printer',
+          defaultPrinterIdForGeneral: (settings as any).defaultPrinterIdForGeneral || 'packout-printer'
         })
         setPrinterConfigs(printerConfigsData)
       } catch (error: any) {
@@ -137,8 +149,11 @@ export default function PrintSettingsTab() {
       const payload: any = {
         name: newPrinter.name,
         description: newPrinter.description || undefined,
-        location: newPrinter.location || undefined,
+        location: newPrinter.connection_type === 'USB' && newPrinter.usb_port
+          ? `${newPrinter.location || 'USB Printer'} - ${newPrinter.usb_port}`.trim()
+          : newPrinter.location || undefined,
         department: newPrinter.department || undefined,
+        usb_port: newPrinter.connection_type === 'USB' ? newPrinter.usb_port : undefined,
         connection_timeout: newPrinter.connection_timeout,
         retry_attempts: newPrinter.retry_attempts,
         retry_delay: newPrinter.retry_delay
@@ -168,6 +183,7 @@ export default function PrintSettingsTab() {
         port: 9100,
         connection_string: '',
         location: '',
+        usb_port: '',
         department: '',
         printer_type_id: undefined,
         connection_timeout: 5000,
@@ -190,6 +206,7 @@ export default function PrintSettingsTab() {
       port: printer.port || 9100,
       connection_string: printer.connection_string || '',
       location: printer.location || '',
+      usb_port: printer.usb_port || '', // Add USB port from printer data
       department: printer.department || '',
       printer_type_id: printer.printer_type_id,
       connection_timeout: printer.connection_timeout || 5000,
@@ -658,19 +675,56 @@ export default function PrintSettingsTab() {
             onChange={(e) => setNewPrinter({ ...newPrinter, description: e.target.value })}
             placeholder="e.g., Zebra printer for panel labels"
           />
-          <Input
-            label="IP Address *"
-            value={newPrinter.ip_address}
-            onChange={(e) => setNewPrinter({ ...newPrinter, ip_address: e.target.value })}
-            placeholder="e.g., 192.168.1.100"
-          />
-          <Input
-            label="Port"
-            type="number"
-            value={newPrinter.port.toString()}
-            onChange={(e) => setNewPrinter({ ...newPrinter, port: parseInt(e.target.value) || 9100 })}
-            placeholder="9100"
-          />
+
+          {/* Connection Type Selection */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Connection Type *
+            </label>
+            <select
+              value={newPrinter.connection_type}
+              onChange={(e) => setNewPrinter({ ...newPrinter, connection_type: e.target.value as 'TCP' | 'USB' })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            >
+              <option value="TCP">TCP/IP Network Printer</option>
+              <option value="USB">USB Local Printer</option>
+            </select>
+          </div>
+
+          {/* Show appropriate fields based on connection type */}
+          {newPrinter.connection_type === 'USB' ? (
+            <>
+              <Input
+                label="Connection String (Windows Printer Name) *"
+                value={newPrinter.connection_string}
+                onChange={(e) => setNewPrinter({ ...newPrinter, connection_string: e.target.value })}
+                placeholder="e.g., Xerox B205 Multifunction Printer"
+              />
+              <Select
+                label="USB Port"
+                value={newPrinter.usb_port}
+                onChange={(value) => setNewPrinter({ ...newPrinter, usb_port: value })}
+                options={usbPortOptions}
+                placeholder="Select USB port or auto-detect"
+              />
+            </>
+          ) : (
+            <>
+              <Input
+                label="IP Address *"
+                value={newPrinter.ip_address}
+                onChange={(e) => setNewPrinter({ ...newPrinter, ip_address: e.target.value })}
+                placeholder="e.g., 192.168.1.100"
+              />
+              <Input
+                label="Port"
+                type="number"
+                value={newPrinter.port.toString()}
+                onChange={(e) => setNewPrinter({ ...newPrinter, port: parseInt(e.target.value) || 9100 })}
+                placeholder="9100"
+              />
+            </>
+          )}
           <Input
             label="Location (Optional)"
             value={newPrinter.location}
@@ -759,12 +813,21 @@ export default function PrintSettingsTab() {
 
           {/* Show appropriate fields based on existing connection type */}
           {editingPrinter?.connection_string ? (
-            <Input
-              label="Connection String (Windows Printer Name) *"
-              value={newPrinter.connection_string || editingPrinter.connection_string || ''}
-              onChange={(e) => setNewPrinter({ ...newPrinter, connection_string: e.target.value })}
-              placeholder="e.g., Zebra ZT410 - Station 4"
-            />
+            <>
+              <Input
+                label="Connection String (Windows Printer Name) *"
+                value={newPrinter.connection_string || editingPrinter.connection_string || ''}
+                onChange={(e) => setNewPrinter({ ...newPrinter, connection_string: e.target.value })}
+                placeholder="e.g., Xerox B205 Multifunction Printer"
+              />
+              <Select
+                label="USB Port"
+                value={newPrinter.usb_port}
+                onChange={(value) => setNewPrinter({ ...newPrinter, usb_port: value })}
+                options={usbPortOptions}
+                placeholder="Select USB port or auto-detect"
+              />
+            </>
           ) : (
             <>
               <Input

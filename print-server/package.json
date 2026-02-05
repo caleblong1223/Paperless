@@ -5,7 +5,11 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "windows-setup": "setup-windows.bat",
+    "windows-start": "start-print-server.bat",
+    "windows-test": "test-print-server.bat",
+    "windows-autostart": "windows-auto-start.bat"
   },
   "keywords": ["print", "server", "zpl", "zebra"],
   "author": "",

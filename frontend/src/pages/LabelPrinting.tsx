@@ -58,7 +58,18 @@ export default function LabelPrinting() {
   useEffect(() => {
     const lastPrinter = localStorage.getItem('labelPrinting_lastPrinter');
     if (lastPrinter && printers.some(p => p.id === lastPrinter)) {
+      // Cached printer exists in current list - use it
       setSelectedPrinter(lastPrinter);
+    } else if (lastPrinter && !printers.some(p => p.id === lastPrinter)) {
+      // Cached printer no longer exists - clear cache and select first available
+      console.warn(`Cached printer "${lastPrinter}" no longer available, clearing cache`);
+      localStorage.removeItem('labelPrinting_lastPrinter');
+      if (printers.length > 0) {
+        setSelectedPrinter(printers[0].id);
+      }
+    } else if (printers.length > 0) {
+      // No cached printer - select first available
+      setSelectedPrinter(printers[0].id);
     }
   }, [printers]);
   
@@ -119,6 +130,12 @@ export default function LabelPrinting() {
   const [scannedPanels, setScannedPanels] = useState<string[]>([]);
   const [currentScanInput, setCurrentScanInput] = useState('');
   const [selectedMOForBatch, setSelectedMOForBatch] = useState<string>('');
+
+  // Manufacturing order pagination
+  const [moPage, setMoPage] = useState(1);
+  const [moPageSize] = useState(10);
+  const [moTotal, setMoTotal] = useState(0);
+  const [moLoading, setMoLoading] = useState(false);
   const [testingPrinter, setTestingPrinter] = useState(false);
   
   // Variable mapping
@@ -157,10 +174,10 @@ export default function LabelPrinting() {
     
     // Request deduplication will prevent duplicate calls during React StrictMode remounts
     loadPrinters();
-    // Stagger template and order loads slightly to reduce simultaneous requests
+    // Stagger template load slightly to reduce simultaneous requests
     setTimeout(() => {
       loadTemplates();
-      loadManufacturingOrders();
+      // Manufacturing orders are now loaded with pagination when the batch modal opens
     }, 50);
     
     // Cleanup polling on unmount
@@ -175,6 +192,18 @@ export default function LabelPrinting() {
       loadOrderPallets(Number(selectedOrder));
     }
   }, [selectedOrder]);
+
+  // Load manufacturing orders with pagination
+  useEffect(() => {
+    loadManufacturingOrders(moPage, moPageSize);
+  }, [moPage, moPageSize]);
+
+  // Load manufacturing orders when switching to manufacturing-order mode
+  useEffect(() => {
+    if (showBatchModal && batchMode === 'manufacturing-order' && manufacturingOrders.length === 0) {
+      loadManufacturingOrders(1, moPageSize);
+    }
+  }, [showBatchModal, batchMode]);
   
   // Load jobs when switching to the jobs tab
   useEffect(() => {
@@ -233,13 +262,40 @@ export default function LabelPrinting() {
     }
   };
   
-  const loadManufacturingOrders = async () => {
+  const loadManufacturingOrders = async (page: number = 1, pageSize: number = 10) => {
     try {
+      setMoLoading(true);
       const data = await requestDeduplication.execute(
-        'label_printing_manufacturing_orders',
-        () => labelPrintingApi.getManufacturingOrders({ status: 'ACTIVE' }),
+        `label_printing_manufacturing_orders_page_${page}_${pageSize}`,
+        () => labelPrintingApi.getManufacturingOrders({
+          status: 'ACTIVE',
+          limit: pageSize.toString(),
+          offset: ((page - 1) * pageSize).toString(),
+          order_by: 'created_at',
+          order_direction: 'DESC'
+        }),
         { ttl: 5000 } // 5 second deduplication window
       );
+
+      // If we have more than 10 total orders, use pagination
+      if (page === 1 && data.length === pageSize) {
+        // Check if there are more by trying to load one more
+        try {
+          const checkMore = await labelPrintingApi.getManufacturingOrders({
+            status: 'ACTIVE',
+            limit: '1',
+            offset: pageSize.toString(),
+            order_by: 'created_at',
+            order_direction: 'DESC'
+          });
+          setMoTotal(data.length + (checkMore.length > 0 ? checkMore.length : 0));
+        } catch {
+          setMoTotal(data.length);
+        }
+      } else if (page === 1) {
+        setMoTotal(data.length);
+      }
+
       setManufacturingOrders(data);
     } catch (error: any) {
       console.error('Failed to load orders', error);
@@ -247,6 +303,8 @@ export default function LabelPrinting() {
       if (error?.status !== 429 && error?.response?.status !== 429) {
         showError('Failed to load orders');
       }
+    } finally {
+      setMoLoading(false);
     }
   };
   
@@ -1652,9 +1710,10 @@ export default function LabelPrinting() {
             setScannedPanels([]);
             setCurrentScanInput('');
             setSelectedMOForBatch('');
+            setMoPage(1); // Reset to first page
           }}
           title="Batch Print Panel Labels"
-          size="lg"
+          size="xl-tall"
         >
           <div className="space-y-4">
             <div>
@@ -1760,6 +1819,36 @@ export default function LabelPrinting() {
                   }}
                   placeholder="Select a manufacturing order..."
                 />
+
+                {/* Pagination controls - only show if more than 10 total orders */}
+                {moTotal > 10 && (
+                  <div className="flex items-center justify-between mt-3">
+                    <div className="text-xs text-gray-500">
+                      Showing {((moPage - 1) * moPageSize) + 1}-{Math.min(moPage * moPageSize, moTotal)} of {moTotal} orders
+                    </div>
+                    <div className="flex gap-1">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setMoPage(Math.max(1, moPage - 1))}
+                        disabled={moPage === 1 || moLoading}
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setMoPage(moPage + 1)}
+                        disabled={moPage * moPageSize >= moTotal || moLoading}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
                 <p className="text-xs text-gray-500 mt-1">
                   This will print labels for all panels in the selected manufacturing order
                 </p>

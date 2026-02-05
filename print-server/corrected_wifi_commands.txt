@@ -1,0 +1,70 @@
+CORRECTED WIFI COMMANDS (Not Ethernet)
+======================================
+
+ALL PREVIOUS COMMANDS WERE FOR ETHERNET - USE THESE FOR WIFI:
+
+1. FIND WIFI ADAPTER NAME:
+   netsh interface show interface
+
+   Look for "Wi-Fi", "Wireless", or similar name.
+   Common names: "Wi-Fi", "Wireless Network Connection", "WLAN"
+
+2. SET STATIC IP (Replace "Wi-Fi" with your actual adapter name):
+   netsh interface ip set address name="Wi-Fi" static 10.20.10.109 255.255.255.0 10.20.10.1
+
+3. SET DNS SERVERS:
+   netsh interface ip set dns name="Wi-Fi" static 8.8.8.8
+   netsh interface ip add dns name="Wi-Fi" 1.1.1.1 index=2
+
+4. VERIFY CONFIGURATION:
+   ipconfig /all
+
+   Should show:
+   - IPv4 Address: 10.20.10.109
+   - Subnet Mask: 255.255.255.0
+   - Default Gateway: 10.20.10.1
+
+5. TEST CONNECTIVITY:
+   ping 10.20.10.1    (gateway)
+   ping 8.8.8.8       (internet)
+
+6. OPEN FIREWALL (same as before):
+   netsh advfirewall firewall add rule name="Print Server" dir=in action=allow protocol=TCP localport=4177
+
+7. TEST PRINT SERVER:
+   pm2 list
+   curl http://localhost:4177/health
+
+ALTERNATIVE: USE THE BATCH FILE
+==============================
+
+Run: wifi_network_setup.bat (as Administrator)
+
+This script will automatically find your WiFi adapter and configure it.
+
+TROUBLESHOOTING WIFI ISSUES:
+============================
+
+1. Make sure WiFi is connected to the correct network (10.20.10.x network)
+
+2. Check WiFi signal strength - weak signal can cause issues
+
+3. If adapter name has spaces, use quotes:
+   netsh interface ip set address name="Wireless Network Connection" static 10.20.10.109 255.255.255.0 10.20.10.1
+
+4. Disable and re-enable WiFi adapter if needed:
+   netsh interface set interface "Wi-Fi" disable
+   timeout /t 5
+   netsh interface set interface "Wi-Fi" enable
+
+5. Check WiFi security - make sure it's connected to the same network as your Mac
+
+TEST FROM MAC:
+==============
+
+After configuration:
+ping 10.20.10.109
+curl http://10.20.10.109:4177/health
+
+If ping works but curl fails, it's a firewall issue.
+If ping fails, it's a network configuration issue.

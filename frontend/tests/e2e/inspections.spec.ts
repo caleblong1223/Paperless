@@ -285,7 +285,7 @@ test.describe('Inspections UI', () => {
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization'
     }
-    
+
     const allInspections = [
       {
         id: 1,
@@ -312,21 +312,23 @@ test.describe('Inspections UI', () => {
         created_at: new Date().toISOString()
       }
     ]
-    
+
     await loginAndNavigate(page)
-    
+
     // Unroute the default handler from loginAndNavigate
     await page.unroute('**/api/v1/inspections**')
-    
+
     // Set up test-specific route handler AFTER navigation
     await page.route('**/api/v1/inspections**', (route, request) => {
+      console.log(`[TEST] Intercepted ${request.method()} ${request.url()}`)
       const url = new URL(request.url())
       const resultFilter = url.searchParams.get('status')
-      
+
       if (request.method() === 'GET') {
         if (resultFilter) {
           // Return filtered inspections
           const filtered = allInspections.filter(i => i.result === resultFilter)
+          console.log(`[TEST] Returning ${filtered.length} filtered inspections for status=${resultFilter}`)
           route.fulfill({
             status: 200,
             contentType: 'application/json',
@@ -344,6 +346,7 @@ test.describe('Inspections UI', () => {
           })
         } else {
           // Return all inspections
+          console.log(`[TEST] Returning ${allInspections.length} all inspections`)
           route.fulfill({
             status: 200,
             contentType: 'application/json',
@@ -364,11 +367,48 @@ test.describe('Inspections UI', () => {
         route.continue()
       }
     })
-    
-    // Trigger a refresh to load data with our new handler
+
+    // Small delay to ensure route handler is fully set up
+    await page.waitForTimeout(500)
+
+    // Debug: Check page content
+    console.log(`[TEST] Current page URL: ${page.url()}`)
+    console.log(`[TEST] Page title: ${await page.title()}`)
+    const bodyText = await page.textContent('body')
+    console.log(`[TEST] Body contains 'Inspections': ${bodyText?.includes('Inspections')}`)
+
+    // First, let's make a direct API call to trigger our route handler
+    console.log(`[TEST] Making direct API call to test route handler`)
+    const response = await page.request.get('http://localhost:5173/api/v1/inspections')
+    console.log(`[TEST] Direct API call status: ${response.status()}`)
+
+    // Now trigger a refresh to load data with our new handler
     const refreshButton = page.getByRole('button', { name: /refresh/i }).first()
+    console.log(`[TEST] Looking for refresh button...`)
     if (await refreshButton.isVisible({ timeout: 2000 }).catch(() => false)) {
+      console.log(`[TEST] Clicking refresh button`)
       await refreshButton.click()
+    } else {
+      console.log(`[TEST] Refresh button not found, trying alternative selectors`)
+      // Try alternative selectors
+      const altButtons = [
+        page.getByText(/refresh/i).first(),
+        page.getByRole('button').filter({ hasText: /refresh/i }).first(),
+        page.locator('button:has-text("Refresh")').first(),
+        page.locator('[data-testid="refresh-button"]').first()
+      ]
+
+      for (const button of altButtons) {
+        if (await button.isVisible({ timeout: 1000 }).catch(() => false)) {
+          console.log(`[TEST] Found alternative refresh button, clicking`)
+          await button.click()
+          break
+        }
+      }
+
+      // Debug: List all buttons on the page
+      const allButtons = await page.locator('button').allTextContents()
+      console.log(`[TEST] All buttons on page: ${JSON.stringify(allButtons)}`)
     }
     
     // Wait for the GET request after refresh

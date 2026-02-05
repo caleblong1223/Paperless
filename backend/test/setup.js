@@ -1,7 +1,12 @@
-// Minimal Jest setup for backend route tests (CommonJS style)
+// Jest setup for backend tests with ES module support
+
+import { jest } from '@jest/globals';
 
 // Global test timeout
 jest.setTimeout(10000);
+
+// For ES modules, Jest globals should be automatically available
+// but we can ensure they're accessible via global scope
 
 // Mock console methods to reduce noise in tests
 global.console = {

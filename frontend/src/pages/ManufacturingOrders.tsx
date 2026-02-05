@@ -1333,8 +1333,8 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated, customers }: E
     e.preventDefault()
     const quantity = parseInt(targetQuantity)
 
-    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0 || !selectedCustomerId || !frameType || !backsheetType || !selectedTemplateId) {
-      alert('Please fill in all required fields correctly. All fields are necessary for correct serial number generation.')
+    if (!orderNumber || !panelType || isNaN(quantity) || quantity <= 0 || !selectedCustomerId || !frameType || !backsheetType) {
+      alert('Please fill in all required fields correctly. Template selection is optional.')
       return
     }
 
@@ -1465,20 +1465,19 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated, customers }: E
             <option value="BLACK">Black</option>
           </select>
         </div>
-        
+
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            Label Template <span className="text-red-500">*</span>
+            Label Template (Optional)
           </label>
           <select
             value={selectedTemplateId}
             onChange={(e) => setSelectedTemplateId(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
             disabled={!panelType}
-            required
           >
             <option value="">
-              {panelType ? 'Select Template (Required)' : 'Select Panel Type First'}
+              {panelType ? 'Select Template (Optional)' : 'Select Panel Type First'}
             </option>
             {availableTemplates.map((template) => (
               <option key={template.id} value={template.id.toString()}>
@@ -1487,12 +1486,12 @@ function EditOrderModal({ isOpen, order, onClose, onOrderUpdated, customers }: E
             ))}
           </select>
           <p className="text-xs text-gray-500 mt-1">
-            {panelType 
-              ? 'Templates matching this panel type or universal templates are shown'
+            {panelType
+              ? 'Templates are optional. Select one to use as default for this MO, or leave blank to set templates per panel later.'
               : 'Select a panel type to see available templates'}
           </p>
         </div>
-        
+
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
             Target Quantity

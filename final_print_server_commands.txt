@@ -1,0 +1,68 @@
+FINAL PRINT SERVER STARTUP COMMANDS
+===================================
+
+PM2 is now working! Run these commands in order:
+
+1. NAVIGATE TO PRINT SERVER DIRECTORY:
+   cd "C:\print-server"
+
+2. START PRINT SERVER:
+   pm2 start ecosystem.config.js
+
+3. SAVE PM2 CONFIGURATION:
+   pm2 save
+
+4. CHECK STATUS:
+   pm2 list
+
+   Expected output should show:
+   ┌────┬─────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
+   │ id │ name            │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
+   ├────┼─────────────────┼─────────────┼─────────┼─────────┼─────────┼─────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
+   │ 0  │ print-server    │ default     │ 1.0.0   │ cluster │ [PID]    │ 0s     │ 0    │ online    │ 0%       │ 43.9mb   │ [user]   │ disabled │
+   └────┴─────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
+
+5. OPEN FIREWALL:
+   netsh advfirewall firewall add rule name="Print Server" dir=in action=allow protocol=TCP localport=4177
+
+6. TEST LOCAL SERVER:
+   curl http://localhost:4177/health
+
+   Expected response:
+   {"status":"ok","service":"print-server","printers":["packout-printer","office-printer","packout-label-printer"],"timestamp":"..."}
+
+7. CHECK PM2 LOGS (if needed):
+   pm2 logs print-server --lines 20
+
+TROUBLESHOOTING:
+================
+
+If pm2 start fails:
+- Make sure you're in C:\print-server directory
+- Check if ecosystem.config.js exists: dir
+- Try: pm2 start server.js --name print-server
+
+If firewall fails:
+- Make sure Command Prompt is run as Administrator
+- Check existing rules: netsh advfirewall firewall show rule name="Print Server"
+
+If curl fails locally:
+- Check if port is listening: netstat -ano | findstr :4177
+- Check PM2 logs: pm2 logs print-server
+
+TEST FROM MACOS (replace with your actual macOS IP):
+===================================================
+
+curl http://10.20.10.109:4177/health
+
+curl -X POST http://10.20.10.109:4177/print \
+  -H "Content-Type: application/json" \
+  -d "{\"zpl\":\"^XA^FO50,50^A0N,50,50^FDTEST^FS^XZ\",\"printer\":\"packout-printer\",\"copies\":1,\"jobId\":\"test-001\"}"
+
+SUCCESS INDICATORS:
+===================
+
+✅ pm2 list shows print-server as "online"
+✅ curl http://localhost:4177/health returns JSON response
+✅ curl http://10.20.10.109:4177/health works from macOS
+✅ Print job returns success message

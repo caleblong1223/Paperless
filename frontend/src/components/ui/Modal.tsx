@@ -36,6 +36,7 @@ const modalContentVariants = cva(
         md: 'max-w-md max-h-[90vh]',
         lg: 'max-w-2xl max-h-[90vh]',
         xl: 'max-w-7xl max-h-[90vh]',
+        'xl-tall': 'max-w-7xl max-h-[95vh]',
         full: 'max-w-full h-full rounded-none',
       },
     },

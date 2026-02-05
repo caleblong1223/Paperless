@@ -116,48 +116,80 @@ export default function LineSelection({
  */
 export function useLineSelection(stationId: number, userId?: string): [LineType, (line: LineType) => void] {
   const effectiveUserId = userId || localStorage.getItem('userId') || 'default';
-  const storageKey = `inspector_line_selection_${effectiveUserId}_station_${stationId}`;
+  const stationStorageKey = `inspector_line_selection_${effectiveUserId}_station_${stationId}`;
+  const globalStorageKey = `inspector_line_selection_${effectiveUserId}_global`;
 
   const [selectedLine, setSelectedLine] = useState<LineType>(() => {
-    const saved = localStorage.getItem(storageKey);
-    return (saved === 'LINE_1' || saved === 'LINE_2') ? saved : 'LINE_1';
+    // First try station-specific selection
+    const stationSaved = localStorage.getItem(stationStorageKey);
+    if (stationSaved === 'LINE_1' || stationSaved === 'LINE_2') {
+      return stationSaved;
+    }
+    // Fall back to global selection
+    const globalSaved = localStorage.getItem(globalStorageKey);
+    if (globalSaved === 'LINE_1' || globalSaved === 'LINE_2') {
+      return globalSaved;
+    }
+    // Default to LINE_1
+    return 'LINE_1';
   });
 
   const updateLineSelection = (line: LineType) => {
     setSelectedLine(line);
-    localStorage.setItem(storageKey, line);
+    // Update both station-specific and global selection
+    localStorage.setItem(stationStorageKey, line);
+    localStorage.setItem(globalStorageKey, line);
   };
 
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === storageKey && e.newValue) {
+      // Listen for both station-specific and global changes
+      if ((e.key === stationStorageKey || e.key === globalStorageKey) && e.newValue) {
         if (e.newValue === 'LINE_1' || e.newValue === 'LINE_2') {
           setSelectedLine(e.newValue);
         }
       }
     };
 
+    const handleLineChange = (e: CustomEvent) => {
+      // Listen for immediate line change events from Dashboard
+      if (e.detail && e.detail.line && (e.detail.line === 'LINE_1' || e.detail.line === 'LINE_2')) {
+        setSelectedLine(e.detail.line);
+      }
+    };
+
     window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, [storageKey]);
+    window.addEventListener('lineSelectionChange' as any, handleLineChange);
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('lineSelectionChange' as any, handleLineChange);
+    };
+  }, [stationStorageKey, globalStorageKey]);
 
   // Also check localStorage periodically to catch changes that might have been missed
   // This is a fallback for cases where storage events don't fire reliably
   React.useEffect(() => {
     const checkStorage = () => {
-      const current = localStorage.getItem(storageKey);
-      if (current && (current === 'LINE_1' || current === 'LINE_2') && current !== selectedLine) {
-        setSelectedLine(current);
+      // First check station-specific selection
+      const stationCurrent = localStorage.getItem(stationStorageKey);
+      if (stationCurrent && (stationCurrent === 'LINE_1' || stationCurrent === 'LINE_2') && stationCurrent !== selectedLine) {
+        setSelectedLine(stationCurrent);
+        return;
+      }
+      // Then check global selection
+      const globalCurrent = localStorage.getItem(globalStorageKey);
+      if (globalCurrent && (globalCurrent === 'LINE_1' || globalCurrent === 'LINE_2') && globalCurrent !== selectedLine) {
+        setSelectedLine(globalCurrent);
       }
     };
 
     // Check immediately on mount
     checkStorage();
 
-    // Also check periodically (fallback for edge cases)
-    const interval = setInterval(checkStorage, 1000);
+    // Check frequently for immediate updates (much faster than 1000ms)
+    const interval = setInterval(checkStorage, 50);
     return () => clearInterval(interval);
-  }, [storageKey, selectedLine]);
+  }, [stationStorageKey, globalStorageKey, selectedLine]);
 
   return [selectedLine, updateLineSelection];
 }

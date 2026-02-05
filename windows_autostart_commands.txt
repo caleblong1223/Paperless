@@ -1,0 +1,83 @@
+WINDOWS PRINT SERVER AUTO-STARTUP SETUP
+========================================
+
+Run these commands as Administrator to ensure print server starts on boot:
+
+1. GENERATE PM2 STARTUP SCRIPT:
+   pm2 startup
+   (This will show a command you need to run as Administrator)
+
+2. SAVE CURRENT PM2 PROCESSES:
+   pm2 save
+
+3. CREATE WINDOWS TASK SCHEDULER ENTRY (Alternative method):
+   schtasks /create /tn "Print Server AutoStart" /tr "cmd /c \"cd /d C:\print-server && pm2 resurrect\"" /sc onlogon /rl highest /f
+
+4. VERIFY AUTO-STARTUP:
+   pm2 startup
+   (Should show: "[PM2] Init System found: windows")
+
+5. CHECK WINDOWS TASK SCHEDULER:
+   schtasks /query /tn "Print Server AutoStart"
+
+ALTERNATIVE: SIMPLE STARTUP BATCH FILE
+=====================================
+
+Create C:\print-server\start_print_server.bat:
+
+@echo off
+cd /d "C:\print-server"
+pm2 resurrect
+timeout /t 5
+pm2 list
+echo Print server should be running now!
+
+Then create a shortcut to this file in:
+C:\Users\[USERNAME]\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\
+
+VERIFICATION COMMANDS:
+======================
+
+1. Check if PM2 startup is enabled:
+   pm2 startup
+
+2. Check saved processes:
+   pm2 resurrect
+   pm2 list
+
+3. Check Task Scheduler:
+   schtasks /query /tn "Print Server AutoStart"
+
+4. Test after reboot:
+   - Restart Windows
+   - Run: pm2 list
+   - Should show print-server as online
+
+TROUBLESHOOTING:
+================
+
+If auto-startup doesn't work:
+
+1. PM2 Startup Issue:
+   pm2 unstartup
+   pm2 startup
+   (Run the generated command as Administrator)
+
+2. Task Scheduler Issue:
+   schtasks /delete /tn "Print Server AutoStart" /f
+   schtasks /create /tn "Print Server AutoStart" /tr "cmd /c \"cd /d C:\print-server && pm2 resurrect\"" /sc onlogon /rl highest /f
+
+3. Manual Startup:
+   - Create desktop shortcut to: cmd /c "cd /d C:\print-server && pm2 resurrect && pause"
+   - Double-click after each boot
+
+TEST SEQUENCE:
+=============
+
+1. Setup auto-startup as above
+2. Run: pm2 save
+3. Restart Windows
+4. Login to Windows
+5. Open Command Prompt
+6. Run: pm2 list (should show print-server online)
+7. Run: curl http://localhost:4177/health (should work)

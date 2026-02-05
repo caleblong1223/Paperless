@@ -1,0 +1,67 @@
+MANUAL DIAGNOSTIC COMMANDS - RUN ONE BY ONE
+===========================================
+
+Run these commands individually in Command Prompt.
+Copy the output of each command.
+
+1. CHECK IP CONFIGURATION:
+   ipconfig | findstr "IPv4"
+   ipconfig | findstr "Subnet"
+   ipconfig | findstr "Gateway"
+
+2. TEST NETWORK CONNECTIVITY:
+   ping 10.20.10.1
+
+3. TEST INTERNET CONNECTIVITY:
+   ping 8.8.8.8
+
+4. CHECK PRINT SERVER PROCESS:
+   pm2 list
+
+5. TEST LOCAL PRINT SERVER:
+   curl http://localhost:4177/health
+
+6. CHECK FIREWALL RULE:
+   netsh advfirewall firewall show rule name="Print Server"
+
+7. CHECK PM2 LOGS:
+   pm2 logs print-server --lines 5
+
+8. CHECK WIFI ADAPTER NAME:
+   netsh interface show interface
+
+EXPECTED RESULTS:
+================
+
+1. IPv4 Address should be: 10.20.10.109
+   Subnet Mask: 255.255.255.0
+   Default Gateway: 10.20.10.1
+
+2. Ping gateway should work (replies received)
+
+3. Ping internet should work (replies received)
+
+4. PM2 list should show "print-server" as "online"
+
+5. Local curl should return JSON with printer info
+
+6. Firewall should show "Print Server" rule enabled
+
+7. PM2 logs should not show errors
+
+8. WiFi adapter should show your WiFi connection
+
+IF ANYTHING FAILS:
+==================
+
+- IP wrong → Run WiFi setup commands
+- Ping fails → Network/WiFi issue  
+- PM2 not running → Restart print server
+- Local curl fails → Print server not working
+- Firewall missing → Add firewall rule
+- PM2 logs show errors → Fix the specific error
+
+REPORT BACK:
+===========
+
+Tell me which command fails and what error/output you get.

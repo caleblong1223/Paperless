@@ -41,7 +41,7 @@ router.get('/', (req, res) => {
       }
     }
   };
-  
+
   res.json(successResponse(apiInfo, '🏭 Solar Panel Production Tracking API'));
 });
 
@@ -78,6 +78,38 @@ const healthCheckHandler = async (req, res) => {
 router.get('/health', healthCheckHandler);
 // Also provide health endpoint at /api/v1/health for services that expect it
 router.get('/api/v1/health', healthCheckHandler);
+router.get('/api/v1/status', async (req, res) => {
+  try {
+    const dbHealth = await databaseManager.getHealthStatus();
+
+    res.status(200).json({
+      success: true,
+      status: 'operational',
+      version: '1.0.0',
+      environment: config.environment,
+      timestamp: req.timestamp || new Date().toISOString(),
+      uptime: process.uptime(),
+      memory: process.memoryUsage(),
+      database: {
+        status: dbHealth.status,
+        responseTime: dbHealth.responseTime,
+        connections: {
+          total: dbHealth.totalConnections,
+          idle: dbHealth.idleConnections,
+          waiting: dbHealth.waitingConnections
+        }
+      }
+    });
+  } catch (error) {
+    console.error('Status check failed:', error);
+    res.status(500).json({
+      success: false,
+      status: 'error',
+      error: error.message,
+      timestamp: new Date().toISOString()
+    });
+  }
+});
 
 router.get('/status', async (req, res) => {
   try {
@@ -287,5 +319,7 @@ router.use('/api/v1/rework', reworkRoutes);
 
 // Barcode management routes
 router.use('/api/v1', barcodeManagementRoutes);
+
+// Note: Catch-all route moved to server.js to ensure it's the last route checked
 
 export default router;

@@ -1,0 +1,90 @@
+MANUAL WINDOWS COMMANDS - RUN ONE BY ONE
+==========================================
+
+Run these commands individually in Command Prompt (as Administrator).
+Stop when you find which command fails.
+
+1. CHECK CURRENT DIRECTORY:
+   cd "C:\print-server"
+   dir
+
+2. CHECK NODE.JS:
+   node --version
+   npm --version
+
+3. CHECK PM2:
+   pm2 --version
+
+4. KILL EXISTING PROCESSES:
+   taskkill /f /im pm2.exe
+   taskkill /f /im node.exe
+   timeout /t 2 /nobreak
+
+5. CLEAR PM2 CACHE:
+   rmdir /s /q "%USERPROFILE%\.pm2"
+   mkdir "%USERPROFILE%\.pm2"
+
+6. REINSTALL PM2:
+   npm uninstall -g pm2
+   npm cache clean --force
+   npm install -g pm2@latest
+
+7. START PM2 DAEMON:
+   pm2 kill
+   pm2 resurrect
+   timeout /t 3 /nobreak
+
+8. START PRINT SERVER:
+   pm2 start ecosystem.config.js
+   pm2 save
+   pm2 list
+
+9. OPEN FIREWALL:
+   netsh advfirewall firewall add rule name="Print Server" dir=in action=allow protocol=TCP localport=4177
+
+10. TEST LOCAL SERVER:
+    curl http://localhost:4177/health
+
+11. FIX OFFICE PRINTER IP:
+    cd "C:\print-server"
+    powershell -Command "(Get-Content 'server.js') -replace '192\.168\.1\.74', '10.20.10.146' | Set-Content 'server.js'"
+
+12. RESTART PRINT SERVER:
+    pm2 restart print-server
+    pm2 list
+
+13. SETUP WIFI NETWORK:
+    netsh interface show interface
+    (Find your WiFi adapter name, then run:)
+    netsh interface ip set address name="Wi-Fi" static 10.20.10.109 255.255.255.0 10.20.10.1
+    netsh interface ip set dns name="Wi-Fi" static 8.8.8.8
+    netsh interface ip add dns name="Wi-Fi" 1.1.1.1 index=2
+
+14. VERIFY WIFI CONFIG:
+    ipconfig /all
+
+15. TEST NETWORK:
+    ping 10.20.10.1
+    ping 8.8.8.8
+
+16. SETUP AUTO-STARTUP:
+    schtasks /create /tn "Print Server AutoStart" /tr "cmd.exe /c \"cd /d C:\\print-server && pm2 resurrect\"" /sc onlogon /rl highest /f
+
+17. FINAL TEST:
+    curl http://localhost:4177/health
+
+TROUBLESHOOTING:
+================
+
+If a command fails, note which one and the error message.
+Common issues:
+
+- "Access denied" → Run as Administrator
+- "Command not found" → Install missing software
+- "File not found" → Check directory paths
+- "Permission denied" → Check user permissions
+
+REPORT BACK:
+===========
+
+Tell me at which step it fails and what error message you get.

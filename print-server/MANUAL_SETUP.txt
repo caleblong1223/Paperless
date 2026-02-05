@@ -1,0 +1,97 @@
+PRINT SERVER MANUAL SETUP - Copy & Paste Commands
+==================================================
+
+Run these commands ONE BY ONE in Command Prompt (as Administrator):
+
+1. Navigate to print server folder:
+   cd "C:\print server\print-server"
+
+2. Check Node.js:
+   node --version
+
+3. Check npm:
+   npm --version
+
+4. Install dependencies:
+   npm install
+
+5. Install PM2:
+   npm install -g pm2
+
+6. Create logs folder:
+   mkdir logs
+
+7. Start print server:
+   pm2 start ecosystem.config.js
+
+8. Save PM2 configuration:
+   pm2 save
+
+9. Check if running:
+   pm2 list
+
+10. Setup firewall (Administrator required):
+    netsh advfirewall firewall add rule name="Print Server" dir=in action=allow protocol=TCP localport=4177
+
+11. Setup auto-startup (Administrator required):
+    schtasks /create /tn "Print Server Startup" /tr "C:\print server\print-server\start-print-server.bat" /sc onlogon /rl highest /f
+
+12. Test server:
+    start http://localhost:4177/health
+
+EXPECTED RESULTS:
+================
+
+After step 9 (pm2 list):
+┌────┬─────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
+│ id │ name            │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
+├────┼─────────────────┼─────────────┼─────────┼─────────┼─────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
+│ 0  │ print-server    │ default     │ 1.0.0   │ cluster │ [PID]    │ 0s     │ 0    │ online    │ 0%       │ 43.9mb   │ [user]   │ disabled │
+└────┴─────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
+
+After step 12 (browser):
+{
+  "status": "ok",
+  "printers": ["packout-printer", "office-printer", "packout-label-printer"],
+  "timestamp": "2026-02-03T16:15:00.000Z"
+}
+
+TROUBLESHOOTING:
+================
+
+If npm install fails:
+- npm cache clean --force
+- npm install
+
+If PM2 fails:
+- Close Command Prompt and reopen as Administrator
+- npm install -g pm2
+
+If server doesn't start:
+- Check if port 4177 is in use: netstat -ano | findstr :4177
+- Kill process if needed, then retry
+
+If firewall fails:
+- Must run Command Prompt as Administrator
+
+If auto-startup fails:
+- Must run Command Prompt as Administrator
+
+NEXT STEPS AFTER SUCCESSFUL SETUP:
+==================================
+
+1. Get Windows IP address:
+   ipconfig
+   (Look for IPv4 Address)
+
+2. Configure backend:
+   PRIMARY_PRINT_SERVER=http://[WINDOWS_IP]:4177
+
+3. Test printing:
+   pm2 logs print-server  # Check for errors
+
+SUPPORT:
+=======
+
+If you get stuck on any step, run this and share the output:
+cd "C:\print server\print-server" && pm2 list && echo "=== IP ===" && ipconfig | findstr "IPv4"

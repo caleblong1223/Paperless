@@ -6,6 +6,7 @@
 import { manufacturingLogger } from '../middleware/logger.js';
 import dbManager from '../config/database.js';
 import { v4 as uuidv4 } from 'uuid';
+import axios from 'axios';
 
 const logger = manufacturingLogger;
 
@@ -616,59 +617,152 @@ export class PrinterManagementService {
    * Test printer connectivity
    */
   async testPrinterConnectivity(configId) {
+    const startTime = Date.now();
+    let printServerUrl; // Declare outside try block for error logging
+    let printServerPrinterId; // Declare outside try block for error logging
     try {
       // Get printer configuration
       const configResult = await dbManager.query(`
-        SELECT pc.ip_address, pc.port, pc.connection_timeout, pt.name as printer_type
+        SELECT pc.name, pc.ip_address, pc.port, pc.connection_timeout, pt.name as printer_type
         FROM printer_configurations pc
         LEFT JOIN printer_types pt ON pc.printer_type_id = pt.id
         WHERE pc.id = $1
       `, [configId]);
-      
+
+      // Map database IDs to print server identifiers
+      const printerIdMap = {
+        7: 'packout-printer',
+        8: 'packout-label-printer',
+        9: 'office-printer'
+      };
+
+      printServerPrinterId = printerIdMap[configId] || configId.toString();
+
       if (configResult.rows.length === 0) {
         return {
           success: false,
           error: 'Printer configuration not found'
         };
       }
-      
+
       const config = configResult.rows[0];
-      
-      // Simulate connectivity test (in real implementation, this would test actual connection)
+
+      // Get print server URL from system settings
+      printServerUrl = 'http://localhost:4177'; // Default fallback
+
+      try {
+        const settingsResult = await dbManager.query(`
+          SELECT config_value_json
+          FROM system_configurations
+          WHERE config_key = 'print.settings'
+            AND scope = 'GLOBAL'
+            AND is_active = true
+        `);
+
+        if (settingsResult.rows.length > 0) {
+          const settings = settingsResult.rows[0].config_value_json;
+          printServerUrl = settings.primaryPrintServer || settings.fallbackPrintServer || printServerUrl;
+        }
+      } catch (settingsError) {
+        this.logger.warn('Could not load print server settings, using default', { error: settingsError.message });
+      }
+      if (!printServerUrl || !printServerUrl.startsWith('http')) {
+        throw new Error(`Invalid print server URL: ${printServerUrl}`);
+      }
+
+      // Create a minimal test ZPL for connectivity testing
+      const testZPL = '^XA^FO50,50^A0N,20,20^FDTEST^FS^XZ';
+      const testJobId = `test-${configId}-${Date.now()}`;
+
+      // Make HTTP request to print server
+      const requestData = {
+        zpl: testZPL,
+        printer: printServerPrinterId, // Use mapped printer identifier
+        copies: 1,
+        jobId: testJobId
+      };
+
+      // Final safety check for printServerUrl
+      if (!printServerUrl || typeof printServerUrl !== 'string') {
+        throw new Error(`Print server URL is not properly configured: ${printServerUrl}`);
+      }
+
+
+      const response = await axios.post(`${printServerUrl}/print`, requestData, {
+        timeout: 10000, // 10 second timeout
+        headers: {
+          'Content-Type': 'application/json'
+        }
+      });
+
+      const responseTime = Date.now() - startTime;
+      const isReachable = response.status === 200;
+
       const testResult = {
         configId,
+        printerName: config.name,
         ipAddress: config.ip_address,
         port: config.port,
         printerType: config.printer_type,
-        isReachable: true, // This would be determined by actual network test
-        responseTime: Math.floor(Math.random() * 100) + 10, // Simulated response time
-        lastTested: new Date().toISOString()
+        isReachable,
+        responseTime,
+        lastTested: new Date().toISOString(),
+        printServerUrl
       };
-      
+
       // Update status based on test result
       await this.updatePrinterStatus(configId, {
-        status: testResult.isReachable ? 'ONLINE' : 'OFFLINE',
-        error_message: testResult.isReachable ? null : 'Connection test failed'
+        status: isReachable ? 'ONLINE' : 'OFFLINE',
+        error_message: isReachable ? null : 'Print server connection failed'
       });
-      
-      this.logger.info('Tested printer connectivity', {
+
+      this.logger.info('Tested printer connectivity via print server', {
         configId,
-        isReachable: testResult.isReachable,
-        responseTime: testResult.responseTime,
+        printerName: config.name,
+        printServerPrinterId,
+        isReachable,
+        responseTime,
+        printServerUrl,
+        status: response.status,
         category: 'printer_management'
       });
-      
+
       return {
         success: true,
         data: testResult
       };
     } catch (error) {
+      const responseTime = Date.now() - startTime;
+
       this.logger.error('Failed to test printer connectivity', {
         error: error.message,
         configId,
+        responseTime,
+        status: error.response?.status,
+        statusText: error.response?.statusText,
+        responseData: error.response?.data,
+        printServerUrl,
+        printServerPrinterId,
         category: 'printer_management'
       });
-      throw error;
+
+      // Update status to offline on error
+      await this.updatePrinterStatus(configId, {
+        status: 'OFFLINE',
+        error_message: `Connection test failed: ${error.message}`
+      });
+
+      return {
+        success: false,
+        error: error.message,
+        data: {
+          configId,
+          isReachable: false,
+          responseTime,
+          lastTested: new Date().toISOString(),
+          error: error.message
+        }
+      };
     }
   }
 }

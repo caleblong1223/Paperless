@@ -213,10 +213,13 @@ export default function LabelPrintingManagement() {
         };
 
         await labelPrintingApi.createTemplate(payload);
-        
+
         // Refresh templates list
         await loadData();
-        
+
+        // Show success message
+        setBatchMessage(`Template "${payload.name}" imported successfully!`);
+
         setError(null);
       } else if (fileName.endsWith('.zpl') || fileName.endsWith('.txt')) {
         // ZPL file - create template with ZPL content
@@ -249,25 +252,34 @@ export default function LabelPrintingManagement() {
         };
 
         await labelPrintingApi.createTemplate(payload);
-        
+
         // Refresh templates list
         await loadData();
-        
+
+        // Show success message
+        setBatchMessage(`Template "${payload.name}" imported successfully!`);
+
         setError(null);
       } else {
         throw new Error('Unsupported file type. Please upload a .json, .zpl, or .txt file.');
       }
 
-      // Reset file input
-      if (templateFileInputRef.current) {
-        templateFileInputRef.current.value = '';
-      }
     } catch (err) {
       console.error('Failed to import template', err);
       const errorMessage = err instanceof Error ? err.message : 'Failed to import template. Please check the file format and try again.';
       setImportError(errorMessage);
       setError(errorMessage);
     } finally {
+      // Always reset file input, regardless of success or failure
+      if (templateFileInputRef.current) {
+        console.log('Clearing file input - before:', templateFileInputRef.current.files?.[0]?.name);
+        // Clear the file input by resetting its value and forcing a re-render
+        templateFileInputRef.current.value = '';
+        // For some browsers, we need to dispatch a change event to properly clear the display
+        const event = new Event('change', { bubbles: true });
+        templateFileInputRef.current.dispatchEvent(event);
+        console.log('Clearing file input - after:', templateFileInputRef.current.files?.[0]?.name);
+      }
       setIsImporting(false);
     }
   }, [loadData]);
@@ -2149,6 +2161,28 @@ export default function LabelPrintingManagement() {
                             alt="Template preview"
                             className="max-h-64 rounded border border-gray-200"
                           />
+                        )}
+                        {previewResult.labelaryViewerUrl && (
+                          <div>
+                            <p className="text-xs font-semibold text-gray-600">External Viewer</p>
+                            <a
+                              href={previewResult.labelaryViewerUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center text-sm font-medium text-blue-600 hover:underline"
+                            >
+                              View label on Labelary
+                            </a>
+                          </div>
+                        )}
+                        {previewResult.htmlPreview && (
+                          <div>
+                            <p className="text-xs font-semibold text-gray-600">HTML Preview</p>
+                            <div
+                              className="border border-gray-200 rounded max-h-64 overflow-auto"
+                              dangerouslySetInnerHTML={{ __html: previewResult.htmlPreview }}
+                            />
+                          </div>
                         )}
                         {previewResult.warnings && previewResult.warnings.length > 0 && (
                           <div className="rounded border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-800">

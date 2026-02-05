@@ -504,8 +504,8 @@ class SyncEngineService {
       // Determine endpoint and method based on table and operation
       switch (tableName) {
         case 'panels':
-          endpoint = '/api/v1/panels';
-          method = operation.id ? 'PUT' : 'POST';
+          endpoint = operation.barcode ? `/api/v1/panels/${operation.barcode}` : '/api/v1/panels';
+          method = operation.id ? 'PATCH' : 'POST';
           break;
         case 'station3_operations':
           endpoint = '/api/v1/stations/3/operations';
@@ -554,7 +554,16 @@ class SyncEngineService {
       
       switch (tableName) {
         case 'panels':
-          endpoint = `/api/v1/panels/${recordId}`;
+          // recordId could be panel ID or barcode, try to determine which
+          // If it looks like a barcode (CRS format), use it directly
+          // Otherwise assume it's a panel ID and we need to fetch the barcode
+          if (recordId && recordId.match(/^CRS\d{2}[WB][TWB]\d{2}\d{5}$/)) {
+            endpoint = `/api/v1/panels/${recordId}`;
+          } else {
+            // For panel IDs, we need to get the barcode first
+            // This is a limitation - we'll use a different approach
+            endpoint = `/api/v1/panels/${recordId}`;
+          }
           break;
         case 'station3_operations':
           endpoint = `/api/v1/stations/3/operations/${recordId}`;

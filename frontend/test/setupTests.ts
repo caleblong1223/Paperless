@@ -97,6 +97,19 @@ if (typeof (global as any).structuredClone === 'undefined') {
   };
 }
 
+// Mock encryption service to avoid import.meta issues
+jest.mock('../src/services/encryptionService', () => ({
+  encryptionService: {
+    encrypt: jest.fn().mockResolvedValue('encrypted-data'),
+    decrypt: jest.fn().mockResolvedValue('decrypted-data'),
+    generateKey: jest.fn().mockResolvedValue('mock-key'),
+    hash: jest.fn().mockReturnValue('hashed-value'),
+    verifyHash: jest.fn().mockReturnValue(true),
+    generateSalt: jest.fn().mockReturnValue('mock-salt'),
+    deriveKey: jest.fn().mockResolvedValue('derived-key')
+  }
+}));
+
 // Mock performance monitoring service with stable defaults
 jest.mock('../src/services/performanceMonitoringService', () => {
   const okMetrics = {

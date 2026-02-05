@@ -1,5 +1,4 @@
 export default {
-  verbose: true,
   projects: [
     {
       displayName: 'backend',
@@ -13,7 +12,17 @@ export default {
         '^@/(.*)$': '<rootDir>/backend/$1'
       },
       transform: {
-        '^.+\\.js$': 'babel-jest'
+        '^.+\\.m?js$': ['babel-jest', {
+          presets: [
+            ['@babel/preset-env', {
+              targets: { node: 'current' },
+              modules: 'commonjs'
+            }]
+          ],
+          plugins: [
+            '@babel/plugin-syntax-import-meta'
+          ]
+        }]
       },
       clearMocks: true,
       resetModules: true
@@ -27,15 +36,29 @@ export default {
       ],
       moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
       moduleNameMapper: {
-        '^.+/services/performanceMonitoringService$': '<rootDir>/frontend/test/mocks/performanceMonitoringService.ts'
+        '^lib/(.*)$': '<rootDir>/frontend/src/lib/$1',
+        '^@/(.*)$': '<rootDir>/frontend/src/$1',
+        '^.+/services/performanceMonitoringService$': '<rootDir>/frontend/test/mocks/performanceMonitoringService.ts',
+        '^.+/services/encryptionService$': '<rootDir>/frontend/test/mocks/encryptionService.ts'
       },
+      setupFiles: ['<rootDir>/frontend/test/importMetaMock.js', '<rootDir>/frontend/test/encryptionServiceMock.js'],
       setupFilesAfterEnv: ['<rootDir>/frontend/test/setupTests.ts'],
       transform: {
-        '^.+\\.(t|j)sx?$': ['babel-jest', { presets: ['@babel/preset-env', '@babel/preset-typescript', '@babel/preset-react'] }]
+        '^.+\\.(ts|tsx)$': ['babel-jest', {
+          presets: [
+            ['@babel/preset-env', {
+              targets: { node: 'current' },
+              modules: false
+            }],
+            '@babel/preset-typescript',
+            ['@babel/preset-react', { runtime: 'automatic' }]
+          ]
+        }]
       },
       transformIgnorePatterns: [
-        'node_modules/(?!(react-router|react-router-dom)/)'
+        'node_modules/(?!(react-router|react-router-dom|@testing-library|dexie)/)'
       ],
+      extensionsToTreatAsEsm: ['.ts'],
       clearMocks: true,
       resetModules: true
     }

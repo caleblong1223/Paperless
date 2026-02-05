@@ -1,0 +1,59 @@
+ALTERNATIVE OFFICE PRINTER CONFIGURATIONS
+==========================================
+
+If WSD doesn't work, try these alternative configurations:
+
+OPTION 1: TCP Direct (Port 9100)
+--------------------------------
+Use this if the printer supports raw TCP printing:
+
+'office-printer': {
+  name: 'HPI6FDA58 (HP OfficeJet Pro 8139e Series)',
+  connectionType: 'TCP',  // ← Direct TCP connection
+  connectionString: 'HPI6FDA58 (HP OfficeJet Pro 8139e Series)',
+  ipAddress: '10.20.10.146',
+  port: 9100  // ← Standard raw printing port
+}
+
+OPTION 2: TCP with Simple Name (Port 9100)
+------------------------------------------
+Simplified version:
+
+'office-printer': {
+  name: 'HP OfficeJet Pro 8139e',
+  connectionType: 'TCP',
+  connectionString: 'HP OfficeJet Pro 8139e',
+  ipAddress: '10.20.10.146',
+  port: 9100
+}
+
+OPTION 3: Network Path (Windows SMB)
+-------------------------------------
+If the printer is shared on the network:
+
+'office-printer': {
+  name: 'HPI6FDA58 (HP OfficeJet Pro 8139e Series)',
+  connectionType: 'SMB',  // ← Windows network share
+  connectionString: '\\\\10.20.10.146\\HPI6FDA58',
+  ipAddress: null,
+  port: null
+}
+
+HOW TO TEST EACH OPTION:
+========================
+
+1. Update server.js with the desired configuration
+2. Restart print server: pm2 restart print-server  
+3. Test: curl -X POST http://localhost:4177/print -H "Content-Type: application/json" -d "{\"zpl\":\"^XA^FO50,50^A0N,50,50^FDTEST^FS^XZ\",\"printer\":\"office-printer\",\"copies\":1,\"jobId\":\"test-001\"}"
+4. Check if test page prints
+
+CURRENT CONFIGURATION (WSD):
+============================
+'office-printer': {
+  name: 'HPI6FDA58 (HP OfficeJet Pro 8139e Series)',
+  connectionType: 'WSD',
+  connectionString: 'HPI6FDA58', 
+  ipAddress: '10.20.10.146',
+  port: 3911,
+  wsdEndpoint: 'HPI6FDA58'
+}

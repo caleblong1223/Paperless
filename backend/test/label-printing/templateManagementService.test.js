@@ -27,6 +27,8 @@ jest.mock('../../middleware/logger.js', () => ({
 describe('TemplateManagementService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // Reset the query mock to ensure clean state
+    dbManager.query.mockReset();
   });
 
   afterEach(() => {
@@ -335,12 +337,33 @@ describe('TemplateManagementService', () => {
       const templateId = 1;
       const mockResult = { id: templateId, name: 'Deleted Template' };
 
-      dbManager.query
-        .mockResolvedValueOnce({}) // BEGIN transaction
-        .mockResolvedValueOnce({ rows: [] }) // DELETE FROM label_rules (no rules to delete)
-        .mockResolvedValueOnce({ rows: [{ id: templateId, name: 'Deleted Template' }] }) // SELECT to check template exists
-        .mockResolvedValueOnce({ rows: [mockResult] }) // DELETE FROM label_templates
-        .mockResolvedValueOnce({}); // COMMIT
+      // Mock database queries - use a simple mock that handles all calls
+      dbManager.query = jest.fn();
+
+      // Set up default mock response for all queries
+      dbManager.query.mockImplementation((query, params) => {
+        if (query.includes('COUNT(*) as usage_count') && query.includes('status NOT IN')) {
+          // Active MO usage check
+          return Promise.resolve({ rows: [{ usage_count: '0', mo_order_numbers: null }] });
+        } else if (query.includes('COUNT(*) as usage_count') && query.includes('status IN')) {
+          // Historical MO usage check
+          return Promise.resolve({ rows: [{ usage_count: '0' }] });
+        } else if (query === 'BEGIN' || query === 'COMMIT') {
+          // Transaction commands
+          return Promise.resolve({});
+        } else if (query.includes('DELETE FROM label_rules')) {
+          // Delete label rules
+          return Promise.resolve({ rows: [] });
+        } else if (query.includes('SELECT id, name FROM label_templates')) {
+          // Check template exists
+          return Promise.resolve({ rows: [{ id: templateId, name: 'Deleted Template' }] });
+        } else if (query.includes('DELETE FROM label_templates')) {
+          // Delete template
+          return Promise.resolve({ rows: [mockResult] });
+        }
+        // Default fallback
+        return Promise.resolve({ rows: [] });
+      });
 
       const result = await templateManagementService.deleteTemplate(templateId);
 
@@ -351,31 +374,49 @@ describe('TemplateManagementService', () => {
     test('should prevent deletion of template in use', async () => {
       const templateId = 1;
 
-      // The implementation doesn't check for template usage before deletion
-      // It just deletes label_rules and then the template
-      // This test is checking for a feature that doesn't exist in the current implementation
-      // So we'll skip this test or update it to match actual behavior
-      // For now, we'll test that deletion works even if there are label_rules
-      dbManager.query
-        .mockResolvedValueOnce({}) // BEGIN transaction
-        .mockResolvedValueOnce({ rows: [{ id: 1 }, { id: 2 }] }) // DELETE FROM label_rules (2 rules deleted)
-        .mockResolvedValueOnce({ rows: [{ id: templateId, name: 'Template in use' }] }) // SELECT to check template exists
-        .mockResolvedValueOnce({ rows: [{ id: templateId, name: 'Template in use' }] }) // DELETE FROM label_templates
-        .mockResolvedValueOnce({}); // COMMIT
+      // Mock database queries
+      dbManager.query = jest.fn();
+      dbManager.query.mockImplementation((query, params) => {
+        if (query.includes('COUNT(*) as usage_count') && query.includes('status NOT IN')) {
+          // Active MO usage check - template is in use
+          return Promise.resolve({ rows: [{ usage_count: '2', mo_order_numbers: ['MO-2025-001', 'MO-2025-002'] }] });
+        }
+        // Default fallback
+        return Promise.resolve({ rows: [] });
+      });
 
       const result = await templateManagementService.deleteTemplate(templateId);
 
-      expect(result.success).toBe(true);
-      expect(result.deletedRulesCount).toBe(2);
+      expect(result.success).toBe(false);
+      expect(result.error).toContain('currently used by 2 active manufacturing order');
+      expect(result.usageCount).toBe(2);
     });
 
     test('should return error when template not found', async () => {
       const templateId = 999;
 
-      dbManager.query
-        .mockResolvedValueOnce({}) // BEGIN transaction
-        .mockResolvedValueOnce({ rows: [] }) // DELETE FROM label_rules
-        .mockResolvedValueOnce({ rows: [] }); // SELECT to check template (not found) - triggers ROLLBACK
+      // Mock database queries
+      dbManager.query = jest.fn();
+      dbManager.query.mockImplementation((query, params) => {
+        if (query.includes('COUNT(*) as usage_count') && query.includes('status NOT IN')) {
+          // Active MO usage check
+          return Promise.resolve({ rows: [{ usage_count: '0', mo_order_numbers: null }] });
+        } else if (query.includes('COUNT(*) as usage_count') && query.includes('status IN')) {
+          // Historical MO usage check
+          return Promise.resolve({ rows: [{ usage_count: '0' }] });
+        } else if (query === 'BEGIN') {
+          // BEGIN transaction
+          return Promise.resolve({});
+        } else if (query.includes('DELETE FROM label_rules')) {
+          // Delete label rules
+          return Promise.resolve({ rows: [] });
+        } else if (query.includes('SELECT id, name FROM label_templates')) {
+          // Check template exists - not found
+          return Promise.resolve({ rows: [] });
+        }
+        // Default fallback
+        return Promise.resolve({ rows: [] });
+      });
 
       const result = await templateManagementService.deleteTemplate(templateId);
 

@@ -1,0 +1,56 @@
+HOW TO COPY THE BATCH FILES TO YOUR WINDOWS PC
+==============================================
+
+The new batch files I created are in your project folder on macOS.
+You need to copy them to your Windows PC's C:\print-server folder.
+
+METHOD 1: USB Drive
+-------------------
+1. Insert a USB drive into your Mac
+2. Copy these files from your project folder to the USB drive:
+   - comprehensive_pm2_fix.bat
+   - wifi_network_setup.bat  
+   - fix_office_printer_ip.bat
+   - fix_task_scheduler.bat
+   - fix_printer_server_issues.bat
+   - corrected_wifi_commands.txt
+
+3. Insert USB drive into Windows PC
+4. Copy files to: C:\print-server\
+
+METHOD 2: Network Share (if on same network)
+-------------------------------------------
+1. On Mac: Right-click project folder → "Get Info" → Enable sharing
+2. On Windows: Map network drive to your Mac's shared folder
+3. Copy the batch files to C:\print-server\
+
+METHOD 3: Email/Text
+-------------------
+1. Open each .bat file on Mac with TextEdit
+2. Copy the contents
+3. On Windows, create new .bat files and paste the contents
+4. Save with .bat extension
+
+METHOD 4: Git (if using version control)
+----------------------------------------
+1. Commit the new files to git on Mac
+2. Pull the changes on Windows PC
+
+REQUIRED FILES TO COPY:
+=======================
+✅ comprehensive_pm2_fix.bat        - Complete PM2 repair
+✅ wifi_network_setup.bat           - WiFi network setup  
+✅ fix_office_printer_ip.bat        - Fix office printer IP
+✅ fix_task_scheduler.bat           - Fix auto-startup
+✅ fix_printer_server_issues.bat   - General fixes
+✅ corrected_wifi_commands.txt      - Manual WiFi commands
+
+AFTER COPYING:
+=============
+1. Open Command Prompt as Administrator on Windows
+2. cd "C:\print-server" 
+3. Run the appropriate .bat file for your issue
+
+EXAMPLE:
+cd "C:\print-server"
+fix_office_printer_ip.bat

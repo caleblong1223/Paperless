@@ -363,15 +363,25 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
   // Validate line selection if provided (only for stations 1-4)
   const numericId = parseInt(stationId);
   let inspectorLineSelection = null;
+  logger.info('Scan attempt', {
+    stationId: numericId,
+    barcode: barcode?.substring(0, 20) + '...',
+    lineReceived: line,
+    hasLine: !!line
+  });
+
   if (numericId >= 1 && numericId <= 4 && line) {
     if (line !== 'LINE_1' && line !== 'LINE_2') {
-      return res.status(400).json({ 
-        success: false, 
-        error: 'Invalid line selection. Must be LINE_1 or LINE_2', 
-        code: 'INVALID_LINE' 
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid line selection. Must be LINE_1 or LINE_2',
+        code: 'INVALID_LINE'
       });
     }
     inspectorLineSelection = line;
+    logger.info('Line selection validated', { stationId: numericId, inspectorLineSelection });
+  } else if (numericId >= 1 && numericId <= 4 && !line) {
+    logger.warn('No line selection provided for station that requires it', { stationId: numericId });
   }
 
   // Normalize barcode (trim whitespace, uppercase for consistency)
@@ -570,6 +580,8 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
       // VALIDATION: Check if panel's line assignment matches inspector's line selection
       // For stations 1-4, REQUIRE explicit line selection to avoid ambiguity
       if (numericId >= 1 && numericId <= 4) {
+        logger.info('Running line validation for station', { stationId: numericId, panelLine: existingPanel.line_assignment, inspectorLine: inspectorLineSelection });
+
         if (!inspectorLineSelection) {
           logger.warn('Line selection required for station scan', {
             barcode: normalizedBarcode,
@@ -603,7 +615,11 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
             inspectorLineSelection,
             panelId: existingPanel.id
           });
+        } else {
+          logger.info('Line validation passed', { stationId: numericId, panelLine: existingPanel.line_assignment, inspectorLine: inspectorLineSelection });
         }
+      } else {
+        logger.info('Skipping line validation (station not in 1-4 range)', { stationId: numericId });
       }
 
       // Panel exists - check if it's been scanned at this station before

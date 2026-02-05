@@ -525,15 +525,26 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       const errorMessage = err instanceof StationWorkflowError ? err.message : 'Failed to process barcode scan';
       const errorCode = err instanceof StationWorkflowError ? err.code : '';
       const errorDetails = (err instanceof StationWorkflowError && err.details) ? err.details : (err as any)?.data?.details || {};
-      
+
+      debugLog('🔍 Error details:', { errorMessage, errorCode, errorDetails });
+
+      // Special handling for line validation errors - these should NOT allow offline processing
+      if (errorCode === 'LINE_ASSIGNMENT_MISMATCH') {
+        debugLog('🚫 Line validation error - blocking scan completely');
+        setError(errorMessage);
+        setIsProcessing(false);
+        playTone('error');
+        return; // Exit early, don't allow offline processing
+      }
+
       // Check if we're offline - treat network errors as offline case
       const isCurrentlyOffline = !navigator.onLine;
       const isNetworkError = errorMessage.includes('fetch') || errorMessage.includes('network') || errorMessage.includes('Failed to fetch');
-      
+
       if (isCurrentlyOffline || isNetworkError) {
         // Network error or offline detected - treat as offline case with "verify later"
         debugLog('📴 Network error detected - switching to offline mode');
-        
+
         setError(null);
         const verifyLaterMessage = '📴 Connection lost - we\'ll verify the sequence when connection is restored';
         setLastActionMessage(verifyLaterMessage);

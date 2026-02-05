@@ -1,0 +1,52 @@
+HOTSPOT IP CONFIGURATION GUIDE
+==============================
+
+Since Windows is already set to 10.20.10.109, we need to ensure the gateway is correct for the hotspot.
+
+IPHONE HOTSPOT TYPICAL SETTINGS:
+================================
+
+iPhone hotspots usually use:
+- Gateway/Router IP: 172.20.10.1
+- Subnet Mask: 255.255.255.240 (or 255.255.255.0)
+- DHCP Range: 172.20.10.2 - 172.20.10.14
+
+To use 10.20.10.109 on hotspot, you may need to:
+1. Set gateway to 172.20.10.1 (hotspot router)
+2. Or let hotspot assign IP automatically, then note what it assigns
+
+TESTING WITH CURRENT SETUP:
+==========================
+
+1. Connect both devices to "Caleb Long's iPhone" hotspot
+2. On Windows, check current IP: ipconfig
+3. On Mac, check current IP: ifconfig | grep "inet 172"
+
+4. Test connectivity:
+   From Mac: ping 10.20.10.109
+   From Windows: ping [MAC_IP]
+
+5. Test print server:
+   From Mac: curl http://10.20.10.109:4177/health
+
+IF PING FAILS:
+==============
+
+Option A: Let hotspot assign IP
+- Remove static IP on Windows
+- Let DHCP assign IP automatically
+- Note the assigned IP
+- Update Mac to use that IP for testing
+
+Option B: Check hotspot subnet
+- iPhone hotspot might not allow 10.20.10.x addresses
+- Try 172.20.10.109 instead
+- Gateway: 172.20.10.1
+
+CURRENT STATUS CHECK:
+====================
+
+Run this on Windows:
+ipconfig /all | findstr "IPv4 Gateway Subnet DNS"
+
+This will show your current network configuration.

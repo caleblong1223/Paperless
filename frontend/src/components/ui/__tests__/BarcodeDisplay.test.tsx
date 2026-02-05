@@ -3,13 +3,12 @@ import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import BarcodeDisplay from '../BarcodeDisplay';
 
-// Mock JsBarcode
+// Mock JsBarcode without accessing document
 jest.mock('jsbarcode', () => {
   return jest.fn((element, value, options) => {
-    if (element && element.innerHTML !== undefined) {
-      // Simulate adding a child element to indicate successful render
-      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      element.appendChild(rect);
+    if (element && typeof element === 'object') {
+      // Simulate successful barcode generation by setting a property
+      element.barcodeGenerated = true;
     }
   });
 });

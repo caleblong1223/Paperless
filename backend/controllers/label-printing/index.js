@@ -1039,23 +1039,37 @@ class LabelPrintingController {
       this.logger.info('Deleting template', { templateId, userId: req.user?.id });
       
       const result = await templateManagementService.deleteTemplate(templateId);
-      
+
       if (!result.success) {
-        const statusCode = result.error === 'Template not found' ? 404 : 400;
+        let statusCode = 400;
+        let errorCode = 'DELETE_TEMPLATE_FAILED';
+
+        // Check if this is an active usage error (should be 409 Conflict)
+        if (result.error && result.error.includes('currently used by')) {
+          statusCode = 409; // Conflict
+          errorCode = 'TEMPLATE_IN_USE';
+        } else if (result.error === 'Template not found') {
+          statusCode = 404;
+          errorCode = 'TEMPLATE_NOT_FOUND';
+        }
+
         return res.status(statusCode).json({
           success: false,
           error: {
-            code: result.error === 'Template not found' ? 'TEMPLATE_NOT_FOUND' : 'DELETE_TEMPLATE_FAILED',
+            code: errorCode,
             message: result.error,
-            details: result.error
+            details: result.error,
+            ...(result.usageCount && { usageCount: result.usageCount }),
+            ...(result.activeMOs && { activeMOs: result.activeMOs })
           }
         });
       }
-      
+
       res.json({
         success: true,
-        message: 'Template deleted successfully',
-        data: result.data
+        message: result.message || 'Template deleted successfully',
+        data: result.data,
+        ...(result.historicalUsageCount && { historicalUsageCount: result.historicalUsageCount })
       });
       
     } catch (error) {
@@ -1153,50 +1167,127 @@ class LabelPrintingController {
       let previewImageUrl = null;
       let pdfUrl = null;
       
-      // Labelary API: Try multiple formats and endpoints
-      // Note: Labelary has a 1MB request size limit and may have rate limits
-      // Try HTTPS first, then HTTP, and different URL formats
+      // Try Zebra ZPL Web Service first (commercial service - may require authentication)
+      // Note: Zebra ZPL Web Service typically requires API keys or subscription
+      const zebraFormats = [
+        {
+          url: 'https://zpl.zebra.com/webservice/render',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          data: { zpl, format: 'png', width: labelWidth, height: labelHeight },
+          note: 'Zebra ZPL Web Service (PNG) - Commercial'
+        },
+        {
+          url: 'https://api.zebra.com/v2/zpl/render',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          data: { zpl, format: 'png', width: labelWidth, height: labelHeight },
+          note: 'Zebra API v2 (PNG) - Commercial'
+        },
+        {
+          url: 'https://zpl.zebra.com/webservice/render',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          data: { zpl, format: 'pdf', width: labelWidth, height: labelHeight },
+          note: 'Zebra ZPL Web Service (PDF) - Commercial'
+        },
+        {
+          url: 'https://api.zebra.com/v2/zpl/render',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          data: { zpl, format: 'pdf', width: labelWidth, height: labelHeight },
+          note: 'Zebra API v2 (PDF) - Commercial'
+        }
+      ];
+
+      // Fallback to Labelary API (deprecated but still functional for viewer URLs)
       const labelaryFormats = [
-        { url: `https://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'image/png', note: 'HTTPS with Accept header' },
-        { url: `http://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'image/png', note: 'HTTP with Accept header' },
+        { url: `https://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'image/png', note: 'Labelary HTTPS PNG (deprecated)' },
+        { url: `http://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'image/png', note: 'Labelary HTTP PNG (deprecated)' },
+      ];
+
+      // Additional alternative services (if available)
+      // Note: These may require API keys or may not be publicly available
+      const alternativeFormats = [
+        // Add other potential services here as they become available
+        // Example: PrintNode, custom ZPL rendering services, etc.
       ];
       
       // Check if ZPL is too large (Labelary limit is 1MB)
       const zplSizeKB = Buffer.byteLength(zpl, 'utf8') / 1024;
+      const graphicsCount = (zpl.match(/\^GFA/g) || []).length;
+      const hasGraphics = zpl.includes('^GFA');
+
+      this.logger.info('Starting ZPL preview generation', {
+        zplSizeKB: zplSizeKB.toFixed(2),
+        hasGraphics,
+        graphicsCount,
+        labelWidth,
+        labelHeight,
+        template: template || 'none',
+        type,
+        services: 'Zebra ZPL Web Service (primary), Labelary (fallback), HTML preview (always), Labelary viewer URL (always)'
+      });
+
       if (zplSizeKB > 1000) {
-        this.logger.warn('ZPL content exceeds Labelary 1MB limit', { 
+        this.logger.warn('ZPL content exceeds Labelary 1MB limit', {
           zplSizeKB: zplSizeKB.toFixed(2),
           note: 'Will try anyway but likely to fail with 413 error'
         });
       }
+
+      if (hasGraphics) {
+        this.logger.info('ZPL contains graphics commands', {
+          graphicsCount,
+          note: 'Graphics may cause rendering issues with Labelary'
+        });
+      }
       
-      // Try PNG generation with different formats
-      for (const format of labelaryFormats) {
+      // Try PNG generation: Zebra (commercial) first, then Labelary (deprecated) as fallback
+      const allPngFormats = [...zebraFormats.filter(f => f.data?.format === 'png'), ...labelaryFormats, ...alternativeFormats.filter(f => f.data?.format === 'png')];
+
+      for (const format of allPngFormats) {
         try {
-          this.logger.debug('Trying Labelary API for PNG', { 
-            url: format.url, 
+          this.logger.debug('Trying ZPL rendering service for PNG', {
+            url: format.url,
             zplLength: zpl.length,
             zplSizeKB: zplSizeKB.toFixed(2),
             format: format.note,
             dimensions: `${labelWidth}x${labelHeight}`
           });
-          
-          const pngResponse = await axios.post(format.url, zpl, {
-            responseType: 'arraybuffer',
-            timeout: 20000,
-            maxContentLength: 10 * 1024 * 1024, // 10MB max response
-            maxBodyLength: 2 * 1024 * 1024, // 2MB max request
-            headers: {
-              'Content-Type': 'text/plain',
-              'Accept': format.accept
-            }
-          });
-          
+
+          let pngResponse;
+
+          // Handle different API formats (Zebra vs Labelary)
+          if (format.method === 'POST' && format.data) {
+            // Zebra API format
+            pngResponse = await axios.post(format.url, format.data, {
+              responseType: 'arraybuffer',
+              timeout: 20000,
+              maxContentLength: 10 * 1024 * 1024, // 10MB max response
+              maxBodyLength: 2 * 1024 * 1024, // 2MB max request
+              headers: format.headers
+            });
+          } else {
+            // Labelary API format
+            pngResponse = await axios.post(format.url, zpl, {
+              responseType: 'arraybuffer',
+              timeout: 20000,
+              maxContentLength: 10 * 1024 * 1024, // 10MB max response
+              maxBodyLength: 2 * 1024 * 1024, // 2MB max request
+              headers: {
+                'Content-Type': 'text/plain',
+                'Accept': format.accept
+              }
+            });
+          }
+
           if (pngResponse.status === 200 && pngResponse.data && pngResponse.data.length > 0) {
             // Convert arraybuffer to base64 data URL
             const base64 = Buffer.from(pngResponse.data).toString('base64');
             previewImageUrl = `data:image/png;base64,${base64}`;
-            this.logger.info('Successfully generated PNG preview from Labelary', { 
+            this.logger.info('Successfully generated PNG preview', {
+              service: format.note.includes('Zebra') ? 'Zebra ZPL Web Service' : 'Labelary',
               size: pngResponse.data.length,
               dimensions: `${labelWidth}x${labelHeight}`,
               format: format.note,
@@ -1206,6 +1297,7 @@ class LabelPrintingController {
           }
         } catch (error) {
           const errorDetails = {
+            service: format.note.includes('Zebra') ? 'Zebra ZPL Web Service' : 'Labelary',
             format: format.note,
             url: format.url,
             status: error.response?.status,
@@ -1215,7 +1307,7 @@ class LabelPrintingController {
             zplSizeKB: zplSizeKB.toFixed(2),
             dimensions: `${labelWidth}x${labelHeight}`
           };
-          
+
           // Log full error details for debugging
           if (error.response?.data) {
             try {
@@ -1225,14 +1317,15 @@ class LabelPrintingController {
               // Ignore parsing errors
             }
           }
-          
-          this.logger.warn('Labelary PNG API attempt failed', errorDetails);
-          
+
+          this.logger.warn('ZPL rendering service attempt failed', errorDetails);
+
           // If this is a 413 (payload too large), skip remaining attempts
           if (error.response?.status === 413) {
-            this.logger.warn('ZPL content too large for Labelary API (1MB limit)', { 
+            this.logger.warn('ZPL content too large for service (1MB limit)', {
               zplSizeKB: zplSizeKB.toFixed(2),
-              note: 'ZPL exceeds Labelary 1MB request limit. Preview image generation not available.'
+              service: format.note.includes('Zebra') ? 'Zebra ZPL Web Service' : 'Labelary',
+              note: 'ZPL exceeds service limit. Preview image generation not available.'
             });
             break;
           }
@@ -1241,39 +1334,65 @@ class LabelPrintingController {
       
       // Try PDF if PNG failed
       if (!previewImageUrl) {
-        const pdfFormats = [
-          { url: `https://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'application/pdf', note: 'HTTPS with Accept header' },
-          { url: `http://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`, accept: 'application/pdf', note: 'HTTP with Accept header' },
-        ];
-        
-        for (const format of pdfFormats) {
+        const allPdfFormats = [...zebraFormats.filter(f => f.data?.format === 'pdf'), {
+          url: `https://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`,
+          accept: 'application/pdf',
+          note: 'Labelary HTTPS PDF (deprecated)'
+        }, {
+          url: `http://api.labelary.com/v1/printers/${dpmm}/labels/${labelWidth}x${labelHeight}/0`,
+          accept: 'application/pdf',
+          note: 'Labelary HTTP PDF (deprecated)'
+        }, ...alternativeFormats.filter(f => f.data?.format === 'pdf')];
+
+        for (const format of allPdfFormats) {
           try {
-            this.logger.debug('Trying Labelary API for PDF', { url: format.url, format: format.note });
-            
-            const pdfResponse = await axios.post(format.url, zpl, {
-              responseType: 'arraybuffer',
-              timeout: 20000,
-              maxContentLength: 10 * 1024 * 1024,
-              maxBodyLength: 2 * 1024 * 1024,
-              headers: {
-                'Content-Type': 'text/plain',
-                'Accept': format.accept
-              }
+            this.logger.debug('Trying ZPL rendering service for PDF', {
+              url: format.url,
+              format: format.note
             });
-            
+
+            let pdfResponse;
+
+            // Handle different API formats (Zebra vs Labelary)
+            if (format.method === 'POST' && format.data) {
+              // Zebra API format
+              pdfResponse = await axios.post(format.url, format.data, {
+                responseType: 'arraybuffer',
+                timeout: 20000,
+                maxContentLength: 10 * 1024 * 1024,
+                maxBodyLength: 2 * 1024 * 1024,
+                headers: format.headers
+              });
+            } else {
+              // Labelary API format
+              pdfResponse = await axios.post(format.url, zpl, {
+                responseType: 'arraybuffer',
+                timeout: 20000,
+                maxContentLength: 10 * 1024 * 1024,
+                maxBodyLength: 2 * 1024 * 1024,
+                headers: {
+                  'Content-Type': 'text/plain',
+                  'Accept': format.accept
+                }
+              });
+            }
+
             if (pdfResponse.status === 200 && pdfResponse.data && pdfResponse.data.length > 0) {
               // Convert arraybuffer to base64 data URL
               const base64 = Buffer.from(pdfResponse.data).toString('base64');
               pdfUrl = `data:application/pdf;base64,${base64}`;
-              this.logger.info('Successfully generated PDF preview from Labelary', { 
+              this.logger.info('Successfully generated PDF preview', {
+                service: format.note.includes('Zebra') ? 'Zebra ZPL Web Service' : 'Labelary',
                 size: pdfResponse.data.length,
                 dimensions: `${labelWidth}x${labelHeight}`,
-                format: format.note
+                format: format.note,
+                url: format.url
               });
               break;
             }
           } catch (error) {
-            this.logger.debug('Labelary PDF API attempt failed', { 
+            this.logger.debug('ZPL rendering service PDF attempt failed', {
+              service: format.note.includes('Zebra') ? 'Zebra ZPL Web Service' : 'Labelary',
               format: format.note,
               status: error.response?.status,
               error: error.message
@@ -1289,7 +1408,21 @@ class LabelPrintingController {
       // The Labelary viewer accepts ZPL via URL parameters
       const encodedZPL = encodeURIComponent(zpl);
       const labelaryViewerUrl = `https://labelary.com/viewer.html?dpmm=${dpmm}&width=${labelWidth}&height=${labelHeight}&zpl=${encodedZPL}`;
-      
+
+      // Also provide a simple HTML preview as additional fallback
+      const htmlPreview = this.generateHTMLPreview(zpl, { userId: req.user?.id });
+
+      // Log ZPL content for debugging
+      this.logger.info('ZPL preview generation debug', {
+        zplLength: zpl.length,
+        zplPreview: zpl.substring(0, 200) + (zpl.length > 200 ? '...' : ''),
+        hasPreviewImage: !!previewImageUrl,
+        hasPdfUrl: !!pdfUrl,
+        hasLabelaryViewerUrl: !!(!previewImageUrl && !pdfUrl),
+        hasHtmlPreview: !!htmlPreview,
+        userId: req.user?.id
+      });
+
       res.json({
         success: true,
         data: {
@@ -1299,10 +1432,14 @@ class LabelPrintingController {
           template,
           previewImage: previewImageUrl,
           pdfUrl: pdfUrl,
-          labelaryViewerUrl: (!previewImageUrl && !pdfUrl) ? labelaryViewerUrl : null,
+          labelaryViewerUrl: labelaryViewerUrl, // Always provide viewer URL as fallback
+          htmlPreview: (!previewImageUrl && !pdfUrl && htmlPreview) ? htmlPreview : null,
+          hasGraphics,
           warnings: (!previewImageUrl && !pdfUrl) ? [
-            'Preview image generation failed. The Labelary API may be unavailable or the label dimensions may not be supported. You can view the label using the external viewer link below.'
-          ] : []
+            'Preview image generation failed. Tried: Zebra ZPL Web Service (commercial), Labelary API (deprecated endpoints). Services may be unavailable, require authentication, or the label may exceed size limits.',
+            hasGraphics ? 'This label contains graphics (^GFA commands) which may not render properly in all viewers.' : null,
+            'Enhanced HTML preview and Labelary viewer URL are always available as fallbacks.'
+          ].filter(Boolean) : []
         }
       });
       
@@ -1650,19 +1787,19 @@ class LabelPrintingController {
   async getPrinterConfigurations(req, res) {
     try {
       const { printer_type_id, is_active, status, location, department } = req.query;
-      
-      this.logger.info('Getting printer configurations', { 
+
+      this.logger.info('Getting printer configurations', {
         userId: req.user?.id,
         filters: { printer_type_id, is_active, status, location, department }
       });
-      
+
       const filters = {};
       if (printer_type_id) filters.printer_type_id = parseInt(printer_type_id);
       if (is_active !== undefined) filters.is_active = is_active === 'true';
       if (status) filters.status = status;
       if (location) filters.location = location;
       if (department) filters.department = department;
-      
+
       const result = await printerManagementService.getPrinterConfigurations(filters);
       
       res.json({
@@ -1890,15 +2027,28 @@ class LabelPrintingController {
       this.logger.info('Testing printer connectivity', { configId: id, userId: req.user?.id });
       
       const result = await printerManagementService.testPrinterConnectivity(id);
-      
+
       if (!result.success) {
-        return res.status(404).json({
-          success: false,
-          error: {
-            code: 'PRINTER_CONFIG_NOT_FOUND',
-            message: result.error
-          }
-        });
+        // Check if it's a configuration not found vs connectivity failure
+        if (result.error === 'Printer configuration not found') {
+          return res.status(404).json({
+            success: false,
+            error: {
+              code: 'PRINTER_CONFIG_NOT_FOUND',
+              message: result.error
+            }
+          });
+        } else {
+          // Connectivity test failed (timeout, network error, etc.)
+          return res.status(500).json({
+            success: false,
+            error: {
+              code: 'TEST_PRINTER_CONNECTIVITY_FAILED',
+              message: 'Failed to test printer connectivity',
+              details: result.error
+            }
+          });
+        }
       }
       
       res.json({
@@ -2067,6 +2217,129 @@ class LabelPrintingController {
           details: error.message
         }
       });
+    }
+  }
+
+  /**
+   * Generate a simple HTML preview of ZPL content
+   * @param {string} zpl - ZPL content
+   * @param {Object} context - Request context for logging
+   * @returns {string|null} HTML preview or null if generation fails
+   */
+  generateHTMLPreview(zpl, context) {
+    try {
+      // Clean the ZPL content - remove start/end markers and normalize
+      let cleanZpl = zpl.replace(/^\^XA\s*/, '').replace(/\s*\^XZ$/, '');
+
+      // Split into commands and process them
+      const commands = cleanZpl.split(/\^/).filter(cmd => cmd.trim());
+      let htmlElements = [];
+      let currentX = 10; // Start with some padding
+      let currentY = 10;
+      let currentFontSize = 12;
+      let currentFontFamily = 'monospace';
+      let inField = false;
+      let fieldText = '';
+      let fieldX = 0;
+      let fieldY = 0;
+
+      for (const command of commands) {
+        const cmd = command.trim();
+        if (!cmd) continue;
+
+        // Field Origin (^FO) - Set position
+        const foMatch = cmd.match(/^FO(\d+),(\d+)/);
+        if (foMatch) {
+          fieldX = Math.round(parseInt(foMatch[1], 10) * 0.3); // Convert dots to pixels (rough)
+          fieldY = Math.round(parseInt(foMatch[2], 10) * 0.3);
+          continue;
+        }
+
+        // Font (^A) - Set font
+        const aMatch = cmd.match(/^A([A-Z])(\d+),(\d+)/);
+        if (aMatch) {
+          const orientation = aMatch[1];
+          const height = parseInt(aMatch[2], 10);
+          const width = parseInt(aMatch[3], 10);
+          currentFontSize = Math.round(height * 0.3); // Convert to pixels
+          // Different font families based on orientation/type
+          currentFontFamily = orientation === 'N' ? 'monospace' : 'serif';
+          continue;
+        }
+
+        // Field Data (^FD) - Start field with text
+        const fdMatch = cmd.match(/^FD(.+)$/);
+        if (fdMatch) {
+          fieldText = fdMatch[1];
+          inField = true;
+          continue;
+        }
+
+        // Field Separator (^FS) - End field and create HTML element
+        if (cmd === 'FS' && inField && fieldText.trim()) {
+          // Clean the text - remove any embedded ZPL commands
+          const cleanText = fieldText.replace(/\^[A-Z][A-Z0-9,]*/g, '').trim();
+
+          if (cleanText) {
+            // Check if this looks like a barcode (contains mostly numbers or specific patterns)
+            const isBarcode = /^[0-9\s\-\.]+$/.test(cleanText) && cleanText.length > 8;
+
+            if (isBarcode) {
+              // Render as a simple barcode representation
+              htmlElements.push(`<div style="position: absolute; left: ${fieldX}px; top: ${fieldY}px; font-family: 'Courier New', monospace; font-size: ${currentFontSize}px; background: #f0f0f0; padding: 2px; border: 1px solid #ccc;">|${cleanText.replace(/./g, '|')}|</div>`);
+            } else {
+              // Render as regular text
+              htmlElements.push(`<div style="position: absolute; left: ${fieldX}px; top: ${fieldY}px; font-family: ${currentFontFamily}; font-size: ${currentFontSize}px; white-space: nowrap;">${cleanText.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`);
+            }
+          }
+
+          inField = false;
+          fieldText = '';
+          continue;
+        }
+
+        // If we're in a field, append any additional text (some ZPL might have multi-line fields)
+        if (inField) {
+          fieldText += '^' + cmd;
+        }
+      }
+
+      // If we have any unclosed fields, render them
+      if (inField && fieldText.trim()) {
+        const cleanText = fieldText.replace(/\^[A-Z][A-Z0-9,]*/g, '').trim();
+        if (cleanText) {
+          htmlElements.push(`<div style="position: absolute; left: ${fieldX}px; top: ${fieldY}px; font-family: ${currentFontFamily}; font-size: ${currentFontSize}px; white-space: nowrap;">${cleanText.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`);
+        }
+      }
+
+      if (htmlElements.length === 0) {
+        // If no elements found, show a basic representation of the ZPL
+        htmlElements.push(`<pre style="font-family: monospace; font-size: 10px; white-space: pre-wrap; word-break: break-all;">${zpl.substring(0, 500)}${zpl.length > 500 ? '\n... (truncated)' : ''}</pre>`);
+      }
+
+      // Wrap in HTML container
+      const html = `
+        <div style="width: 400px; height: 600px; border: 1px solid #ccc; background: white; position: relative; overflow: hidden;">
+          ${htmlElements.join('\n')}
+          <div style="position: absolute; bottom: 5px; right: 5px; font-size: 9px; color: #666; background: rgba(255,255,255,0.8); padding: 2px;">
+            HTML Preview (${htmlElements.length} elements)
+          </div>
+        </div>
+      `;
+
+      return html;
+    } catch (error) {
+      this.logger.debug('HTML preview generation failed', { error: error.message });
+      // Return a basic fallback
+      return `
+        <div style="width: 400px; height: 600px; border: 1px solid #ccc; background: white; padding: 10px; font-family: monospace; font-size: 10px; overflow: auto;">
+          <strong>ZPL Content Preview:</strong><br>
+          <pre style="white-space: pre-wrap; word-break: break-all;">${zpl.substring(0, 1000)}${zpl.length > 1000 ? '\n... (truncated)' : ''}</pre>
+          <div style="margin-top: 10px; color: #666; font-size: 9px;">
+            HTML rendering failed, showing raw ZPL
+          </div>
+        </div>
+      `;
     }
   }
 
@@ -2293,41 +2566,31 @@ class LabelPrintingController {
 
       // Check if print.settings already exists
       const existingResult = await databaseManager.query(`
-        SELECT id, version
+        SELECT id, version, is_active
         FROM system_configurations
         WHERE config_key = 'print.settings'
           AND scope = 'GLOBAL'
-          AND is_active = true
         ORDER BY version DESC
         LIMIT 1
       `);
 
+
       if (existingResult.rows.length > 0) {
-        // Deactivate old version
+        // Update existing configuration (activate it if it was inactive)
+        const params = [JSON.stringify(settings), req.user?.id, existingResult.rows[0].id];
         await databaseManager.query(`
           UPDATE system_configurations
-          SET is_active = false,
-              effective_to = CURRENT_TIMESTAMP,
+          SET config_value_json = $1::jsonb,
+              is_active = true,
               updated_at = CURRENT_TIMESTAMP,
-              updated_by = $1
-          WHERE id = $2
-        `, [req.user?.id, existingResult.rows[0].id]);
+              updated_by = $2
+          WHERE id = $3
+        `, params);
 
-        // Create new version
-        const newVersion = existingResult.rows[0].version + 1;
-        await databaseManager.query(`
-          INSERT INTO system_configurations (
-            config_key, config_name, config_description, config_category,
-            config_subcategory, data_type, config_value_json, scope, version,
-            is_active, effective_from, created_by, updated_by
-          ) VALUES (
-            'print.settings', 'Print Settings', 'System-wide print configuration settings',
-            'INTEGRATION', 'PRINTING', 'JSON', $1::jsonb, 'GLOBAL', $2,
-            true, CURRENT_TIMESTAMP, $3, $3
-          )
-        `, [JSON.stringify(settings), newVersion, req.user?.id]);
+        this.logger.info('Updated existing print settings', { userId: req.user?.id });
       } else {
         // Create new configuration
+        const params = [JSON.stringify(settings), req.user?.id];
         await databaseManager.query(`
           INSERT INTO system_configurations (
             config_key, config_name, config_description, config_category,
@@ -2335,10 +2598,12 @@ class LabelPrintingController {
             is_active, effective_from, created_by, updated_by
           ) VALUES (
             'print.settings', 'Print Settings', 'System-wide print configuration settings',
-            'INTEGRATION', 'PRINTING', 'JSON', $1::jsonb, 1,
+            'INTEGRATION', 'PRINTING', 'JSON', $1::jsonb, 'GLOBAL', 1,
             true, CURRENT_TIMESTAMP, $2, $2
           )
-        `, [JSON.stringify(settings), req.user?.id]);
+        `, params);
+
+        this.logger.info('Created new print settings configuration', { userId: req.user?.id });
       }
 
       this.logger.info('Print settings updated', { userId: req.user?.id, settings });

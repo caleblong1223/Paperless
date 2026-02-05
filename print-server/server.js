@@ -10,29 +10,37 @@ const { exec } = require('child_process');
 const { promisify } = require('util');
 const { writeFile, unlink } = require('fs/promises');
 const { join } = require('path');
-const { tmpdir } = require('os');
+const { tmpdir, platform } = require('os');
 
 const execAsync = promisify(exec);
 const app = express();
 const PORT = process.env.PORT || 4177;
 
-// Printer configurations - Update these to match your printers
+// Windows Printer Configurations
+// These names must exactly match the printers installed on your Windows system
 const printers = {
-  'zebra-station-4': {
-    name: 'Zebra ZT410 - Station 4',
-    connectionType: 'USB', // 'USB' or 'TCP'
-    connectionString: 'Zebra ZT410 - Station 4', // Windows printer name for USB
-    ipAddress: null, // For TCP/IP: '192.168.254.254'
+  'packout-printer': {
+    name: 'Xerox B205 Multifunction Printer',  // ← Corrected: packout is the Xerox
+    connectionType: 'USB',
+    connectionString: 'Xerox B205 Multifunction Printer',
+    ipAddress: null,
+    port: 9100
+  },
+  'office-printer': {
+    name: 'HPI6FDA58 (HP OfficeJet Pro 8139e Series)',  // ← Correct printer name
+    connectionType: 'WSD',  // ← WSD (Web Services for Devices) connection
+    connectionString: 'HPI6FDA58',  // ← WSD printer identifier
+    ipAddress: '10.20.10.146',  // ← Correct IP address
+    port: 3911,  // ← WSD port
+    wsdEndpoint: 'HPI6FDA58'  // ← WSD endpoint matches printer identifier
+  },
+  'packout-label-printer': {
+    name: 'ZDesigner ZT411-300dpi ZPL',  // ← Label printer remains ZDesigner
+    connectionType: 'USB',
+    connectionString: 'ZDesigner ZT411-300dpi ZPL',
+    ipAddress: null,
     port: 9100
   }
-  // Add more printers as needed:
-  // 'printer-2': {
-  //   name: 'Another Printer',
-  //   connectionType: 'TCP',
-  //   connectionString: null,
-  //   ipAddress: '192.168.1.100',
-  //   port: 9100
-  // }
 };
 
 // Middleware
@@ -103,6 +111,10 @@ app.post('/print', async (req, res) => {
         // Use TCP/IP for network printers
         await printViaTCP(printer.ipAddress, printer.port || 9100, zpl);
         console.log(`Copy ${i + 1}/${copies} sent via TCP/IP`);
+      } else if (printer.connectionType === 'WSD' && printer.ipAddress) {
+        // Use WSD (Web Services on Devices) for network printers
+        await printViaWSD(printer.ipAddress, printer.port || 3911, printer.wsdEndpoint, zpl);
+        console.log(`Copy ${i + 1}/${copies} sent via WSD`);
       } else {
         throw new Error(`No valid connection method configured for printer ${printerId}. Check connectionType, connectionString, and ipAddress.`);
       }
@@ -135,24 +147,38 @@ app.post('/print', async (req, res) => {
 });
 
 /**
- * Print via Windows system printer (USB, Bluetooth, etc.)
+ * Print via system printer (USB, Bluetooth, etc.)
+ * Supports both Windows and macOS
  */
 async function printViaSystem(printerName, zpl) {
   const tempFile = join(tmpdir(), `zpl_${Date.now()}_${Math.random().toString(36).substring(7)}.zpl`);
-  
+
   try {
     await writeFile(tempFile, zpl, 'utf8');
-    const command = `print /D:"${printerName}" /RAW "${tempFile}"`;
-    
-    console.log(`Executing: ${command}`);
-    
+
+    let command;
+    const os = platform();
+
+    if (os === 'win32') {
+      // Windows print command
+      command = `print /D:"${printerName}" /RAW "${tempFile}"`;
+    } else if (os === 'darwin') {
+      // macOS lp command
+      command = `lp -d "${printerName}" "${tempFile}"`;
+    } else {
+      // Linux/Unix lp command
+      command = `lp -d "${printerName}" "${tempFile}"`;
+    }
+
+    console.log(`Executing on ${os}: ${command}`);
+
     const { stdout, stderr } = await execAsync(command, {
       timeout: 30000,
       maxBuffer: 10 * 1024 * 1024
     });
 
-    // Windows print command may output to stderr even on success
-    if (stderr && !stderr.includes('is currently being printed') && !stderr.includes('is being printed')) {
+    // Print commands may output to stderr even on success
+    if (stderr && !stderr.includes('request id is') && !stderr.includes('is currently being printed') && !stderr.includes('is being printed')) {
       console.warn('Print command stderr:', stderr);
     }
     
@@ -187,7 +213,7 @@ function printViaTCP(ipAddress, port, zpl) {
     socket.connect(port, ipAddress, () => {
       connected = true;
       console.log(`Connected to printer ${ipAddress}:${port}`);
-      
+
       socket.write(zpl, 'utf8', (err) => {
         if (err) {
           clearTimeout(timeout);
@@ -209,6 +235,35 @@ function printViaTCP(ipAddress, port, zpl) {
       reject(err);
     });
   });
+}
+
+/**
+ * Print via WSD (Web Services on Devices)
+ */
+async function printViaWSD(ipAddress, port, wsdEndpoint, data) {
+  // For WSD printers, use Windows print command with network path
+  // This works for document printing (PDF, CSV, etc.)
+  const networkPath = `\\\\${ipAddress}\\WSD-${wsdEndpoint}`;
+
+  console.log(`Printing to WSD printer: ${networkPath}`);
+
+  // Use Windows rundll32 to print via WSD
+  const command = `rundll32.exe printui.dll,PrintUIEntry /dd /q /n"${networkPath}"`;
+
+  try {
+    // First ensure printer is added to Windows
+    const addPrinterCmd = `rundll32.exe printui.dll,PrintUIEntry /dd /q /n"${networkPath}" /q && rundll32.exe printui.dll,PrintUIEntry /dd /q /n"${networkPath}"`;
+
+    console.log('Ensuring WSD printer is available...');
+    await execAsync(addPrinterCmd, { timeout: 15000 });
+
+    // Then print using the network path
+    await printViaSystem(networkPath, data);
+  } catch (error) {
+    console.warn('WSD printing failed, trying direct network print...');
+    // Fallback: try direct network printing
+    await printViaSystem(`\\\\${ipAddress}\\${wsdEndpoint}`, data);
+  }
 }
 
 // Start server

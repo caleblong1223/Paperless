@@ -517,15 +517,47 @@ export class TemplateManagementService {
     try {
       // Start a transaction to ensure atomicity
       await dbManager.query('BEGIN');
-      
+
       try {
+        // Check if template is currently referenced by any active MOs
+        const moUsageResult = await dbManager.query(`
+          SELECT COUNT(*) as usage_count,
+                 array_agg(DISTINCT order_number) as mo_order_numbers
+          FROM manufacturing_orders
+          WHERE (default_template_id = $1 OR label_template_id = $1)
+            AND status NOT IN ('COMPLETED', 'CANCELLED')
+        `, [templateId]);
+
+        const activeUsageCount = parseInt(moUsageResult.rows[0].usage_count);
+        const activeMOs = moUsageResult.rows[0].mo_order_numbers || [];
+
+        if (activeUsageCount > 0) {
+          await dbManager.query('ROLLBACK');
+          return {
+            success: false,
+            error: `Cannot delete template: currently used by ${activeUsageCount} active manufacturing order(s): ${activeMOs.slice(0, 3).join(', ')}${activeMOs.length > 3 ? '...' : ''}`,
+            usageCount: activeUsageCount,
+            activeMOs: activeMOs
+          };
+        }
+
+        // Check for historical usage (completed/cancelled MOs) for warning
+        const historicalUsageResult = await dbManager.query(`
+          SELECT COUNT(*) as usage_count
+          FROM manufacturing_orders
+          WHERE (default_template_id = $1 OR label_template_id = $1)
+            AND status IN ('COMPLETED', 'CANCELLED')
+        `, [templateId]);
+
+        const historicalUsageCount = parseInt(historicalUsageResult.rows[0].usage_count);
+
         // First, delete all label_rules that reference this template
         const deletedRulesResult = await dbManager.query(`
           DELETE FROM label_rules
           WHERE template_id = $1
           RETURNING id
         `, [templateId]);
-        
+
         if (deletedRulesResult.rows.length > 0) {
           this.logger.info('Deleted label rules referencing template', {
             templateId,
@@ -576,13 +608,18 @@ export class TemplateManagementService {
           templateId,
           templateName: result.rows[0].name,
           deletedRulesCount: deletedRulesResult.rows.length,
+          historicalUsageCount,
           category: 'template_management'
         });
-        
+
         return {
           success: true,
           data: result.rows[0],
-          deletedRulesCount: deletedRulesResult.rows.length
+          deletedRulesCount: deletedRulesResult.rows.length,
+          historicalUsageCount,
+          message: historicalUsageCount > 0 ?
+            `Template deleted successfully. Note: This template was previously used by ${historicalUsageCount} completed/cancelled manufacturing order(s).` :
+            'Template deleted successfully.'
         };
       } catch (error) {
         // Rollback on any error

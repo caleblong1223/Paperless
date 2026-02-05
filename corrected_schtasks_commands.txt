@@ -1,0 +1,72 @@
+CORRECTED SCHTASKS COMMANDS FOR WINDOWS
+=======================================
+
+The issue is with nested quotes in the command. Here are corrected versions:
+
+OPTION 1: Simple Command (Recommended)
+=====================================
+
+schtasks /create /tn "PrintServerAutoStart" /tr "C:\print-server\pm2_resurrect.bat" /sc onlogon /rl highest /f
+
+First create a simple batch file C:\print-server\pm2_resurrect.bat:
+
+@echo off
+cd /d "C:\print-server"
+pm2 resurrect
+pause
+
+OPTION 2: Inline Command with Proper Escaping
+============================================
+
+schtasks /create /tn "PrintServerAutoStart" /tr "cmd /c cd /d C:\\print-server ^& pm2 resurrect" /sc onlogon /rl highest /f
+
+OPTION 3: PowerShell Command
+===========================
+
+schtasks /create /tn "PrintServerAutoStart" /tr "powershell -Command \"cd 'C:\\print-server'; pm2 resurrect\"" /sc onlogon /rl highest /f
+
+OPTION 4: Create Batch File First
+================================
+
+1. Create C:\print-server\start_pm2.bat:
+   @echo off
+   cd /d "C:\print-server"
+   pm2 resurrect
+   echo Print server started at %date% %time% >> startup.log
+
+2. Then run:
+   schtasks /create /tn "PrintServerAutoStart" /tr "C:\print-server\start_pm2.bat" /sc onlogon /rl highest /f
+
+VERIFICATION COMMANDS:
+=====================
+
+1. Check if task was created:
+   schtasks /query /tn "PrintServerAutoStart"
+
+2. Delete task if needed:
+   schtasks /delete /tn "PrintServerAutoStart" /f
+
+3. List all tasks:
+   schtasks /query
+
+TESTING:
+=======
+
+1. Test the task manually:
+   schtasks /run /tn "PrintServerAutoStart"
+
+2. Check if PM2 started:
+   pm2 list
+
+3. Test print server:
+   curl http://localhost:4177/health
+
+COMMON ISSUES:
+=============
+
+1. Permission denied → Run Command Prompt as Administrator
+2. Task already exists → Delete it first with /f flag
+3. Invalid characters → Avoid special characters in task name
+4. Path issues → Use full paths without spaces in quotes
+
+RECOMMENDED: Use Option 1 (create separate batch file)

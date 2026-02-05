@@ -52,13 +52,13 @@ test.describe('Advanced Workflow Testing', () => {
     await page.waitForLoadState('networkidle', { timeout: 10000 })
 
     // Check if we're on the manufacturing orders page or redirected to login
-    const currentUrl = page.url()
-    const isOnOrdersPage = currentUrl.includes('/manufacturing-orders') || currentUrl.includes('/admin')
+    const currentUrl2 = page.url()
+    const isOnOrdersPage = currentUrl2.includes('/manufacturing-orders') || currentUrl2.includes('/admin')
     expect(isOnOrdersPage).toBe(true)
 
     // Verify we have some content regardless of authentication status
-    const pageContent = await page.textContent('body')
-    expect(pageContent?.length).toBeGreaterThan(0)
+    const pageContent2 = await page.textContent('body')
+    expect(pageContent2?.length).toBeGreaterThan(0)
   })
 
   test('should handle user management workflow', async ({ page }) => {

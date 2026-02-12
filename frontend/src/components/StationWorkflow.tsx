@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useReducer } from 'react';
+import { useState, useEffect, useCallback, useRef, useReducer } from 'react';
 import { flushSync } from 'react-dom';
 import { useParams } from 'react-router-dom';
 import { 
@@ -27,11 +27,12 @@ import { offlineInspectionService } from '../services/offlineInspectionService';
 import PanelHistoryModal from './barcode/PanelHistoryModal';
 import { ClockIcon } from '@heroicons/react/24/outline';
 import { getDisplayValue } from '../utils/panelTypeMapping';
-import LineSelection, { type LineType, useLineSelection } from './LineSelection';
+import LineSelection, { useLineSelection } from './LineSelection';
 
 // Debug logging - enabled for history debugging
-const DEBUG = import.meta.env.DEV || true; // Enable debug logging for history feature
+const DEBUG = import.meta.env.DEV; // Enable debug logging for history feature
 const debugLog = (...args: any[]) => { if (DEBUG) console.log(...args); };
+const apiBaseUrl = import.meta.env.VITE_API_URL || '';
 
 // Format panel type for display (e.g., "200WT" -> "200W", "220M6" -> "220W M6")
 
@@ -439,7 +440,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         const accessToken = authTokens?.accessToken || localStorage.getItem('token');
         
         debugLog('🔍 Checking panel history for:', barcode, 'at station:', currentStationId);
-        const historyResponse = await fetch(`/api/v1/stations/${currentStationId}/panel-history/${encodeURIComponent(barcode)}`, {
+        const historyResponse = await fetch(`${apiBaseUrl}/api/v1/stations/${currentStationId}/panel-history/${encodeURIComponent(barcode)}`, {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
             'Content-Type': 'application/json'
@@ -625,7 +626,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           setError(null);
           try {
             debugLog('🔄 Fetching existing panel:', barcode);
-            const response = await fetch(`/api/v1/stations/${currentStationId}/scan/existing/${barcode}`, {
+            const response = await fetch(`${apiBaseUrl}/api/v1/stations/${currentStationId}/scan/existing/${barcode}`, {
               method: 'GET',
               headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
@@ -1117,6 +1118,22 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     );
   }
 
+  const panelStatusLabels: Record<PanelInfo['status'], string> = {
+    SCANNED: 'Scanned',
+    IN_PROGRESS: 'In Progress',
+    COMPLETED: 'Completed',
+    FAILED: 'Failed',
+    ON_PALLET: 'On Pallet'
+  };
+
+  const panelStatusClasses: Record<PanelInfo['status'], string> = {
+    SCANNED: 'bg-blue-100 text-blue-800',
+    IN_PROGRESS: 'bg-yellow-100 text-yellow-800',
+    COMPLETED: 'bg-green-100 text-green-800',
+    FAILED: 'bg-red-100 text-red-800',
+    ON_PALLET: 'bg-purple-100 text-purple-800'
+  };
+
   return (
     <StationThemeProvider stationType={stationInfo?.type}>
     <div className={`space-y-6 ${className}`}>
@@ -1243,17 +1260,10 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             <div>
               <p className="text-sm text-gray-600">Status</p>
               <p className="text-lg">
-                <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
-                  currentPanel.status === 'SCANNED' ? 'bg-blue-100 text-blue-800' :
-                  currentPanel.status === 'IN_PROGRESS' ? 'bg-yellow-100 text-yellow-800' :
-                  currentPanel.status === 'COMPLETED' ? 'bg-green-100 text-green-800' :
-                  currentPanel.status === 'ON_PALLET' ? 'bg-purple-100 text-purple-800' :
-                  currentPanel.status === 'FAILED' ? 'bg-red-100 text-red-800' :
-                  'bg-gray-100 text-gray-800'
-                }`}>
-                  {currentPanel.status === 'IN_PROGRESS' ? 'In Progress' :
-                   currentPanel.status === 'ON_PALLET' ? 'On Pallet' :
-                   currentPanel.status}
+                <span
+                  className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${panelStatusClasses[currentPanel.status]}`}
+                >
+                  {panelStatusLabels[currentPanel.status]}
                 </span>
               </p>
             </div>

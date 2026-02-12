@@ -1,7 +1,7 @@
-import { User, AuthTokens } from '../contexts/AuthContext';
+import type { User, AuthTokens } from '../contexts/AuthContext';
 
 // API base URL - can be configured based on environment
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
 // API response types
 interface ApiResponse<T> {
@@ -39,11 +39,6 @@ interface UserProfileResponse {
   };
 }
 
-interface ChangePasswordRequest {
-  currentPassword: string;
-  newPassword: string;
-}
-
 interface StationAccessResponse {
   hasAccess: boolean;
   stationId: number;
@@ -53,13 +48,14 @@ interface StationAccessResponse {
 
 // Error handling
 class AuthServiceError extends Error {
-  constructor(
-    message: string,
-    public statusCode?: number,
-    public code?: string
-  ) {
+  public statusCode?: number;
+  public code?: string;
+
+  constructor(message: string, statusCode?: number, code?: string) {
     super(message);
     this.name = 'AuthServiceError';
+    this.statusCode = statusCode;
+    this.code = code;
   }
 }
 

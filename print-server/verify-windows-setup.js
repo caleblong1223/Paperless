@@ -68,10 +68,11 @@ if (isWindows) {
 }
 
 // Network check
+const primaryPrintServer = process.env.PRIMARY_PRINT_SERVER || 'http://localhost:4177';
 console.log('\n🌐 Network Configuration:');
 console.log(`   Server will listen on: http://0.0.0.0:4177`);
 console.log(`   Health check: http://localhost:4177/health`);
-console.log(`   Backend expects: http://10.20.10.109:4177`);
+console.log(`   Backend expects: ${primaryPrintServer}`);
 
 // Final recommendations
 console.log('\n📋 Setup Checklist:');

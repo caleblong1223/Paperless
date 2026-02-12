@@ -6,8 +6,8 @@
 
 import { offlineInspectionService } from './offlineInspectionService';
 
-// API base URL - use empty string to leverage Vite proxy (better for mobile)
-const API_BASE_URL = '';
+// API base URL - use env when provided, otherwise rely on Vite proxy
+const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
 // API response types
 interface ApiResponse<T> {
@@ -32,7 +32,7 @@ export interface PanelInfo {
   barcode: string;
   panelType: string;
   powerRating: string;
-  status: 'SCANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED';
+  status: 'SCANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED' | 'ON_PALLET';
   manufacturingOrder: string;
   lineNumber: number;
   stationNumber: number;

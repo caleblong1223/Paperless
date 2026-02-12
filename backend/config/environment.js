@@ -68,7 +68,9 @@ const baseConfig = {
 
   // CORS settings for PWA tablets
   cors: {
-    origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : (environment === 'development' ? true : ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175']),
+    origin: (process.env.CORS_ORIGIN || process.env.ALLOWED_ORIGINS)
+      ? (process.env.CORS_ORIGIN || process.env.ALLOWED_ORIGINS).split(',')
+      : (environment === 'development' ? true : []),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'x-station-id', 'x-line-number', 'X-Session-ID']
@@ -187,6 +189,10 @@ export const validateEnvironment = () => {
         errors.push(`Required environment variable ${varName} is not set`);
       }
     });
+
+    if (!process.env.CORS_ORIGIN && !process.env.ALLOWED_ORIGINS) {
+      errors.push('Required environment variable CORS_ORIGIN (or ALLOWED_ORIGINS) is not set');
+    }
 
     if (config.security?.transport?.enforceHttps) {
       const hasCertificates = Boolean(config.security.transport.sslCertPath && config.security.transport.sslKeyPath);

@@ -1,4 +1,4 @@
-import { databaseManager } from './backend/config/database.js';
+import { databaseManager } from './config/database.js';
 
 async function updatePrintServerConfig() {
   try {
@@ -24,8 +24,8 @@ async function updatePrintServerConfig() {
 
     // Update or insert print server settings
     const printSettings = {
-      primaryPrintServer: 'http://10.20.10.109:4177',
-      fallbackPrintServer: 'http://localhost:4177'
+      primaryPrintServer: process.env.PRIMARY_PRINT_SERVER || 'http://localhost:4177',
+      fallbackPrintServer: process.env.FALLBACK_PRINT_SERVER || 'http://localhost:4177'
     };
 
     console.log('\n🔄 Updating print server configuration...');

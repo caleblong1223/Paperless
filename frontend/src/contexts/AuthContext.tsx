@@ -244,8 +244,8 @@ const authReducer = (state: AuthState, action: AuthAction): AuthState => {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // Resolve API base URL for backend server
-// Use empty string to use Vite proxy (relative URLs) - works better on mobile
-const apiBaseUrl: string = '';
+// Use environment variable in production, empty string for development proxy
+const apiBaseUrl: string = import.meta.env.VITE_API_URL || '';
 
 // Provider component
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

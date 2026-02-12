@@ -53,8 +53,8 @@ class ApiClient {
   private isRedirecting: boolean = false; // Prevent multiple redirects
 
   constructor() {
-    // Use empty string to leverage Vite proxy (better for mobile/network reliability)
-    this.baseURL = '';
+    // Use environment variable in production, empty string for development proxy
+    this.baseURL = import.meta.env.VITE_API_URL || '';
     this.authToken = null;
     this.defaultHeaders = {
       'Content-Type': 'application/json',

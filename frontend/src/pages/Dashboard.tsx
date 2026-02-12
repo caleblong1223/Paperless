@@ -75,18 +75,11 @@ export default function Dashboard() {
       if (showLoading) {
         setIsLoadingStats(true)
       }
-      const token = localStorage.getItem('auth_tokens')
-      const accessToken = token ? JSON.parse(token).accessToken : null
 
-      const response = await fetch('/api/v1/stations/daily-stats', {
-        headers: accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}
-      })
+      const response = await apiClient.get('/api/v1/stations/daily-stats')
 
-      if (response.ok) {
-        const data = await response.json()
-        if (data.success && Array.isArray(data.data)) {
-          setStationStats(data.data)
-        }
+      if (response.success && Array.isArray(response.data)) {
+        setStationStats(response.data)
       }
     } catch (error) {
       console.error('Failed to load station stats:', error)

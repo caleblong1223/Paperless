@@ -28,11 +28,11 @@ const printers = {
   },
   'office-printer': {
     name: 'HPI6FDA58 (HP OfficeJet Pro 8139e Series)',  // ← Correct printer name
-    connectionType: 'WSD',  // ← WSD (Web Services for Devices) connection
-    connectionString: 'HPI6FDA58',  // ← WSD printer identifier
-    ipAddress: '10.20.10.146',  // ← Correct IP address
-    port: 3911,  // ← WSD port
-    wsdEndpoint: 'HPI6FDA58'  // ← WSD endpoint matches printer identifier
+    connectionType: 'TCP',  // ← Network printer over internet
+    connectionString: 'HPI6FDA58',  // ← Printer identifier
+    ipAddress: '10.20.10.146',  // ← Network IP address
+    port: 9100,  // ← Raw printing port
+    wsdEndpoint: 'HPI6FDA58'  // ← Keep for reference
   },
   'packout-label-printer': {
     name: 'ZDesigner ZT411-300dpi ZPL',  // ← Label printer remains ZDesigner
@@ -154,14 +154,17 @@ async function printViaSystem(printerName, zpl) {
   const tempFile = join(tmpdir(), `zpl_${Date.now()}_${Math.random().toString(36).substring(7)}.zpl`);
 
   try {
+    console.log(`[SYSTEM] Creating temp file: ${tempFile}`);
     await writeFile(tempFile, zpl, 'utf8');
+    console.log(`[SYSTEM] Temp file created, size: ${zpl.length} chars`);
 
     let command;
     const os = platform();
 
     if (os === 'win32') {
-      // Windows print command
-      command = `print /D:"${printerName}" /RAW "${tempFile}"`;
+      // Windows print command - /RAW is not a valid switch, just use /D
+      command = `print /D:"${printerName}" "${tempFile}"`;
+      console.log(`[SYSTEM] Using Windows print command: ${command}`);
     } else if (os === 'darwin') {
       // macOS lp command
       command = `lp -d "${printerName}" "${tempFile}"`;
@@ -170,21 +173,56 @@ async function printViaSystem(printerName, zpl) {
       command = `lp -d "${printerName}" "${tempFile}"`;
     }
 
-    console.log(`Executing on ${os}: ${command}`);
+    console.log(`[SYSTEM] Executing: ${command}`);
 
-    const { stdout, stderr } = await execAsync(command, {
-      timeout: 30000,
-      maxBuffer: 10 * 1024 * 1024
-    });
+    let result;
+    try {
+      result = await execAsync(command, {
+        timeout: 30000,
+        maxBuffer: 10 * 1024 * 1024
+      });
+    } catch (execError) {
+      console.error(`[SYSTEM] Print command failed:`, execError.message);
+      throw new Error(`Print command execution failed: ${execError.message}`);
+    }
+
+    const { stdout, stderr } = result;
+    console.log(`[SYSTEM] Command completed. stdout: "${stdout}", stderr: "${stderr}"`);
+
+    // Check if the print command actually succeeded
+    if (os === 'win32') {
+      // On Windows, the print command can fail in various ways
+      if (stderr && stderr.trim()) {
+        console.warn(`[SYSTEM] Windows print command stderr: "${stderr}"`);
+
+        // Check for common failure indicators
+        const failureIndicators = ['error', 'failed', 'cannot', 'invalid', 'not found', 'access denied', 'unable'];
+        const hasFailure = failureIndicators.some(indicator =>
+          stderr.toLowerCase().includes(indicator.toLowerCase())
+        );
+
+        if (hasFailure) {
+          throw new Error(`Print command failed: ${stderr}`);
+        }
+      }
+
+      // Windows print command typically produces no output on success
+      // But if it fails, it might not throw an exception, so check stderr more thoroughly
+      if (stderr.includes('Invalid switch') || stderr.includes('The system cannot find the path specified')) {
+        throw new Error(`Print command failed: ${stderr}`);
+      }
+    }
 
     // Print commands may output to stderr even on success
     if (stderr && !stderr.includes('request id is') && !stderr.includes('is currently being printed') && !stderr.includes('is being printed')) {
-      console.warn('Print command stderr:', stderr);
+      console.warn('[SYSTEM] Print command stderr:', stderr);
     }
-    
+
     if (stdout) {
-      console.log('Print command stdout:', stdout);
+      console.log('[SYSTEM] Print command stdout:', stdout);
     }
+
+    console.log(`[SYSTEM] Print job sent successfully to ${printerName}`);
   } finally {
     try {
       await unlink(tempFile);
@@ -199,12 +237,14 @@ async function printViaSystem(printerName, zpl) {
  */
 function printViaTCP(ipAddress, port, zpl) {
   return new Promise((resolve, reject) => {
+    console.log(`[TCP] Attempting connection to ${ipAddress}:${port}`);
     const socket = new net.Socket();
     let connected = false;
     let dataSent = false;
 
     const timeout = setTimeout(() => {
       if (!connected || !dataSent) {
+        console.log(`[TCP] Connection timeout to ${ipAddress}:${port}`);
         socket.destroy();
         reject(new Error(`Connection timeout to ${ipAddress}:${port}`));
       }
@@ -212,18 +252,20 @@ function printViaTCP(ipAddress, port, zpl) {
 
     socket.connect(port, ipAddress, () => {
       connected = true;
-      console.log(`Connected to printer ${ipAddress}:${port}`);
+      console.log(`[TCP] ✅ Connected to printer ${ipAddress}:${port}`);
 
       socket.write(zpl, 'utf8', (err) => {
         if (err) {
+          console.log(`[TCP] ❌ Write error:`, err.message);
           clearTimeout(timeout);
           socket.destroy();
           reject(err);
         } else {
           dataSent = true;
+          console.log(`[TCP] ✅ ZPL data written (${zpl.length} chars)`);
           socket.end(() => {
             clearTimeout(timeout);
-            console.log(`ZPL sent to ${ipAddress}:${port}`);
+            console.log(`[TCP] ✅ Socket closed, data sent to ${ipAddress}:${port}`);
             resolve();
           });
         }
@@ -231,8 +273,13 @@ function printViaTCP(ipAddress, port, zpl) {
     });
 
     socket.on('error', (err) => {
+      console.log(`[TCP] ❌ Socket error:`, err.message, err.code);
       clearTimeout(timeout);
       reject(err);
+    });
+
+    socket.on('close', () => {
+      console.log(`[TCP] Socket closed`);
     });
   });
 }

@@ -31,6 +31,7 @@ export class User {
     this.token_version = data.token_version || 1;
     this.failed_login_attempts = data.failed_login_attempts || 0;
     this.is_locked = data.is_locked || false;
+    this.locked_until = data.locked_until || null;
   }
 
   /**
@@ -109,9 +110,9 @@ export class User {
         INSERT INTO users (
           id, username, email, password_hash, role, station_assignments,
           is_active, created_at, updated_at, last_login, token_version,
-          failed_login_attempts, is_locked
+          failed_login_attempts, is_locked, locked_until
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
         ) RETURNING *
       `;
 
@@ -128,7 +129,8 @@ export class User {
         userRecord.last_login,
         userRecord.token_version,
         userRecord.failed_login_attempts,
-        userRecord.is_locked
+        userRecord.is_locked,
+        userRecord.locked_until
       ];
 
       const result = await databaseManager.query(query, values);

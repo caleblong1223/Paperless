@@ -116,7 +116,7 @@ function isDevelopmentMode(): boolean {
   try {
     // eslint-disable-next-line no-eval
     const importMeta = eval('typeof import.meta !== "undefined" ? import.meta : undefined');
-    return importMeta?.env?.MODE === 'development' ?? false;
+    return importMeta?.env?.MODE === 'development';
   } catch {
     return false;
   }
@@ -315,7 +315,8 @@ export class StationWorkflowService {
             name: 'Queued',
             description: 'Inspection saved offline - will sync when connected',
             status: 'PENDING',
-            requirements: []
+            isRequired: true,
+            criteria: []
           }
         };
       }

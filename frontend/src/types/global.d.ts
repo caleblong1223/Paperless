@@ -1,6 +1,8 @@
 // Global type definitions to fix TypeScript errors
 
-// Node.js types
+// Node.js types (for Jest/Node environments; process is undefined in browser)
+declare const process: { env?: Record<string, string | undefined> } | undefined;
+
 declare namespace NodeJS {
   interface Process {
     env: Record<string, string | undefined>;

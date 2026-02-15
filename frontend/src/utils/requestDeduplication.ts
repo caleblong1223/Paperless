@@ -215,7 +215,7 @@ class RequestDeduplication {
       });
 
     this.pendingRequests.set(key, { promise, timestamp: now });
-    return promise;
+    return promise as unknown as Promise<T>;
   }
 
   /**

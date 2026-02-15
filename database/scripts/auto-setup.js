@@ -141,14 +141,23 @@ async function runMigration(client, migration) {
     
     const sql = fs.readFileSync(migration.path, 'utf8');
     
-    // Execute the entire migration file as one transaction
-    // This is safer for PostgreSQL and handles enums, triggers, etc. properly
+    // Execute migration in an explicit transaction so we either:
+    // - apply everything and record it, or
+    // - apply nothing if it fails.
+    await client.query('BEGIN');
     await client.query(sql);
-
     await recordMigration(client, migration.name);
+    await client.query('COMMIT');
     log('✅', `Migration completed: ${migration.name}`, colors.green);
     return true;
   } catch (error) {
+    // Always rollback if we started a transaction (safe even if none active)
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // ignore
+    }
+
     logError('❌', `Migration failed: ${migration.name}`);
     logError('💥', `Error: ${error.message}`);
     
@@ -294,6 +303,10 @@ export async function setupDatabase() {
     const migrationsSuccess = await runMigrations(appClient);
     
     if (!migrationsSuccess) {
+      // In production, do not proceed with a partially migrated schema.
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('Database migrations failed in production');
+      }
       logError('⚠️', 'Some migrations failed, but database is partially set up');
     }
 
@@ -307,6 +320,13 @@ export async function setupDatabase() {
 
   } catch (error) {
     logError('❌', `Setup failed: ${error.message}`);
+
+    // In production we must fail fast. Let the caller (server startup) exit so
+    // PM2 can restart and we don't run with a partially migrated schema.
+    if (process.env.NODE_ENV === 'production') {
+      throw error;
+    }
+
     logError('💡', 'The application will continue in development mode with mock data');
     return false;
   } finally {
@@ -341,4 +361,3 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 }
 
 export default setupDatabase;
-

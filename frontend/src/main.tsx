@@ -3,13 +3,21 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 
-// TEMPORARY: Unregister all service workers to clear cache
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then(registrations => {
-    registrations.forEach(registration => registration.unregister());
-    console.log('🧹 Service workers unregistered for fresh start');
-  });
-}
+// PWA service worker registration (production builds)
+// This enables installability + offline support and smooth updates.
+import { registerSW } from 'virtual:pwa-register'
+
+registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    // Auto-activate the updated service worker and refresh.
+    // (Avoids users getting "stuck" on old cached code.)
+    window.location.reload()
+  },
+  onOfflineReady() {
+    console.log('✅ App is ready to work offline')
+  },
+})
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,0 +1,41 @@
+[
+  {
+    "url": "http://localhost:4173/",
+    "isRepresentativeRun": false,
+    "htmlPath": "/Users/caleblong/Documents/Crossroads Solar/solar-panel-production-tracking-C-Development/frontend/.lighthouseci/localhost-_-2026_02_12_20_53_03.report.html",
+    "jsonPath": "/Users/caleblong/Documents/Crossroads Solar/solar-panel-production-tracking-C-Development/frontend/.lighthouseci/localhost-_-2026_02_12_20_53_03.report.json",
+    "summary": {
+      "performance": 0.88,
+      "accessibility": 0.86,
+      "best-practices": 1,
+      "seo": 0.92,
+      "pwa": 1
+    }
+  },
+  {
+    "url": "http://localhost:4173/",
+    "isRepresentativeRun": false,
+    "htmlPath": "/Users/caleblong/Documents/Crossroads Solar/solar-panel-production-tracking-C-Development/frontend/.lighthouseci/localhost-_-2026_02_12_20_53_15.report.html",
+    "jsonPath": "/Users/caleblong/Documents/Crossroads Solar/solar-panel-production-tracking-C-Development/frontend/.lighthouseci/localhost-_-2026_02_12_20_53_15.report.json",
+    "summary": {
+      "performance": 0.88,
+      "accessibility": 0.86,
+      "best-practices": 1,
+      "seo": 0.92,
+      "pwa": 1
+    }
+  },
+  {
+    "url": "http://localhost:4173/",
+    "isRepresentativeRun": true,
+    "htmlPath": "/Users/caleblong/Documents/Crossroads Solar/solar-panel-production-tracking-C-Development/frontend/.lighthouseci/localhost-_-2026_02_12_20_53_27.report.html",
+    "jsonPath": "/Users/caleblong/Documents/Crossroads Solar/solar-panel-production-tracking-C-Development/frontend/.lighthouseci/localhost-_-2026_02_12_20_53_27.report.json",
+    "summary": {
+      "performance": 0.88,
+      "accessibility": 0.86,
+      "best-practices": 1,
+      "seo": 0.92,
+      "pwa": 1
+    }
+  }
+]

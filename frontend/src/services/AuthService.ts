@@ -1,7 +1,8 @@
 import type { User, AuthTokens } from '../contexts/AuthContext';
 
 // API base URL - can be configured based on environment
-const API_BASE_URL = import.meta.env.VITE_API_URL || '';
+import { getApiBaseUrl } from '../utils/getApiBaseUrl';
+const API_BASE_URL = getApiBaseUrl();
 
 // API response types
 interface ApiResponse<T> {

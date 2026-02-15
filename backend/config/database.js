@@ -16,6 +16,16 @@ class DatabaseManager {
     try {
       const dbConfig = config.database;
       
+      // NOTE: `pg` does not automatically apply `statement_timeout` unless it's set
+      // at the server/session level. Use libpq `options` so every connection gets
+      // consistent timeouts (prevents a single slow query from tying up workers).
+      const statementTimeoutMs = 30000; // 30s per-statement limit
+      const idleInTxTimeoutMs = 60000; // 60s idle-in-transaction kill switch
+      const sessionOptions = [
+        `-c statement_timeout=${statementTimeoutMs}`,
+        `-c idle_in_transaction_session_timeout=${idleInTxTimeoutMs}`
+      ].join(' ');
+
       this.pool = new Pool({
         host: dbConfig.host,
         port: dbConfig.port,
@@ -32,8 +42,8 @@ class DatabaseManager {
         
         // Manufacturing-specific settings
         connectionTimeoutMillis: 10000, // 10 seconds timeout
-        statement_timeout: 30000, // 30 seconds for complex queries
         query_timeout: 30000,
+        options: sessionOptions,
         
         // Keep connections alive for production floor reliability
         keepAlive: true,
@@ -52,12 +62,22 @@ class DatabaseManager {
         console.log(`📊 Pool config: min=${dbConfig.pool.min}, max=${dbConfig.pool.max}`);
         return this.pool;
       } else {
+        // In production, DB is required. Fail fast so we don't run a "half-up" API.
+        if (config.environment === 'production') {
+          throw new Error('Database connection failed in production environment');
+        }
+
         // Database connection failed, but we're continuing in development mode
         console.log('⚠️ Database not available - running in development mode');
         return null;
       }
     } catch (error) {
       console.error('❌ Database initialization failed:', error.message);
+      // In production, DB is required
+      if (config.environment === 'production') {
+        throw error;
+      }
+
       // Don't throw in development mode, allow server to continue
       console.log('🔧 Server will continue without database functionality');
       this.isConnected = false;
@@ -140,6 +160,11 @@ class DatabaseManager {
       return true;
     } catch (error) {
       console.error('❌ Database connection test failed:', error.message);
+
+      // In production we require a working database.
+      if (config.environment === 'production') {
+        throw error;
+      }
       
       // For development, allow continuing without database
       if (error.message.includes('password authentication failed') || 

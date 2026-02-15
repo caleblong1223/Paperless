@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import type { RenderResult } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import BarcodeScanner from '../BarcodeScanner';
 import barcodeScanningService from '../../services/barcodeScanningService';
@@ -83,8 +84,8 @@ describe('BarcodeScanner', () => {
   const mockOnManualEntry = jest.fn();
 
   // Helper to render component and wait for async initialization
-  const renderComponent = async (props = {}) => {
-    let component;
+  const renderComponent = async (props = {}): Promise<RenderResult> => {
+    let component: RenderResult | null = null;
     await act(async () => {
       component = render(
         <BarcodeScanner
@@ -95,15 +96,19 @@ describe('BarcodeScanner', () => {
         />
       );
     });
-    // Wait for camera enumeration to complete
+    // Default mode is USB scanner. Wait for it to render.
     await waitFor(() => {
-      expect(screen.queryByText('Camera Selection')).toBeInTheDocument();
+      expect(screen.getByLabelText('Scan with USB Barcode Scanner')).toBeInTheDocument();
     }, { timeout: 3000 });
+    if (!component) {
+      throw new Error('renderComponent failed to create test component');
+    }
     return component;
   };
 
   beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
     (barcodeScanningService.validateBarcodeFormat as jest.Mock).mockReturnValue({
       isValid: true,
       error: undefined,
@@ -111,8 +116,20 @@ describe('BarcodeScanner', () => {
   });
 
   describe('Rendering', () => {
+    it('should render USB scanner section by default', async () => {
+      await renderComponent();
+
+      expect(screen.getByRole('button', { name: 'USB Scanner' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Scan with USB Barcode Scanner')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /submit scan/i })).toBeInTheDocument();
+    });
+
     it('should render camera selection section', async () => {
       await renderComponent();
+
+      // Switch to camera mode first
+      const cameraButton = screen.getByText('Camera');
+      fireEvent.click(cameraButton);
 
       expect(screen.getByText('Camera Selection')).toBeInTheDocument();
       expect(screen.getByLabelText('Select Camera')).toBeInTheDocument();
@@ -120,6 +137,10 @@ describe('BarcodeScanner', () => {
 
     it('should render video container', async () => {
       await renderComponent();
+
+      // Switch to camera mode first
+      const cameraButton = screen.getByText('Camera');
+      fireEvent.click(cameraButton);
 
       expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
       // Button text is "Start Camera" or "Request Camera Access"
@@ -144,6 +165,8 @@ describe('BarcodeScanner', () => {
     it('should populate camera options', async () => {
       await renderComponent();
 
+      fireEvent.click(screen.getByText('Camera'));
+
       await waitFor(() => {
         const cameraSelect = screen.getByLabelText('Select Camera');
         expect(cameraSelect).toHaveValue('camera1');
@@ -158,6 +181,8 @@ describe('BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      fireEvent.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByLabelText('Select Camera')).toBeInTheDocument();
@@ -175,6 +200,8 @@ describe('BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      fireEvent.click(screen.getByText('Camera'));
 
       // Wait for camera to be initialized and button to appear
       await waitFor(() => {
@@ -194,6 +221,8 @@ describe('BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      fireEvent.click(screen.getByText('Camera'));
 
       // Wait for start button
       await waitFor(() => {
@@ -222,6 +251,8 @@ describe('BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      fireEvent.click(screen.getByText('Camera'));
 
       // Wait for start button
       await waitFor(() => {
@@ -256,6 +287,8 @@ describe('BarcodeScanner', () => {
       });
 
       await renderComponent();
+
+      fireEvent.click(screen.getByText('Camera'));
 
       // Wait for start button
       await waitFor(() => {
@@ -459,6 +492,7 @@ describe('BarcodeScanner', () => {
       await renderComponent();
 
       // Wait for camera selection to appear
+      fireEvent.click(screen.getByText('Camera'));
       await waitFor(() => {
         expect(screen.getByLabelText('Select Camera')).toBeInTheDocument();
       });
@@ -479,6 +513,8 @@ describe('BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      fireEvent.click(screen.getByText('Camera'));
 
       // Wait for start button
       await waitFor(() => {
@@ -505,7 +541,7 @@ describe('BarcodeScanner', () => {
 
     it('should dispose audio feedback service on unmount', async () => {
       const component = await renderComponent();
-      const { unmount } = component!;
+      const { unmount } = component;
 
       unmount();
 
@@ -516,7 +552,7 @@ describe('BarcodeScanner', () => {
   describe('Custom Class Name', () => {
     it('should apply custom className', async () => {
       const component = await renderComponent({ className: 'custom-class' });
-      const { container } = component!;
+      const { container } = component;
 
       expect(container.firstChild).toHaveClass('custom-class');
     });

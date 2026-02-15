@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { QrCodeIcon, CameraIcon, XMarkIcon, ArrowRightIcon, PhotoIcon } from '@heroicons/react/24/outline';
-import { createWorker } from 'tesseract.js';
 import audioFeedbackService from '../services/audioFeedbackService';
 import barcodeScanningService from '../services/barcodeScanningService';
 import { barcodePerformanceService } from '../services/barcodePerformanceService';
@@ -18,6 +17,19 @@ interface CameraDevice {
   label: string;
 }
 
+type ScanMode = 'camera' | 'manual' | 'usb';
+
+const SCAN_MODE_STORAGE_KEY = 'barcode_scan_mode_v1';
+
+function getInitialScanMode(): ScanMode {
+  try {
+    const saved = localStorage.getItem(SCAN_MODE_STORAGE_KEY);
+    if (saved === 'camera' || saved === 'manual' || saved === 'usb') return saved;
+  } catch {}
+  // Default for stations + pallet pack-out: USB scanner (keyboard wedge)
+  return 'usb';
+}
+
 export default function BarcodeScanner({
   onScanSuccess,
   onScanError,
@@ -33,7 +45,7 @@ export default function BarcodeScanner({
   const [errorMessage, setErrorMessage] = useState('');
   const [errorCount, setErrorCount] = useState(0);
   const [maxErrors] = useState(5);
-  const [scanMode, setScanMode] = useState<'camera' | 'manual' | 'usb'>('camera' as 'camera' | 'manual' | 'usb');
+  const [scanMode, setScanMode] = useState<ScanMode>(() => getInitialScanMode());
   const usbInputRef = useRef<HTMLInputElement>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [maxRetries] = useState(3);
@@ -47,32 +59,42 @@ export default function BarcodeScanner({
   const streamRef = useRef<MediaStream | null>(null);
   const ocrWorkerRef = useRef<any>(null);
 
-  // Initialize audio feedback service and OCR worker
+  // Initialize audio feedback service
   useEffect(() => {
     audioFeedbackService.initialize();
-    
-    // Initialize Tesseract OCR worker
-    const initOCR = async () => {
-      try {
-        const worker = await createWorker('eng');
-        await worker.setParameters({
-          tessedit_char_whitelist: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-        });
-        ocrWorkerRef.current = worker;
-        console.log('[BarcodeScanner] OCR worker initialized');
-      } catch (error) {
-        console.error('[BarcodeScanner] Failed to initialize OCR:', error);
-      }
-    };
-    
-    initOCR();
-    
+
     return () => {
       audioFeedbackService.dispose();
       if (ocrWorkerRef.current) {
         ocrWorkerRef.current.terminate();
       }
     };
+  }, []);
+
+  // Persist scan mode preference (so stations keep USB by default, but users can override)
+  useEffect(() => {
+    try {
+      localStorage.setItem(SCAN_MODE_STORAGE_KEY, scanMode);
+    } catch {}
+  }, [scanMode]);
+
+  // Load OCR worker only when needed (photo/OCR path).
+  const ensureOcrWorker = useCallback(async () => {
+    if (ocrWorkerRef.current) return ocrWorkerRef.current;
+    try {
+      // Dynamically import to keep initial bundle smaller.
+      const { createWorker } = await import('tesseract.js');
+      const worker = await createWorker('eng');
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+      });
+      ocrWorkerRef.current = worker;
+      console.log('[BarcodeScanner] OCR worker initialized (on-demand)');
+      return worker;
+    } catch (error) {
+      console.error('[BarcodeScanner] Failed to initialize OCR:', error);
+      throw error;
+    }
   }, []);
 
   // Check camera availability and enumerate devices
@@ -179,10 +201,11 @@ export default function BarcodeScanner({
 
   // Auto-start camera if requested
   useEffect(() => {
-    if (autoStart && selectedCamera && !isScanning && cameras.length > 0) {
+    // Only auto-start when user is in camera mode
+    if (scanMode === 'camera' && autoStart && selectedCamera && !isScanning && cameras.length > 0) {
       startScanning();
     }
-  }, [autoStart, selectedCamera, isScanning, cameras.length]);
+  }, [autoStart, selectedCamera, isScanning, cameras.length, scanMode]);
 
   // Enhanced error handling - used for camera initialization errors
   const handleScanError = useCallback((error: any) => {
@@ -421,11 +444,17 @@ export default function BarcodeScanner({
 
   // Capture image from video and process with OCR
   const captureAndProcessImage = useCallback(async () => {
-    if (!videoRef.current || !canvasRef.current || !ocrWorkerRef.current || isProcessingImage) {
+    if (!videoRef.current || !canvasRef.current || isProcessingImage) {
       return;
     }
 
     try {
+      // Ensure OCR worker exists only when user invokes OCR flow.
+      if (!ocrWorkerRef.current) {
+        await ensureOcrWorker();
+      }
+      if (!ocrWorkerRef.current) return;
+
       setIsProcessingImage(true);
       setErrorMessage('');
       setScanStatus('scanning');

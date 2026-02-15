@@ -33,7 +33,7 @@ class RequestDeduplication {
     options: { ttl?: number; force?: boolean; endpointPattern?: string } = {}
   ): Promise<T> {
     const { ttl = this.DEFAULT_TTL, force = false, endpointPattern } = options;
-    const now = Date.now();
+    let now = Date.now();
 
     // Clean up stale requests
     this.cleanup(now);

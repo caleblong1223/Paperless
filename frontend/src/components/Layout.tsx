@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, Navigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
+import PWAInstallPrompt from './PWAInstallPrompt'
 import {
   HomeIcon,
   QrCodeIcon,
@@ -193,6 +194,8 @@ export default function Layout({ children }: LayoutProps) {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      {/* PWA install prompt should not affect login LCP; show only after auth. */}
+      <PWAInstallPrompt />
       {/* Header */}
       <header className={`bg-white shadow-sm border-b border-gray-200 transition-all duration-300 ${
         desktopSidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64'
@@ -212,9 +215,9 @@ export default function Layout({ children }: LayoutProps) {
               
               <div className="flex items-center space-x-3">
                 <img 
-                  src="/crossroads-solar-logo.svg" 
+                  src="/icon-source.png"
                   alt="Crossroads Solar Logo" 
-                  className="h-8 w-8"
+                  className="h-8 w-auto"
                 />
                 <div>
                   <h1 className="text-xl font-semibold text-gray-900">
@@ -355,9 +358,9 @@ export default function Layout({ children }: LayoutProps) {
                 <div className="sidebar-header">
                   <div className="flex items-center space-x-3 mb-4">
                     <img 
-                      src="/crossroads-solar-logo.svg" 
+                      src="/icon-source.png"
                       alt="Crossroads Solar Logo" 
-                      className="h-8 w-8"
+                      className="h-8 w-auto"
                     />
                     <h2 className="text-lg font-semibold text-gray-900">Crossroads Solar</h2>
                   </div>

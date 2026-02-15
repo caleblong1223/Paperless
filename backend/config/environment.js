@@ -122,8 +122,10 @@ const environments = {
       password: process.env.DB_PASSWORD,
       ssl: process.env.DB_SSL === 'true',
       pool: {
-        min: 5,
-        max: 20, // Higher pool for 8 concurrent stations
+        // Keep per-process pool sizes conservative so we don't exhaust Postgres
+        // `max_connections` if PM2 is scaled to multiple instances.
+        min: parseInt(process.env.DB_POOL_MIN) || 2,
+        max: parseInt(process.env.DB_POOL_MAX) || 10,
         acquire: 60000,
         idle: 300000
       },

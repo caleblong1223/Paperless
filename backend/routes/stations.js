@@ -3070,7 +3070,7 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
 
   try {
     // First check if panel exists
-    const checkResult = await simplePanelService.pool.query(
+    const checkResult = await db.query(
       'SELECT id FROM panels WHERE barcode = $1',
       [barcode]
     );
@@ -3086,14 +3086,14 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
     const panelId = checkResult.rows[0].id;
 
     // Delete related records explicitly (even though CASCADE should handle this)
-    await simplePanelService.pool.query('DELETE FROM rework_actions WHERE panel_id = $1', [panelId]);
-    await simplePanelService.pool.query('DELETE FROM panel_process_cycles WHERE panel_id = $1', [panelId]);
-    await simplePanelService.pool.query('DELETE FROM rework_queue WHERE panel_id = $1', [panelId]);
-    await simplePanelService.pool.query('DELETE FROM inspections WHERE panel_id = $1', [panelId]);
-    await simplePanelService.pool.query('DELETE FROM pallet_panels WHERE panel_id = $1', [panelId]);
+    await db.query('DELETE FROM rework_actions WHERE panel_id = $1', [panelId]);
+    await db.query('DELETE FROM panel_process_cycles WHERE panel_id = $1', [panelId]);
+    await db.query('DELETE FROM rework_queue WHERE panel_id = $1', [panelId]);
+    await db.query('DELETE FROM inspections WHERE panel_id = $1', [panelId]);
+    await db.query('DELETE FROM pallet_panels WHERE panel_id = $1', [panelId]);
     
     // Now delete the panel itself
-    const deleteResult = await simplePanelService.pool.query(
+    const deleteResult = await db.query(
       'DELETE FROM panels WHERE id = $1 RETURNING barcode',
       [panelId]
     );
@@ -3108,7 +3108,7 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
     }
 
     // Verify deletion
-    const verifyResult = await simplePanelService.pool.query(
+    const verifyResult = await db.query(
       'SELECT id FROM panels WHERE barcode = $1',
       [barcode]
     );

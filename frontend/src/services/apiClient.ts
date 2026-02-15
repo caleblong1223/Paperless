@@ -1,6 +1,8 @@
 // API client for manufacturing system
 // Handles HTTP requests with authentication and error handling
 
+import { getApiBaseUrl } from '../utils/getApiBaseUrl';
+
 interface RequestOptions extends RequestInit {
   headers?: Record<string, string>;
 }
@@ -46,6 +48,9 @@ interface TokenCheckData {
   token: string;
 }
 
+const API_DEBUG =
+  import.meta.env.DEV || String(import.meta.env.VITE_ENABLE_API_DEBUG).toLowerCase() === 'true';
+
 class ApiClient {
   private baseURL: string;
   private authToken: string | null;
@@ -53,8 +58,9 @@ class ApiClient {
   private isRedirecting: boolean = false; // Prevent multiple redirects
 
   constructor() {
-    // Use environment variable in production, empty string for development proxy
-    this.baseURL = import.meta.env.VITE_API_URL || '';
+    // Use a "safe" base URL. If the app is served over HTTPS and VITE_API_URL is HTTP,
+    // browsers will block requests. In that case we fall back to same-origin.
+    this.baseURL = getApiBaseUrl();
     this.authToken = null;
     this.defaultHeaders = {
       'Content-Type': 'application/json',
@@ -65,10 +71,14 @@ class ApiClient {
     this.authToken = token;
     if (token) {
       this.defaultHeaders['Authorization'] = `Bearer ${token}`;
-      console.log('[ApiClient] Set auth token:', token.substring(0, 20) + '...');
+      if (API_DEBUG) {
+        console.log('[ApiClient] Set auth token:', token.substring(0, 20) + '...');
+      }
     } else {
       delete this.defaultHeaders['Authorization'];
-      console.log('[ApiClient] Cleared auth token');
+      if (API_DEBUG) {
+        console.log('[ApiClient] Cleared auth token');
+      }
     }
   }
 
@@ -105,12 +115,17 @@ class ApiClient {
       }
     }
 
-    // Debug logging for authentication on all requests
-    console.log('[ApiClient] Making request to:', endpoint);
-    console.log('[ApiClient] Auth token present:', !!this.authToken);
-    console.log('[ApiClient] Authorization header present:', !!config.headers?.['Authorization']);
-    if (config.headers?.['Authorization']) {
-      console.log('[ApiClient] Authorization header starts with:', config.headers['Authorization'].substring(0, 20) + '...');
+    // Debug logging (guarded in production to avoid console spam)
+    if (API_DEBUG) {
+      console.log('[ApiClient] Making request to:', endpoint);
+      console.log('[ApiClient] Auth token present:', !!this.authToken);
+      console.log('[ApiClient] Authorization header present:', !!config.headers?.['Authorization']);
+      if (config.headers?.['Authorization']) {
+        console.log(
+          '[ApiClient] Authorization header starts with:',
+          config.headers['Authorization'].substring(0, 20) + '...'
+        );
+      }
     }
 
     try {
@@ -125,6 +140,7 @@ class ApiClient {
       const response = await fetch(url, config);
       
       let data: any = null;
+      let rawText: string | null = null;
       
       // Handle empty responses gracefully (204 No Content, 304 Not Modified, etc.)
       if (response.status === 204 || response.status === 304) {
@@ -133,12 +149,17 @@ class ApiClient {
       } else {
         // Try to parse JSON response
         try {
-          const text = await response.text();
+          rawText = await response.text();
           // Only parse if we have content
-          if (text.trim().length > 0) {
-            data = JSON.parse(text);
+          if (rawText.trim().length > 0) {
+            data = JSON.parse(rawText);
           }
         } catch (jsonError) {
+          // If JSON parsing fails, preserve the raw body for debugging (especially on 4xx/5xx)
+          if (rawText && rawText.trim().length > 0) {
+            data = rawText;
+          }
+
           // If JSON parsing fails, check if it's an expected empty response
           const contentType = response.headers.get('content-type');
           const isJsonExpected = contentType && contentType.includes('application/json');

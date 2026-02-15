@@ -70,13 +70,13 @@ CREATE INDEX IF NOT EXISTS idx_user_sessions_created_at
     ON user_sessions(created_at);
 
 -- Create indexes for token_blacklist table
-CREATE INDEX IF NOT EXISTS idx_token_blacklist_token 
+CREATE INDEX IF NOT EXISTS idx_token_blacklist_token
     ON token_blacklist(token);
 
-CREATE INDEX IF NOT EXISTS idx_token_blacklist_expires_at 
+CREATE INDEX IF NOT EXISTS idx_token_blacklist_expires_at
     ON token_blacklist(expires_at);
 
-CREATE INDEX IF NOT EXISTS idx_token_blacklist_created_at 
+CREATE INDEX IF NOT EXISTS idx_token_blacklist_created_at
     ON token_blacklist(created_at);
 
 -- Add comments for documentation
@@ -97,51 +97,119 @@ COMMENT ON COLUMN user_sessions.is_active IS 'Whether the session is currently a
 COMMENT ON COLUMN user_sessions.invalidated_at IS 'Timestamp when the session was invalidated';
 COMMENT ON COLUMN user_sessions.invalidation_reason IS 'Reason for session invalidation';
 
-COMMENT ON TABLE token_blacklist IS 'Stores blacklisted JWT tokens that have been invalidated';
-COMMENT ON COLUMN token_blacklist.id IS 'Unique identifier for the blacklist record';
-COMMENT ON COLUMN token_blacklist.token IS 'The blacklisted JWT token';
-COMMENT ON COLUMN token_blacklist.reason IS 'Reason for blacklisting the token';
-COMMENT ON COLUMN token_blacklist.created_at IS 'Timestamp when the token was blacklisted';
-COMMENT ON COLUMN token_blacklist.expires_at IS 'Timestamp when the blacklist entry expires';
+-- token_blacklist comments can fail if the table is owned by a different role.
+-- Guard them so migrations remain re-runnable in production.
+DO $$
+DECLARE v_owner TEXT;
+BEGIN
+  SELECT tableowner INTO v_owner
+  FROM pg_tables
+  WHERE schemaname = 'public' AND tablename = 'token_blacklist';
+
+  IF v_owner = current_user THEN
+    COMMENT ON TABLE token_blacklist IS 'Stores blacklisted JWT tokens that have been invalidated';
+    COMMENT ON COLUMN token_blacklist.id IS 'Unique identifier for the blacklist record';
+    COMMENT ON COLUMN token_blacklist.token IS 'The blacklisted JWT token';
+    COMMENT ON COLUMN token_blacklist.reason IS 'Reason for blacklisting the token';
+    COMMENT ON COLUMN token_blacklist.created_at IS 'Timestamp when the token was blacklisted';
+    COMMENT ON COLUMN token_blacklist.expires_at IS 'Timestamp when the blacklist entry expires';
+  END IF;
+END
+$$;
 
 -- Add constraints to ensure valid data
-ALTER TABLE user_sessions 
-ADD CONSTRAINT chk_user_sessions_expires_future 
-CHECK (expires_at > created_at);
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'user_sessions'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_user_sessions_expires_future'
+  ) THEN
+    ALTER TABLE user_sessions
+    ADD CONSTRAINT chk_user_sessions_expires_future
+    CHECK (expires_at > created_at);
+  END IF;
+END
+$$;
 
-ALTER TABLE user_sessions 
-ADD CONSTRAINT chk_user_sessions_last_activity_valid 
-CHECK (last_activity >= created_at);
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'user_sessions'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_user_sessions_last_activity_valid'
+  ) THEN
+    ALTER TABLE user_sessions
+    ADD CONSTRAINT chk_user_sessions_last_activity_valid
+    CHECK (last_activity >= created_at);
+  END IF;
+END
+$$;
 
-ALTER TABLE user_sessions 
-ADD CONSTRAINT chk_user_sessions_role_valid 
-CHECK (role IN ('STATION_INSPECTOR', 'PRODUCTION_SUPERVISOR', 'QC_MANAGER', 'SYSTEM_ADMIN'));
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'user_sessions'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_user_sessions_role_valid'
+  ) THEN
+    ALTER TABLE user_sessions
+    ADD CONSTRAINT chk_user_sessions_role_valid
+    CHECK (role IN ('STATION_INSPECTOR', 'PRODUCTION_SUPERVISOR', 'QC_MANAGER', 'SYSTEM_ADMIN'));
+  END IF;
+END
+$$;
 
-ALTER TABLE user_sessions 
-ADD CONSTRAINT chk_user_sessions_invalidation_reason_valid 
-CHECK (invalidation_reason IN (
-    'manual_logout', 
-    'password_change', 
-    'account_locked', 
-    'session_limit_exceeded',
-    'expired',
-    'token_mismatch',
-    'admin_force_logout',
-    'security_violation'
-));
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'user_sessions'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_user_sessions_invalidation_reason_valid'
+  ) THEN
+    ALTER TABLE user_sessions
+    ADD CONSTRAINT chk_user_sessions_invalidation_reason_valid
+    CHECK (invalidation_reason IN (
+        'manual_logout',
+        'password_change',
+        'account_locked',
+        'session_limit_exceeded',
+        'expired',
+        'token_mismatch',
+        'admin_force_logout',
+        'security_violation'
+    ));
+  END IF;
+END
+$$;
 
-ALTER TABLE token_blacklist 
-ADD CONSTRAINT chk_token_blacklist_reason_valid 
-CHECK (reason IN (
-    'manual_logout', 
-    'password_change', 
-    'account_locked', 
-    'session_limit_exceeded',
-    'expired',
-    'token_mismatch',
-    'admin_force_logout',
-    'security_violation'
-));
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'token_blacklist'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_token_blacklist_reason_valid'
+  ) THEN
+    ALTER TABLE token_blacklist
+    ADD CONSTRAINT chk_token_blacklist_reason_valid
+    CHECK (reason IN (
+        'manual_logout',
+        'password_change',
+        'account_locked',
+        'session_limit_exceeded',
+        'expired',
+        'token_mismatch',
+        'admin_force_logout',
+        'security_violation'
+    ));
+  END IF;
+END
+$$;
 
 -- Create a function to automatically clean up expired sessions and tokens
 CREATE OR REPLACE FUNCTION cleanup_expired_sessions_and_tokens()

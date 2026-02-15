@@ -119,12 +119,24 @@ class SyncEngineService {
       // Simple connectivity check
       // NOTE: Node's global fetch requires an absolute URL (Node 18+ / undici)
       const baseUrl = this.getBaseUrl();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
 
       const startTime = Date.now();
-      const response = await fetch(`${baseUrl}/api/v1/health`, { 
-        method: 'GET',
-        timeout: 5000
-      });
+      let response;
+      try {
+        response = await fetch(`${baseUrl}/api/v1/health`, {
+          method: 'GET',
+          // Internal health checks can hit local HTTP in deployments where TLS is
+          // terminated at Nginx and backend enforces HTTPS via x-forwarded-proto.
+          headers: {
+            'x-forwarded-proto': 'https'
+          },
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
       const responseTime = Date.now() - startTime;
       
       this.networkMonitor.isOnline = response.ok;

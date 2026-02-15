@@ -4,6 +4,8 @@
  * Monitors network status, connection quality, and provides offline/online detection.
  */
 
+import { getApiBaseUrl } from '../utils/getApiBaseUrl';
+
 export interface NetworkStatus {
   isOnline: boolean;
   connectionType: 'wifi' | 'cellular' | 'ethernet' | 'unknown';
@@ -167,7 +169,7 @@ export class NetworkService {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
 
-      const baseUrl = import.meta.env.VITE_API_URL || '';
+      const baseUrl = getApiBaseUrl();
       const response = await fetch(`${baseUrl}/api/v1/stations`, {
         method: 'HEAD',
         cache: 'no-cache',

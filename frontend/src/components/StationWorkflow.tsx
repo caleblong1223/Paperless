@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useReducer } from 'react';
+import { useState, useEffect, useCallback, useRef, useReducer, lazy, Suspense } from 'react';
 import { flushSync } from 'react-dom';
 import { useParams } from 'react-router-dom';
 import { 
@@ -9,7 +9,6 @@ import {
   WifiIcon,
   NoSymbolIcon
 } from '@heroicons/react/24/outline';
-import BarcodeScanIntegration from './BarcodeScanIntegration';
 import stationWorkflowService, { StationWorkflowError } from '../services/stationWorkflowService';
 import type { 
   StationInfo, 
@@ -28,11 +27,16 @@ import PanelHistoryModal from './barcode/PanelHistoryModal';
 import { ClockIcon } from '@heroicons/react/24/outline';
 import { getDisplayValue } from '../utils/panelTypeMapping';
 import LineSelection, { useLineSelection } from './LineSelection';
+import { getApiBaseUrl } from '../utils/getApiBaseUrl';
+
+// Lazy-load scanner UI to avoid pulling heavy camera/OCR code
+// into the initial StationWorkflow bundle.
+const BarcodeScanIntegration = lazy(() => import('./BarcodeScanIntegration'));
 
 // Debug logging - enabled for history debugging
 const DEBUG = import.meta.env.DEV; // Enable debug logging for history feature
 const debugLog = (...args: any[]) => { if (DEBUG) console.log(...args); };
-const apiBaseUrl = import.meta.env.VITE_API_URL || '';
+const apiBaseUrl = getApiBaseUrl();
 
 // Format panel type for display (e.g., "200WT" -> "200W", "220M6" -> "220W M6")
 
@@ -1560,14 +1564,23 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       {workflowStatus === 'idle' && (
         <div className="card">
           <h3 className="text-lg font-medium text-gray-900 mb-4">Scan Panel Barcode</h3>
-          <BarcodeScanIntegration
-            onPanelResolved={async (panel) => {
-              await handleScanSuccess(panel.barcode);
-            }}
-            onError={(msg) => handleScanError(msg)}
-            allowBatch={true}
-            stationId={currentStationId ?? undefined}
-          />
+          <Suspense
+            fallback={
+              <div className="text-sm text-gray-600">
+                Loading scanner…
+              </div>
+            }
+          >
+            <BarcodeScanIntegration
+              onPanelResolved={async (panel) => {
+                await handleScanSuccess(panel.barcode);
+              }}
+              onError={(msg) => handleScanError(msg)}
+              // Stations 1–4: single-scan only (no batch mode)
+              allowBatch={false}
+              stationId={currentStationId ?? undefined}
+            />
+          </Suspense>
         </div>
       )}
 

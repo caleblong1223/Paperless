@@ -228,7 +228,18 @@ export default function ManufacturingOrders() {
       })
 
       if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
+        const text = await response.text().catch(() => '')
+        let detail: any = null
+        if (text?.trim()) {
+          try {
+            detail = JSON.parse(text)
+          } catch {
+            detail = text
+          }
+        }
+        throw new Error(
+          `HTTP error! status: ${response.status}${detail ? ` – ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`
+        )
       }
 
       const data = await response.json()

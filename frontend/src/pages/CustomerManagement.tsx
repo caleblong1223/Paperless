@@ -28,6 +28,20 @@ const getAccessToken = () => {
   return null;
 }
 
+const readErrorBody = async (response: Response): Promise<unknown> => {
+  try {
+    const text = await response.text()
+    if (!text.trim()) return null
+    try {
+      return JSON.parse(text)
+    } catch {
+      return text
+    }
+  } catch {
+    return null
+  }
+}
+
 interface Customer {
   id: number
   name: string
@@ -114,7 +128,10 @@ export default function CustomerManagement() {
       })
 
       if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
+        const body = await readErrorBody(response)
+        throw new Error(
+          `HTTP error! status: ${response.status}${body ? ` – ${typeof body === 'string' ? body : JSON.stringify(body)}` : ''}`
+        )
       }
 
       const data = await response.json()

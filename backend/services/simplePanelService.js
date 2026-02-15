@@ -1,27 +1,12 @@
 // Simplified Panel Service for direct database insertion
-import pg from 'pg';
-import dotenv from 'dotenv';
-import path from 'path';
+// IMPORTANT: Do not create a separate Postgres pool here.
+// This service is used in production request paths (stations routes) and the app
+// runs under PM2. A separate pool per service can multiply connections and
+// exhaust Postgres `max_connections` when scaling instances.
 import { ManufacturingLogger } from '../middleware/logger.js';
-
-const __filename = path.resolve(process.cwd(), 'backend/services/simplePanelService.js');
-const __dirname = path.dirname(__filename);
-
-dotenv.config({ path: path.join(__dirname, '../.env') });
+import { databaseManager } from '../config/database.js';
 
 const logger = new ManufacturingLogger('SimplePanelService');
-
-// Create a dedicated connection pool for this service
-const pool = new pg.Pool({
-  host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT) || 5432,
-  database: process.env.DB_NAME || 'solar_panel_tracking',
-  user: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD,
-  max: 10,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 2000,
-});
 
 /**
  * Parse barcode and map to database enum values
@@ -88,8 +73,8 @@ export async function createPanelFromBarcode(barcode, options = {}) {
       parsed: { ...parsed, raw: undefined } 
     });
 
-    // Get database client
-    const client = await pool.connect();
+    // Get database client from the shared pool
+    const client = await databaseManager.getClient();
     
     try {
       // Query for MO association from mo_barcodes table
@@ -192,7 +177,6 @@ export async function createPanelFromBarcode(barcode, options = {}) {
 
 export default {
   createPanelFromBarcode,
-  parseBarcodeForDatabase,
-  pool
+  parseBarcodeForDatabase
 };
 

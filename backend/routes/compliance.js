@@ -27,7 +27,16 @@ const complianceValidationService = new ComplianceValidationService({
   nist: { enabled: false },
   gdpr: { enabled: false }
 });
-const monitoringService = new ComplianceMonitoringService(complianceService, enterpriseLogger, structuredLogger);
+const enableComplianceMonitoring = process.env.ENABLE_COMPLIANCE_MONITORING === 'true';
+const monitoringService = new ComplianceMonitoringService({
+  // Keep background monitoring disabled unless explicitly enabled.
+  realTimeMonitoring: enableComplianceMonitoring,
+  alerting: enableComplianceMonitoring,
+  reporting: enableComplianceMonitoring,
+  metricsCollection: enableComplianceMonitoring,
+  // Avoid noisy simulated "email/webhook sent" logs by default.
+  notificationChannels: ['console']
+});
 
 /**
  * @route   GET /api/v1/compliance/status

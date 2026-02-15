@@ -49,4 +49,10 @@ COMMENT ON COLUMN sun_simulator_measurements.isc_measured IS 'Measured short cir
 COMMENT ON COLUMN sun_simulator_measurements.within_spec IS 'Whether the measurement is within specification';
 
 -- Grant permissions
-GRANT SELECT, INSERT, UPDATE, DELETE ON sun_simulator_measurements TO solar_panel_user;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'solar_panel_user') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON sun_simulator_measurements TO solar_panel_user;
+  END IF;
+END
+$$;

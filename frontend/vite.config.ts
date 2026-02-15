@@ -22,66 +22,21 @@ export default defineConfig(({ mode }) => {
   },
   plugins: [
     react(),
-    // DISABLED VitePWA - causing service worker caching issues
-    /* VitePWA({
+    // PWA is enabled for production builds (dev SW stays disabled to avoid cache confusion).
+    VitePWA({
+      // We register manually in `src/main.tsx` via `virtual:pwa-register`.
+      injectRegister: null,
       registerType: 'autoUpdate',
-      workbox: {
-        navigateFallbackAllowlist: [
-          /^\/$/,
-          /^\/dashboard/,
-          /^\/pallet-management/,
-          /^\/station(\-|\/)/,
-          /^\/scan/,
-          /^\/inspections/,
-          /^\/settings/,
-          /^\/auth-status/,
-          /^\/performance/,
-          /^\/manual-sync/,
-          /^\/auth-demo/,
-          /^\/login/,
-          /^\/unauthorized/
-        ],
-        globPatterns: ['*' + '*' + '/*.{js,css,html,svg,png,woff2}'],
-        cleanupOutdatedCaches: true,
-        sourcemap: true,
-        maximumFileSizeToCacheInBytes: 3000000, // 3MB limit for large assets
-        // Enhanced caching strategies for 2024-2025
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/api\./,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'api-cache-v2',
-              expiration: {
-                maxEntries: 100,
-                maxAgeSeconds: 60 * 60 * 24, // 24 hours
-                purgeOnQuotaError: true
-              },
-              networkTimeoutSeconds: 10
-            }
-          },
-          {
-            urlPattern: /\.(?:png|jpg|jpeg|svg|gif|webp|avif)$/,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'images-cache-v2',
-              expiration: {
-                maxEntries: 200,
-                maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
-                purgeOnQuotaError: true
-              }
-            }
-          }
-        ],
-        // Enhanced service worker features
-        skipWaiting: true,
-        clientsClaim: true,
-        // Add custom service worker logic
-        additionalManifestEntries: [
-          { url: '/offline.html', revision: '1' }
-        ]
-      },
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: [
+        'crossroads-solar-logo.svg',
+        'pwa-32x32.png',
+        'pwa-64x64.png',
+        'pwa-192x192.png',
+        'pwa-512x512.png',
+        'maskable-icon-512x512.png',
+        'apple-touch-icon-180x180.png',
+        'offline.html',
+      ],
       manifest: {
         name: 'Crossroads Solar Panel Production Tracker',
         short_name: 'Production Tracker',
@@ -92,88 +47,46 @@ export default defineConfig(({ mode }) => {
         orientation: 'portrait',
         scope: '/',
         start_url: '/?utm_source=pwa',
-        // Enhanced 2024-2025 manifest features
         categories: ['productivity', 'business', 'utilities'],
         lang: 'en-US',
-        display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
-        edge_side_panel: {
-          preferred_width: 400
-        },
-        shortcuts: [
-          {
-            name: "Scan Panel",
-            short_name: "Scan",
-            description: "Quick barcode scan entry",
-            url: "/scan?utm_source=pwa_shortcut",
-            icons: [
-              {
-                src: "/crossroads-solar-logo-192.png",
-                sizes: "192x192"
-              }
-            ]
-          },
-          {
-            name: "Dashboard",
-            short_name: "Dashboard",
-            description: "View production dashboard",
-            url: "/dashboard?utm_source=pwa_shortcut",
-            icons: [
-              {
-                src: "/crossroads-solar-logo-192.png",
-                sizes: "192x192"
-              }
-            ]
-          }
-        ],
-        // Improved installation experience
-        prefer_related_applications: false,
-        // Better protocol handling for production environment
-        protocol_handlers: [
-          {
-            protocol: "web+solar",
-            url: "/scan?barcode=%s"
-          }
-        ],
-        file_handlers: [
-          {
-            action: "/import",
-            accept: {
-              "text/csv": [".csv"]
-            }
-          }
-        ],
         icons: [
           {
-            src: '/crossroads-solar-logo.svg?v=3',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any'
-          },
-          {
-            src: '/crossroads-solar-logo-64.png?v=3',
-            sizes: '64x64',
-            type: 'image/png',
-            purpose: 'any'
-          },
-          {
-            src: '/crossroads-solar-logo-192.png?v=3',
+            src: '/pwa-192x192.png',
             sizes: '192x192',
             type: 'image/png',
-            purpose: 'any maskable'
           },
           {
-            src: '/crossroads-solar-logo-512.png?v=3',
+            src: '/pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable'
-          }
-        ]
+          },
+          {
+            src: '/maskable-icon-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+        shortcuts: [
+          {
+            name: 'Scan Panel',
+            short_name: 'Scan',
+            description: 'Quick barcode scan entry',
+            url: '/scan?utm_source=pwa_shortcut',
+            icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          },
+          {
+            name: 'Dashboard',
+            short_name: 'Dashboard',
+            description: 'View production dashboard',
+            url: '/dashboard?utm_source=pwa_shortcut',
+            icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          },
+        ],
       },
-      // Enhanced development and deployment features
-      devOptions: {
-        enabled: false, // DISABLED - causing caching issues
-        type: 'module',
-        navigateFallback: 'index.html',
+      workbox: {
+        // App-shell fallback for routes when offline.
+        navigateFallback: '/index.html',
         navigateFallbackAllowlist: [
           /^\/$/,
           /^\/dashboard/,
@@ -187,10 +100,49 @@ export default defineConfig(({ mode }) => {
           /^\/manual-sync/,
           /^\/auth-demo/,
           /^\/login/,
-          /^\/unauthorized/
-        ]
-      }
-    }) */
+          /^\/unauthorized/,
+        ],
+        cleanupOutdatedCaches: true,
+        skipWaiting: true,
+        clientsClaim: true,
+        // Keep runtime caching conservative to avoid stale API data issues.
+        runtimeCaching: [
+          {
+            // App icons / logo: refresh quickly so stations don't get stuck
+            // on an old icon for weeks due to CacheFirst.
+            urlPattern: ({ url, request }) => {
+              if (request.destination !== 'image') return false
+              return (
+                url.pathname === '/icon-source.png' ||
+                url.pathname === '/pwa-32x32.png' ||
+                url.pathname === '/pwa-64x64.png' ||
+                url.pathname === '/pwa-192x192.png' ||
+                url.pathname === '/pwa-512x512.png' ||
+                url.pathname === '/maskable-icon-512x512.png' ||
+                url.pathname === '/apple-touch-icon-180x180.png'
+              )
+            },
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'app-icons',
+              expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 }, // 1 day
+            },
+          },
+          {
+            urlPattern: ({ request }) => request.destination === 'image',
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'images',
+              expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+        ],
+        additionalManifestEntries: [{ url: '/offline.html', revision: null }],
+      },
+      devOptions: {
+        enabled: false,
+      },
+    }),
   ],
   server: {
     port: 5173,
@@ -216,13 +168,7 @@ export default defineConfig(({ mode }) => {
     }
   },
   build: {
-    rollupOptions: {
-      output: {
-        entryFileNames: `assets/[name]-[hash]-${Date.now()}.js`,
-        chunkFileNames: `assets/[name]-[hash]-${Date.now()}.js`,
-        assetFileNames: `assets/[name]-[hash]-${Date.now()}.[ext]`
-      }
-    }
+    // Use stable hashed filenames (better long-term caching + smoother reloads)
   }
   }
 })

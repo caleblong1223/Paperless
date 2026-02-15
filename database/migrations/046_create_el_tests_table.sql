@@ -44,5 +44,11 @@ COMMENT ON COLUMN el_tests.image_path IS 'Relative path to EL image file (e.g., 
 COMMENT ON COLUMN el_tests.defects IS 'JSON array or comma-separated list of defect codes found during EL test';
 
 -- Grant permissions
-GRANT SELECT, INSERT, UPDATE, DELETE ON el_tests TO solar_panel_user;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'solar_panel_user') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON el_tests TO solar_panel_user;
+  END IF;
+END
+$$;
 

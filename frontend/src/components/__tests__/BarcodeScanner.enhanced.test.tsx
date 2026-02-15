@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import type { RenderResult } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import BarcodeScanner from '../BarcodeScanner';
 import barcodeScanningService from '../../services/barcodeScanningService';
@@ -86,8 +87,8 @@ describe('Enhanced BarcodeScanner', () => {
   const mockAudioFeedbackService = audioFeedbackService as jest.Mocked<typeof audioFeedbackService>;
 
   // Helper to render component and wait for async initialization
-  const renderComponent = async (props = {}) => {
-    let component;
+  const renderComponent = async (props = {}): Promise<RenderResult> => {
+    let component: RenderResult | null = null;
     await act(async () => {
       component = render(
         <BarcodeScanner
@@ -98,15 +99,19 @@ describe('Enhanced BarcodeScanner', () => {
         />
       );
     });
-    // Wait for camera enumeration to complete
+    // Default mode is USB scanner. Wait for it to render.
     await waitFor(() => {
-      expect(screen.queryByText('Camera Selection')).toBeInTheDocument();
+      expect(screen.getByLabelText('Scan with USB Barcode Scanner')).toBeInTheDocument();
     }, { timeout: 3000 });
+    if (!component) {
+      throw new Error('renderComponent failed to create test component');
+    }
     return component;
   };
 
   beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
     
     // Setup default mocks
     mockHtml5Qrcode.getCameras.mockResolvedValue([
@@ -121,18 +126,19 @@ describe('Enhanced BarcodeScanner', () => {
   });
 
   describe('Scan Mode Switching', () => {
-    it('should render camera mode by default', async () => {
+    it('should render USB mode by default', async () => {
       await renderComponent();
 
       await waitFor(() => {
-        expect(screen.getByText('Camera Selection')).toBeInTheDocument();
-        expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'USB Scanner' })).toBeInTheDocument();
       }, { timeout: 3000 });
 
       // Check mode buttons
       const cameraButton = screen.getByText('Camera');
       const manualButton = screen.getByText('Manual');
-      expect(cameraButton).toHaveClass('bg-primary-100');
+      const usbButton = screen.getByRole('button', { name: 'USB Scanner' });
+      expect(usbButton).toHaveClass('bg-primary-100');
+      expect(cameraButton).toHaveClass('bg-gray-100');
       expect(manualButton).toHaveClass('bg-gray-100');
     });
 
@@ -142,7 +148,7 @@ describe('Enhanced BarcodeScanner', () => {
       await renderComponent();
 
       await waitFor(() => {
-        expect(screen.getByText('Camera Selection')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'USB Scanner' })).toBeInTheDocument();
       }, { timeout: 3000 });
 
       const manualButton = screen.getByText('Manual');
@@ -164,7 +170,7 @@ describe('Enhanced BarcodeScanner', () => {
 
       // Wait for initial render
       await waitFor(() => {
-        expect(screen.getByText('Camera Selection')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'USB Scanner' })).toBeInTheDocument();
       }, { timeout: 3000 });
 
       // Switch to manual mode first
@@ -191,6 +197,9 @@ describe('Enhanced BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      // Switch to camera mode to test camera errors
+      await user.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -227,6 +236,9 @@ describe('Enhanced BarcodeScanner', () => {
       
       await renderComponent();
 
+      // Switch to camera mode (retry UI is in camera mode)
+      fireEvent.click(screen.getByText('Camera'));
+
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
       }, { timeout: 3000 });
@@ -242,6 +254,8 @@ describe('Enhanced BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      await user.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -269,6 +283,8 @@ describe('Enhanced BarcodeScanner', () => {
       // The component uses getUserMedia, not html5-qrcode.
       // This is complex to mock correctly, so we'll verify the fallback capability exists.
       await renderComponent();
+
+      fireEvent.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -365,6 +381,11 @@ describe('Enhanced BarcodeScanner', () => {
       // Wait for camera enumeration
       await waitFor(() => {
         expect(mockEnumerateDevices).toHaveBeenCalled();
+      }, { timeout: 3000 });
+
+      // Switch to camera mode to see selection UI
+      fireEvent.click(screen.getByText('Camera'));
+      await waitFor(() => {
         expect(screen.getByLabelText('Select Camera')).toBeInTheDocument();
       }, { timeout: 3000 });
 
@@ -377,6 +398,8 @@ describe('Enhanced BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      await user.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -395,6 +418,8 @@ describe('Enhanced BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      await user.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -422,6 +447,8 @@ describe('Enhanced BarcodeScanner', () => {
       
       await renderComponent();
 
+      await user.click(screen.getByText('Camera'));
+
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
       }, { timeout: 3000 });
@@ -445,6 +472,8 @@ describe('Enhanced BarcodeScanner', () => {
       
       await renderComponent();
 
+      await user.click(screen.getByText('Camera'));
+
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
       });
@@ -452,7 +481,8 @@ describe('Enhanced BarcodeScanner', () => {
       // Mock no camera found error
       const error = new Error('No camera found');
       error.name = 'NotFoundError';
-      mockGetUserMedia.mockRejectedValueOnce(error);
+      // First rejection is for selected deviceId; second is fallback facingMode attempt.
+      mockGetUserMedia.mockRejectedValueOnce(error).mockRejectedValueOnce(error);
 
       const startButton = screen.getByRole('button', { name: /start camera|request camera access/i });
       await user.click(startButton);
@@ -467,6 +497,8 @@ describe('Enhanced BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      await user.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -493,6 +525,8 @@ describe('Enhanced BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      await user.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
@@ -523,6 +557,8 @@ describe('Enhanced BarcodeScanner', () => {
 
       await renderComponent();
 
+      await user.click(screen.getByText('Camera'));
+
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();
       });
@@ -548,6 +584,8 @@ describe('Enhanced BarcodeScanner', () => {
       const user = userEvent.setup();
       
       await renderComponent();
+
+      await user.click(screen.getByText('Camera'));
 
       await waitFor(() => {
         expect(screen.getByText('Ready to Scan')).toBeInTheDocument();

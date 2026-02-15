@@ -25,6 +25,18 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
   const [showPrompt, setShowPrompt] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
+  const DISMISS_KEY = 'pwa_install_prompt_dismissed_until';
+
+  const isDismissed = () => {
+    try {
+      const raw = localStorage.getItem(DISMISS_KEY);
+      if (!raw) return false;
+      const until = new Date(raw);
+      return Number.isFinite(until.getTime()) && until.getTime() > Date.now();
+    } catch {
+      return false;
+    }
+  };
 
   useEffect(() => {
     // Check if PWA is already installed
@@ -43,6 +55,7 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
       
       // Show our custom prompt after a short delay
       setTimeout(() => {
+        if (isDismissed()) return;
         if (!checkIfInstalled()) {
           setShowPrompt(true);
         }
@@ -151,6 +164,11 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
   };
 
   const handleDismiss = () => {
+    // Don't pester operators: dismiss for a week.
+    try {
+      const weekFromNow = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      localStorage.setItem(DISMISS_KEY, weekFromNow.toISOString());
+    } catch {}
     setShowPrompt(false);
     onClose?.();
   };

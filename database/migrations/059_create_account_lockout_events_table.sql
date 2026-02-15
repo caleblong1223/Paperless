@@ -52,22 +52,44 @@ COMMENT ON COLUMN account_lockout_events.reason IS 'Reason for the event (invali
 COMMENT ON COLUMN account_lockout_events.created_at IS 'Timestamp when the event occurred';
 
 -- Add constraint to ensure valid event types
-ALTER TABLE account_lockout_events 
-ADD CONSTRAINT chk_account_lockout_event_type 
-CHECK (event_type IN ('failed_login', 'account_locked', 'account_unlocked', 'password_reset', 'admin_unlock'));
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'account_lockout_events'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_account_lockout_event_type'
+  ) THEN
+    ALTER TABLE account_lockout_events
+    ADD CONSTRAINT chk_account_lockout_event_type
+    CHECK (event_type IN ('failed_login', 'account_locked', 'account_unlocked', 'password_reset', 'admin_unlock'));
+  END IF;
+END
+$$;
 
 -- Add constraint to ensure valid reasons
-ALTER TABLE account_lockout_events 
-ADD CONSTRAINT chk_account_lockout_reason 
-CHECK (reason IN (
-    'invalid_credentials', 
-    'max_attempts_exceeded', 
-    'automatic_expiry', 
-    'admin_unlock', 
-    'password_reset_completed',
-    'account_created',
-    'account_deleted'
-));
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'account_lockout_events'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_account_lockout_reason'
+  ) THEN
+    ALTER TABLE account_lockout_events
+    ADD CONSTRAINT chk_account_lockout_reason
+    CHECK (reason IN (
+        'invalid_credentials',
+        'max_attempts_exceeded',
+        'automatic_expiry',
+        'admin_unlock',
+        'password_reset_completed',
+        'account_created',
+        'account_deleted'
+    ));
+  END IF;
+END
+$$;
 
 -- Create a function to automatically clean up old lockout events
 CREATE OR REPLACE FUNCTION cleanup_old_lockout_events()

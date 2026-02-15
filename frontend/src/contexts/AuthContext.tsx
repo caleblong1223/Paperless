@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useReducer, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useReducer, useEffect, useRef } from 'react';
 import apiClient from '../services/apiClient';
+import { getApiBaseUrl } from '../utils/getApiBaseUrl';
 
 // Types for authentication
 export interface User {
@@ -243,9 +244,10 @@ const authReducer = (state: AuthState, action: AuthAction): AuthState => {
 // Create context
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Resolve API base URL for backend server
-// Use environment variable in production, empty string for development proxy
-const apiBaseUrl: string = import.meta.env.VITE_API_URL || '';
+// Resolve API base URL for backend server.
+// IMPORTANT: When the app is served over HTTPS, we must not use an HTTP API base URL
+// (mixed content). In that case, we fall back to same-origin.
+const apiBaseUrl: string = getApiBaseUrl();
 
 // Provider component
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

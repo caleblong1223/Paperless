@@ -1,6 +1,4 @@
-import React, { useCallback, useMemo, useState, useEffect } from 'react';
-import BarcodeScanner from './BarcodeScanner';
-import BatchBarcodeScanner from './BatchBarcodeScanner';
+import React, { useCallback, useMemo, useState, useEffect, lazy, Suspense } from 'react';
 import { CheckCircleIcon, ExclamationTriangleIcon, ClockIcon, QrCodeIcon } from '@heroicons/react/24/outline';
 import barcodeScanningService, { type PanelData } from '../services/barcodeScanningService';
 import { barcodePerformanceService } from '../services/barcodePerformanceService';
@@ -8,6 +6,10 @@ import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import { LoadingSpinner } from './ui/LoadingSpinner';
 import { useAnalytics } from '../hooks/useAnalytics';
+
+// Lazy-load scanner components (they pull in camera/OCR dependencies).
+const BarcodeScanner = lazy(() => import('./BarcodeScanner'));
+const BatchBarcodeScanner = lazy(() => import('./BatchBarcodeScanner'));
 
 interface BarcodeScanIntegrationProps {
   onPanelResolved: (panel: PanelData) => void;
@@ -183,25 +185,33 @@ export default function BarcodeScanIntegration({ onPanelResolved, onError, allow
       <Card className="p-4">
         {header}
         <div className="mt-4">
-          {mode === 'single' ? (
-            <BarcodeScanner
-              onScanSuccess={handleScanSuccess}
-              onScanError={handleScanError}
-              onManualEntry={handleManualEntry}
-            />
-          ) : (
-            <BatchBarcodeScanner
-              onBatchComplete={(result) => {
-                // Record batch performance and surface quick summary
-                barcodePerformanceService.recordBatchMetrics(result);
-                setHistory(prev => [
-                  { id: `h_${Date.now()}`, barcode: `${result.valid.length} valid, ${result.invalid.length} invalid`, status: result.invalid.length ? 'error' : 'success', timestamp: Date.now() },
-                  ...prev
-                ]);
-              }}
-              onScanError={handleScanError}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="text-sm text-gray-600">
+                Loading scanner…
+              </div>
+            }
+          >
+            {mode === 'single' ? (
+              <BarcodeScanner
+                onScanSuccess={handleScanSuccess}
+                onScanError={handleScanError}
+                onManualEntry={handleManualEntry}
+              />
+            ) : (
+              <BatchBarcodeScanner
+                onBatchComplete={(result) => {
+                  // Record batch performance and surface quick summary
+                  barcodePerformanceService.recordBatchMetrics(result);
+                  setHistory(prev => [
+                    { id: `h_${Date.now()}`, barcode: `${result.valid.length} valid, ${result.invalid.length} invalid`, status: result.invalid.length ? 'error' : 'success', timestamp: Date.now() },
+                    ...prev
+                  ]);
+                }}
+                onScanError={handleScanError}
+              />
+            )}
+          </Suspense>
         </div>
 
         {processing && (

@@ -103,12 +103,23 @@ class ManufacturingOrderService {
         year_code = null,
         notes = null,
         default_template_id = null,
-        status = 'DRAFT'
+        status = 'DRAFT',
+        next_sequence_number = null
       } = moData;
 
       // Validate required fields
       if (!panel_type || !target_quantity || !created_by) {
         throw new MOServiceError('Missing required fields', 'VALIDATION_ERROR');
+      }
+
+      // Calculate next sequence number (auto or manual)
+      let finalNextSequence = next_sequence_number; // Use manual value if provided
+
+      // If no manual value provided, auto-calculate
+      if (finalNextSequence === null || finalNextSequence === undefined) {
+        finalNextSequence = await this._calculateNextSequenceNumber(
+          year_code, frame_type, backsheet_type, panel_type
+        );
       }
 
       const normalizedOrderNumber = await this.normalizeOrderNumber(order_number);
@@ -145,6 +156,7 @@ class ManufacturingOrderService {
           year_code,
           notes,
           status,
+          next_sequence_number: finalNextSequence || 1,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
@@ -156,9 +168,9 @@ class ManufacturingOrderService {
       const query = `
         INSERT INTO manufacturing_orders (
           order_number, panel_type, target_quantity, created_by,
-          customer_id, customer_name, customer_po, frame_type, backsheet_type, 
-          year_code, notes, default_template_id, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+          customer_id, customer_name, customer_po, frame_type, backsheet_type,
+          year_code, notes, default_template_id, status, next_sequence_number
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         RETURNING *
       `;
 
@@ -175,7 +187,8 @@ class ManufacturingOrderService {
         year_code,
         notes,
         default_template_id,
-        status
+        status,
+        finalNextSequence
       ];
       const result = await databaseManager.query(query, values);
 
@@ -800,6 +813,119 @@ class ManufacturingOrderService {
       logger.error('Error generating next barcode', { error: error.message, moId });
       throw new MOServiceError('Failed to generate barcode', 'GENERATION_ERROR', error.message);
     }
+  }
+
+  /**
+   * Calculate the next available sequence number for a barcode configuration
+   * @private
+   */
+  async _calculateNextSequenceNumber(yearCode, frameType, backsheetType, panelType) {
+    try {
+      // Default to 1 if we don't have all required parameters
+      if (!yearCode || !frameType || !backsheetType || !panelType) {
+        return 1;
+      }
+
+      const frameCode = frameType === 'SILVER' ? 'W' : 'B';
+      const backsheetCode = this._getBacksheetCode(backsheetType);
+      const panelCode = this._getPanelCode(panelType);
+
+      if (!backsheetCode || !panelCode) {
+        return 1;
+      }
+
+      // Build the barcode pattern for this configuration
+      const barcodePattern = `CRS${yearCode}${frameCode}${backsheetCode}${panelCode}%`;
+
+      // Find the highest existing sequence number for this pattern
+      const sequenceQuery = `
+        SELECT MAX(sequence_number) as max_sequence
+        FROM mo_barcodes
+        WHERE barcode LIKE $1 AND deleted_at IS NULL
+      `;
+      const sequenceResult = await databaseManager.query(sequenceQuery, [barcodePattern]);
+      const maxSequence = sequenceResult.rows[0]?.max_sequence || 0;
+
+      const nextSequence = maxSequence + 1;
+
+      logger.info('Auto-calculated next sequence number', {
+        barcodePattern,
+        maxExistingSequence: maxSequence,
+        calculatedNextSequence: nextSequence
+      });
+
+      return nextSequence;
+
+    } catch (error) {
+      logger.warn('Failed to calculate next sequence number, using default', {
+        error: error.message,
+        yearCode,
+        frameType,
+        backsheetType,
+        panelType
+      });
+      return 1; // Fallback to 1 if calculation fails
+    }
+  }
+
+  /**
+   * Get backsheet code for barcode generation
+   * @private
+   */
+  _getBacksheetCode(backsheetType) {
+    if (!backsheetType) return null;
+    const codes = {
+      'TRANSPARENT': 'T',
+      'WHITE': 'W',
+      'BLACK': 'B'
+    };
+    return codes[backsheetType] || null;
+  }
+
+  /**
+   * Get panel code for barcode generation
+   * @private
+   */
+  _getPanelCode(panelType) {
+    if (!panelType) return null;
+
+    // Handle 220M6 panel type - uses 72 cells with "M" modifier
+    if (panelType === '220M6' || panelType.includes('220M6') || panelType.endsWith('M6')) {
+      return '72M';
+    }
+
+    // Handle 200W and 200WT panel types - use 36 cells
+    if (panelType === '200W' || panelType === '200WT' ||
+        (panelType.includes('200W') && !panelType.includes('200M6'))) {
+      return '36';
+    }
+
+    // Handle 220W and 220WT panel types - use 40 cells with NO modifier
+    if (panelType === '220W' || panelType === '220WT' ||
+        (panelType.includes('220W') && !panelType.includes('220M6'))) {
+      return '40';
+    }
+
+    // Handle 330W and 330WT panel types - use 60 cells (330W panels have 60 cells)
+    if (panelType === '330W' || panelType === '330WT' ||
+        (panelType.includes('330W') && !panelType.includes('330M6'))) {
+      return '60';
+    }
+
+    // Handle 450W and 450WT panel types - use 144 cells (450W panels have 144 cells)
+    if (panelType === '450W' || panelType === '450WT' ||
+        (panelType.includes('450W') && !panelType.includes('450M6'))) {
+      return '144';
+    }
+
+    const codes = {
+      'TYPE_36': '36',
+      'TYPE_40': '40',
+      'TYPE_60': '60',
+      'TYPE_72': '72',
+      'TYPE_144': '144'
+    };
+    return codes[panelType] || null;
   }
 }
 

@@ -8,7 +8,7 @@ import { WorkflowError } from '../middleware/errorHandler.js';
 // Station-specific criteria definitions
 export const STATION_CRITERIA = {
   STATION_1: {
-    name: 'EL/Assembly',
+    name: 'Assembly & EL',
     criteria: {
       // Common criteria for both lines
       solderJoints: {

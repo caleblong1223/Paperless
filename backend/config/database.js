@@ -3,6 +3,7 @@
 
 import { Pool } from 'pg';
 import { config } from './environment.js';
+import { alertingService } from '../services/alertingService.js';
 
 // Create database connection pool optimized for manufacturing operations
 class DatabaseManager {
@@ -137,8 +138,13 @@ class DatabaseManager {
       
       // In production, trigger alerts for critical database errors
       if (config.environment === 'production') {
-        // TODO: Integrate with alerting system (email, Slack, monitoring service)
-        this.triggerDatabaseAlert('pool_error', err);
+        alertingService.alertDatabaseFailure(err, {
+          poolStats: {
+            totalConnections: this.pool.totalCount,
+            idleConnections: this.pool.idleCount,
+            waitingConnections: this.pool.waitingCount
+          }
+        });
       }
     });
 
@@ -319,31 +325,6 @@ class DatabaseManager {
     return this.pool;
   }
 
-  // Trigger database alerts for production monitoring
-  triggerDatabaseAlert(alertType, error) {
-    const alertData = {
-      type: alertType,
-      timestamp: new Date().toISOString(),
-      error: error.message,
-      code: error.code,
-      poolStats: {
-        totalConnections: this.pool?.totalCount || 0,
-        idleConnections: this.pool?.idleCount || 0,
-        waitingConnections: this.pool?.waitingCount || 0
-      },
-      environment: config.environment
-    };
-
-    // Log the alert
-    console.error('🚨 DATABASE ALERT:', alertData);
-    
-    // TODO: Implement actual alerting integration
-    // Examples:
-    // - Send email notification
-    // - Post to Slack channel
-    // - Send to monitoring service (DataDog, New Relic, etc.)
-    // - Trigger PagerDuty incident
-  }
 
   // Get detailed pool statistics for monitoring
   getPoolStatistics() {

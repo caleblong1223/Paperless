@@ -1,28 +1,67 @@
 /**
  * PM2 Ecosystem Configuration
  * Solar Panel Production Tracking System
- * 
+ *
+ * Features:
+ * - Intelligent instance sizing based on CPU cores and DB limits
+ * - Production-optimized environment variables
+ * - Email alerting for monitoring
+ *
  * Usage:
  *   pm2 start ecosystem.config.cjs
  *   pm2 save
  *   pm2 startup systemd
- * 
- * Note: This file uses .cjs extension because the project uses ES modules
- * (package.json has "type": "module"), so CommonJS files need .cjs extension
  */
+
+const os = require('os');
+const path = require('path');
+
+// Intelligent instance calculation
+// Formula: min(cpuCores, floor(dbMaxConnections / dbPoolMax))
+function calculateOptimalInstances() {
+  const cpuCores = os.cpus().length;
+  const dbMaxConnections = parseInt(process.env.DB_MAX_CONNECTIONS) || 100;
+  const dbPoolMax = parseInt(process.env.DB_POOL_MAX) || 10;
+
+  // Reserve some connections for maintenance and other processes
+  const availableDbConnections = Math.floor(dbMaxConnections * 0.8); // 80% of max
+  const dbLimitedInstances = Math.floor(availableDbConnections / dbPoolMax);
+
+  const optimalInstances = Math.min(cpuCores, dbLimitedInstances);
+
+  // Ensure at least 1 instance, maximum reasonable limit
+  return Math.max(1, Math.min(optimalInstances, 8));
+}
+
+const optimalInstances = calculateOptimalInstances();
+
+console.log(`🚀 Starting ${optimalInstances} PM2 instances (${os.cpus().length} CPU cores, DB pool max: ${process.env.DB_POOL_MAX || 10})`);
 
 module.exports = {
   apps: [
     {
       name: 'solar-panel-backend',
       script: './backend/server.js',
-      instances: 1, // Use 2 instances for load balancing (adjust based on CPU cores)
-      exec_mode: 'cluster',
+      instances: optimalInstances,
+      exec_mode: optimalInstances > 1 ? 'cluster' : 'fork',
       
       // Environment variables
       env: {
         NODE_ENV: 'production',
-        PORT: 3000
+        PORT: 3000,
+        DB_POOL_MIN: 2,
+        DB_POOL_MAX: 10,
+        DB_MAX_CONNECTIONS: 100,
+        TZ: 'America/New_York',
+
+        // Email Alerting Configuration
+        SMTP_HOST: 'smtp.gmail.com',
+        SMTP_PORT: '587',
+        SMTP_SECURE: 'false',
+        SMTP_USER: 'caleblong1223@gmail.com',
+        SMTP_PASS: 'wipg rxnc secw sndt',
+        ALERT_FROM_EMAIL: 'alerts@solar-manufacturing.com',
+        ALERT_TO_EMAIL: 'caleblong1223@gmail.com'
       },
       
       // Logging

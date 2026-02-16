@@ -1,7 +1,7 @@
 // Enhanced session management service with Redis integration
 // Manufacturing-optimized session handling with high availability
 
-import { getRedisClient, REDIS_KEYS, generateRedisKey } from '../config/redis.js';
+import { sessionCache, permissionCache } from './cacheService.js';
 import { manufacturingLogger } from '../middleware/logger.js';
 import { 
   generateTokenPair, 
@@ -16,10 +16,24 @@ import { User } from '../models/index.js';
  */
 class SessionManager {
   constructor() {
-    this.redis = getRedisClient();
     this.sessionTTL = 24 * 60 * 60; // 24 hours in seconds
     this.permissionCacheTTL = 15 * 60; // 15 minutes in seconds
     this.blacklistTTL = 7 * 24 * 60 * 60; // 7 days in seconds
+  }
+
+  /**
+   * Initialize cache services
+   */
+  async initialize() {
+    await sessionCache.initialize();
+    await permissionCache.initialize();
+  }
+
+  /**
+   * Check if cache is available for operations
+   */
+  isCacheAvailable() {
+    return sessionCache.isAvailable();
   }
 
   /**
@@ -46,14 +60,11 @@ class SessionManager {
         isActive: true
       };
 
-      // Store session in Redis
-      const sessionKey = generateRedisKey(REDIS_KEYS.SESSION, sessionId);
-      await this.redis.setex(sessionKey, this.sessionTTL, JSON.stringify(sessionData));
-
-      // Store user's active sessions
-      const userSessionsKey = generateRedisKey(REDIS_KEYS.SESSION, `user:${user.id}:active`);
-      await this.redis.sadd(userSessionsKey, sessionId);
-      await this.redis.expire(userSessionsKey, this.sessionTTL);
+      // Store session in cache if available
+      if (this.isCacheAvailable()) {
+        await sessionCache.set(`session:${sessionId}`, sessionData, this.sessionTTL);
+        await sessionCache.set(`user:${user.id}:sessions`, [sessionId], this.sessionTTL);
+      }
 
       // Cache user permissions
       await this.cacheUserPermissions(user.id, sessionData.permissions);
@@ -63,6 +74,7 @@ class SessionManager {
         userId: user.id,
         username: user.username,
         stationId,
+        cacheAvailable: this.isCacheAvailable(),
         category: 'session'
       });
 
@@ -87,8 +99,12 @@ class SessionManager {
    */
   async validateSession(sessionId, token) {
     try {
-      const sessionKey = generateRedisKey(REDIS_KEYS.SESSION, sessionId);
-      const sessionData = await this.redis.get(sessionKey);
+      // If cache is not available, sessions cannot be validated
+      if (!this.isCacheAvailable()) {
+        return { valid: false, reason: 'cache_unavailable' };
+      }
+
+      const sessionData = await sessionCache.get(`session:${sessionId}`);
 
       if (!sessionData) {
         return { valid: false, reason: 'session_not_found' };

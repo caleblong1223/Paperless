@@ -85,6 +85,8 @@ export default defineConfig(({ mode }) => {
         ],
       },
       workbox: {
+        // Versioned cache for stable, predictable caching
+        cacheId: 'solar-panel-tracker-v1.0.0',
         // App-shell fallback for routes when offline.
         navigateFallback: '/index.html',
         navigateFallbackAllowlist: [
@@ -105,6 +107,16 @@ export default defineConfig(({ mode }) => {
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
+        // Stable cache keys prevent cache busting on every deployment
+        // Use content-based hashing for predictable cache invalidation
+        cacheKeyWillBeUsed: async ({ request, mode }) => {
+          // For navigation requests, use stable cache key
+          if (mode === 'navigate') {
+            return `${request.url}-nav-v1.0.0`;
+          }
+          // For other requests, use content-based cache key when possible
+          return request;
+        },
         // Keep runtime caching conservative to avoid stale API data issues.
         runtimeCaching: [
           {
@@ -124,7 +136,7 @@ export default defineConfig(({ mode }) => {
             },
             handler: 'StaleWhileRevalidate',
             options: {
-              cacheName: 'app-icons',
+              cacheName: 'app-icons-v1.0.0',
               expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 }, // 1 day
             },
           },
@@ -132,12 +144,12 @@ export default defineConfig(({ mode }) => {
             urlPattern: ({ request }) => request.destination === 'image',
             handler: 'CacheFirst',
             options: {
-              cacheName: 'images',
+              cacheName: 'images-v1.0.0',
               expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 },
             },
           },
         ],
-        additionalManifestEntries: [{ url: '/offline.html', revision: null }],
+        additionalManifestEntries: [{ url: '/offline.html', revision: 'v1.0.0' }],
       },
       devOptions: {
         enabled: false,

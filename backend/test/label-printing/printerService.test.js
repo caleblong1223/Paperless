@@ -52,15 +52,20 @@ describe('PrinterService persistence', () => {
     databaseManager.isConnected = true;
     ({ PrinterService: PrinterServiceClass } = await import('../../services/printerService.js'));
     service = new PrinterServiceClass();
+    // Ensure the service uses our mocked database manager
+    service.db = databaseManager;
     service.processPrintQueue = jest.fn(); // prevent auto-processing during tests
     // Replace networking behaviour with deterministic mocks
     service.checkPrinterConnectivity = jest.fn().mockResolvedValue(true);
     service.sendToPrinter = jest.fn().mockResolvedValue(undefined);
+    service.recordJobEvent = jest.fn().mockResolvedValue(undefined);
   });
 
   test('initialize hydrates pending jobs and marks interrupted jobs failed', async () => {
     const createdAt = isoNow();
     databaseManager.query
+      // load all printers
+      .mockResolvedValueOnce({ rows: [] })
       // printing jobs to mark failed
       .mockResolvedValueOnce({
         rows: [{ job_id: 'job_printing' }]
@@ -93,7 +98,7 @@ describe('PrinterService persistence', () => {
 
     await service.initialize();
 
-    expect(databaseManager.query).toHaveBeenCalledTimes(4);
+    expect(databaseManager.query).toHaveBeenCalledTimes(5);
     expect(service.printQueue).toHaveLength(1);
     expect(service.printQueue[0]).toMatchObject({
       id: 'job_pending',

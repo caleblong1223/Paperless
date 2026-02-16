@@ -17,8 +17,24 @@ console.log('✅ Config imported');
 
 console.log('Step 3: Validating environment...');
 try {
-  validateEnvironment();
+  const { envValidationService } = await import('./services/envValidationService.js');
+  const validationResults = envValidationService.validateRuntimeSecrets();
+
+  if (!envValidationService.isValidForProduction()) {
+    console.log('❌ Environment validation failed:');
+    validationResults.errors.forEach(error => {
+      console.log(`  - ${error.category}: ${error.message}`);
+    });
+    process.exit(1);
+  }
+
   console.log('✅ Environment validated');
+  if (validationResults.warnings.length > 0) {
+    console.log(`⚠️  ${validationResults.warnings.length} environment warnings:`);
+    validationResults.warnings.forEach(warning => {
+      console.log(`  - ${warning.category}: ${warning.message}`);
+    });
+  }
 } catch (error) {
   console.log('❌ Environment validation failed:', error.message);
   process.exit(1);
@@ -98,6 +114,11 @@ console.log('✅ Offline operations service initialized');
 import syncEngineService from './services/syncEngineService.js';
 await syncEngineService.initialize();
 console.log('✅ Sync engine service initialized');
+
+// Initialize user error monitoring service
+import userErrorMonitoringService from './services/userErrorMonitoringService.js';
+await userErrorMonitoringService.initialize();
+console.log('✅ User error monitoring service initialized');
 
 // Initialize Station 3 service (Task 8.5)
 import station3Service from './services/station3Service.js';
@@ -206,14 +227,37 @@ app.use(responseMiddleware.addManufacturingMetadata);
 console.log('✅ Response standardization middleware added');
 
 console.log('Step 8: Importing routes...');
-const mainRoutes = await import('./routes/index.js');
-const healthRoutes = await import('./routes/health.js');
+let mainRoutes, healthRoutes;
+
+try {
+  console.log('📂 Importing main routes from ./routes/index.js...');
+  mainRoutes = await import('./routes/index.js');
+  console.log('✅ Main routes imported successfully');
+
+  healthRoutes = await import('./routes/health.js');
+  console.log('✅ Health routes imported successfully');
+} catch (error) {
+  console.error('❌ Failed to import routes:', error.message);
+  console.error('Stack:', error.stack);
+  process.exit(1);
+}
 
 // Add health check routes first
 app.use('/', healthRoutes.default);
 
 // Add main API routes
+console.log('🔗 Mounting main routes...');
+console.log('Main routes type:', typeof mainRoutes.default);
 app.use('/', mainRoutes.default);
+console.log('✅ Main routes mounted');
+
+// TEMP: Add simple test route to verify routing works
+app.post('/test-error-report', (req, res) => {
+  console.log('🎯 Test error route hit:', req.body);
+  res.json({ success: true, message: 'Test route works', data: req.body });
+});
+console.log('✅ Test error route added at /test-error-report');
+
 console.log('✅ Routes and health checks added');
 
 // Catch-all route for direct panel ID requests (must be after all other routes)

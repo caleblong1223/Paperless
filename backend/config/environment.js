@@ -76,6 +76,33 @@ const baseConfig = {
     allowedHeaders: ['Content-Type', 'Authorization', 'x-station-id', 'x-line-number', 'X-Session-ID']
   },
 
+  // Alerting configuration for production monitoring
+  alerting: {
+    slack: {
+      webhookUrl: process.env.SLACK_WEBHOOK_URL
+    },
+    pagerduty: {
+      apiKey: process.env.PAGERDUTY_API_KEY,
+      routingKey: process.env.PAGERDUTY_ROUTING_KEY
+    },
+    datadog: {
+      apiKey: process.env.DATADOG_API_KEY
+    },
+    email: {
+      smtp: {
+        host: process.env.SMTP_HOST,
+        port: parseInt(process.env.SMTP_PORT) || 587,
+        secure: process.env.SMTP_SECURE === 'true',
+        auth: {
+          user: process.env.SMTP_USER,
+          pass: process.env.SMTP_PASS
+        }
+      },
+      from: process.env.ALERT_FROM_EMAIL || 'alerts@solar-manufacturing.com',
+      to: process.env.ALERT_TO_EMAIL?.split(',') || []
+    }
+  },
+
   // Logging configuration
   logging: {
     level: process.env.LOG_LEVEL || 'info',

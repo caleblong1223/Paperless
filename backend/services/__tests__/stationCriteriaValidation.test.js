@@ -327,7 +327,7 @@ describe('StationCriteriaValidationEngine', () => {
 
       expect(config.stationId).toBe('STATION_1');
       expect(config.line).toBe('LINE_1');
-      expect(config.stationName).toBe('EL/Assembly');
+      expect(config.stationName).toBe('Assembly & EL');
       expect(config.commonCriteria).toBeDefined();
       expect(config.lineSpecificCriteria).toBeDefined();
       expect(config.lineSpecificCriteria.mirrorExamination).toBeDefined();
@@ -350,7 +350,7 @@ describe('StationCriteriaValidationEngine', () => {
       expect(configs).toHaveProperty('STATION_3');
       expect(configs).toHaveProperty('STATION_4');
       
-      expect(configs.STATION_1.stationName).toBe('EL/Assembly');
+      expect(configs.STATION_1.stationName).toBe('Assembly & EL');
       expect(configs.STATION_2.stationName).toBe('Framing');
       expect(configs.STATION_3.stationName).toBe('Jbox');
       expect(configs.STATION_4.stationName).toBe('Simulation/Testing');

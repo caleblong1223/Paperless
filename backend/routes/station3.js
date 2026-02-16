@@ -19,11 +19,15 @@ const router = express.Router();
  */
 router.get('/', asyncHandler(async (req, res) => {
   try {
+    const lineNumber = req.query.line === '2' ? 2 : 1;
+    const lineId = lineNumber === 2 ? 'LINE_2' : 'LINE_1';
+    const criteriaConfig = stationCriteriaValidationEngine.getStationCriteriaConfig('STATION_3', lineId);
+
     const stationConfig = {
       id: 3,
       name: 'Station 3 - Junction Box',
       type: 'JUNCTION_BOX',
-      lineNumber: req.query.line === '2' ? 2 : 1,
+      lineNumber,
       status: 'active',
       workflowSteps: [
         {
@@ -75,7 +79,7 @@ router.get('/', asyncHandler(async (req, res) => {
           status: 'pending'
         }
       ],
-      criteria: stationCriteriaValidationEngine.getCriteria('STATION_3'),
+      criteria: criteriaConfig.allCriteria,
       capabilities: {
         offlineMode: true,
         syncEnabled: true,

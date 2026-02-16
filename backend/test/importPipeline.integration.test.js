@@ -8,6 +8,25 @@ import { UPLOAD_CONFIG } from '../middleware/fileUpload.js';
 import dataImportService, { DataImportError } from '../services/dataImportService.js';
 import { performanceCache } from '../utils/performanceCache.js';
 
+// Mock elImportService to avoid ESM import.meta issues
+jest.mock('../services/elImportService.js', () => ({
+  __esModule: true,
+  default: {
+    importELData: jest.fn(),
+    getImportStatus: jest.fn(),
+    cancelImport: jest.fn(),
+    getImportHistory: jest.fn()
+  },
+  ELImportError: class ELImportError extends Error {
+    constructor(message, code, context = {}) {
+      super(message);
+      this.name = 'ELImportError';
+      this.code = code;
+      this.context = context;
+    }
+  }
+}));
+
 const fixturesDir = path.join(process.cwd(), 'backend/test/fixtures');
 const validCsvPath = path.join(fixturesDir, 'import-valid.csv');
 const invalidCsvPath = path.join(fixturesDir, 'import-invalid.csv');

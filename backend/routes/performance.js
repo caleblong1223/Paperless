@@ -137,7 +137,7 @@ router.get('/alerts', asyncHandler(async (req, res) => {
   const { severity } = req.query;
 
   try {
-    let alerts = performanceMonitoringService.getActiveAlerts();
+    let alerts = await performanceMonitoringService.getActiveAlerts();
     
     // Filter by severity if specified
     if (severity && ['warning', 'critical'].includes(severity)) {

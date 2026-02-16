@@ -81,6 +81,15 @@ const { zplGeneratorService: mockZplGeneratorService } = jest.requireMock('../..
 
 // Mock the logger
 jest.mock('../../middleware/logger.js', () => ({
+  ManufacturingLogger: class ManufacturingLogger {
+    constructor(name = 'manufacturing') {
+      this.name = name;
+    }
+    debug() {}
+    info() {}
+    error() {}
+    warn() {}
+  },
   manufacturingLogger: {
     debug: jest.fn(),
     info: jest.fn(),

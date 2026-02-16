@@ -186,6 +186,7 @@ const manufacturingOrderRoutes = await import('./manufacturing-orders.js');
 const inspectionRoutes = await import('./inspections.js');
 const palletRoutes = await import('./pallets.js');
 const performanceRoutes = await import('./performance.js');
+const metricsRoutes = await import('./metrics.js');
 const errorHandlingRoutes = await import('./errorHandling.js');
 const securityEventsRoutes = await import('./securityEvents.js');
 const complianceRoutes = await import('./compliance.js');
@@ -250,7 +251,8 @@ router.get('/api/v1', (req, res) => {
       import: '/api/v1/import',
       performance: '/api/v1/performance',
       performanceMonitoring: '/api/v1/performance-monitoring',
-      performanceWebSocket: '/api/v1/performance-monitoring/ws'
+      performanceWebSocket: '/api/v1/performance-monitoring/ws',
+      userErrors: '/api/v1/user-errors'
     },
     documentation: 'Each endpoint provides detailed documentation in 501 responses until implemented',
     features: {
@@ -266,6 +268,9 @@ router.get('/api/v1', (req, res) => {
 // Mount route modules
 router.use('/api/v1/auth', authRoutes);
 router.use('/api/v1/barcode', barcodeRoutes);
+// Mount Station 3 routes before generic `/stations` routes so `/stations/3/*`
+// is not swallowed by dynamic station routes like `/:id`.
+router.use('/api/v1/stations/3', station3Routes.default);
 router.use('/api/v1/stations', stationsRoutes);
 router.use('/api/v1/panels', panelsRoutes);
 router.use('/api/v1/manufacturing-orders', manufacturingOrderRoutes.default);
@@ -275,6 +280,7 @@ router.use('/api/v1/label-printing', labelPrintingRoutes);
 router.use('/api/v1/label-rules', labelRulesRoutes);
 router.use('/api/v1/customers', customersRoutes);
 router.use('/api/v1/performance', performanceRoutes.default);
+router.use('/api/v1/metrics', metricsRoutes.default);
 router.use('/api/v1/security-events', securityEventsRoutes.default);
 router.use('/api/v1/compliance', complianceRoutes.default);
 router.use('/api/v1/security', securityKeysRoutes.default);
@@ -290,7 +296,6 @@ router.use('/api/v1/station-performance', stationPerformanceRoutes.default);
 // Task 8 route mounting
 router.use('/api/v1/offline', offlineRoutes.default);
 router.use('/api/v1/sync', syncRoutes.default);
-router.use('/api/v1/stations/3', station3Routes.default);
 // Station 4 routes are handled by the main stations router at /api/v1/stations
 router.use('/api/v1/usb-export', usbExportRoutes.default);
 router.use('/api/v1/exports', exportsRoutes.default);
@@ -307,6 +312,13 @@ router.use('/api/v1/el', elRoutes.default);
 // Task 9.13 route mounting
 router.use('/api/v1/performance-monitoring', performanceMonitoringRoutes.default);
 router.use('/api/v1/performance-monitoring', performanceWebSocketRoutes.default);
+
+// User error reporting routes (test with unique path)
+const userErrorReportingRoutes = await import('./errors.js');
+router.use('/api/v1/user-errors', userErrorReportingRoutes.default);
+router.use('/debug-user-errors', userErrorReportingRoutes.default);
+console.log('✅ User error reporting routes mounted at /debug-user-errors');
+console.log('Routes object:', typeof userErrorReportingRoutes.default);
 
 // Mount API documentation routes
 router.use('/api/v1', apiRoutes);

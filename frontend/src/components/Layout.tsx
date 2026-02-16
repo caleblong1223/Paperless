@@ -215,15 +215,9 @@ export default function Layout({ children }: LayoutProps) {
               
               <div className="flex items-center space-x-3 min-w-0">
                 <img
-                  src="/crossroads-solar-logo.webp"
+                  src="/icon-source.png"
                   alt="Crossroads Solar Logo"
-                  className="h-8 w-8 flex-shrink-0 object-contain"
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    if (!img.src.includes('/crossroads-solar-logo-64.png')) {
-                      img.src = '/crossroads-solar-logo-64.png';
-                    }
-                  }}
+                  className="h-9 w-auto flex-shrink-0 object-contain"
                 />
                 <div className="min-w-0">
                   <h1 className="text-sm sm:text-base md:text-lg lg:text-xl font-semibold text-gray-900 truncate">
@@ -364,15 +358,9 @@ export default function Layout({ children }: LayoutProps) {
                 <div className="sidebar-header">
                   <div className="flex items-center space-x-3 mb-4">
                     <img
-                      src="/crossroads-solar-logo.webp"
+                      src="/icon-source.png"
                       alt="Crossroads Solar Logo"
-                      className="h-8 w-8 object-contain"
-                      onError={(e) => {
-                        const img = e.currentTarget;
-                        if (!img.src.includes('/crossroads-solar-logo-64.png')) {
-                          img.src = '/crossroads-solar-logo-64.png';
-                        }
-                      }}
+                      className="h-9 w-auto object-contain"
                     />
                     <h2 className="text-lg font-semibold text-gray-900">Crossroads Solar</h2>
                   </div>

@@ -28,7 +28,6 @@ export default defineConfig(({ mode }) => {
       injectRegister: null,
       registerType: 'autoUpdate',
       includeAssets: [
-        'crossroads-solar-logo.svg',
         'pwa-32x32.png',
         'pwa-64x64.png',
         'pwa-192x192.png',

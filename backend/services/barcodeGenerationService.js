@@ -324,7 +324,7 @@ class BarcodeGenerationService {
     try {
       // Validate barcode format
       if (!this._validateBarcodeFormat(barcodeString)) {
-        throw new ValidationError('Invalid barcode format. Expected: CRSYYFBPP####', {
+        throw new ValidationError('Invalid barcode format. Expected: CRSYYFBPP[M]#### (YY=year, PP=panel type 36/40/60/72/144, [M]=optional modifier, ####=4-6 alphanumeric sequence)', {
           field: 'barcode',
           value: barcodeString
         });

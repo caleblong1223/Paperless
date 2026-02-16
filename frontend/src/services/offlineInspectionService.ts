@@ -184,7 +184,7 @@ class OfflineInspectionService {
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || `Server error: ${response.status}`);
+      throw new Error(errorData.error || errorData.message || `Server error: ${response.status}`);
     }
 
     return { success: true };
@@ -200,6 +200,11 @@ class OfflineInspectionService {
     }
 
     const queue = this.getQueue();
+    const recovered = this.recoverLegacyStation3LineSelectionFailures(queue);
+    if (recovered > 0) {
+      this.saveQueue(queue);
+      console.log(`[OfflineInspection] Recovered ${recovered} legacy Station 3 queue item(s) for retry`);
+    }
     const pendingInspections = queue.filter(i => i.syncStatus === 'pending' || i.syncStatus === 'failed');
 
     if (pendingInspections.length === 0) {
@@ -263,6 +268,36 @@ class OfflineInspectionService {
     this.notifyListeners();
 
     return { synced, failed, pending: queue.filter(i => i.syncStatus === 'pending').length };
+  }
+
+  /**
+   * Recover legacy Station 3 failed queue items that were missing line selection.
+   * These can be safely retried after backend fallback handling was added.
+   */
+  private recoverLegacyStation3LineSelectionFailures(queue: QueuedInspection[]): number {
+    let recovered = 0;
+
+    for (const inspection of queue) {
+      if (inspection.stationId !== 3) {
+        continue;
+      }
+
+      const missingLine = !inspection.line;
+      const wasLineSelectionFailure =
+        typeof inspection.errorMessage === 'string' &&
+        inspection.errorMessage.includes('LINE_SELECTION_REQUIRED');
+      const reachedMaxRetries = inspection.retryCount >= this.MAX_RETRIES;
+
+      if (inspection.syncStatus === 'failed' && reachedMaxRetries && (missingLine || wasLineSelectionFailure)) {
+        inspection.syncStatus = 'pending';
+        inspection.retryCount = 0;
+        inspection.errorMessage = undefined;
+        inspection.lastAttempt = undefined;
+        recovered++;
+      }
+    }
+
+    return recovered;
   }
 
   /**
@@ -387,4 +422,3 @@ class OfflineInspectionService {
 
 // Export singleton instance
 export const offlineInspectionService = new OfflineInspectionService();
-

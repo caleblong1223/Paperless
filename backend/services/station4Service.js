@@ -10,6 +10,7 @@ import equipmentService from './equipmentService.js';
 import performanceMonitoringService from './performanceMonitoringService.js';
 import { ManufacturingError } from '../utils/errorHandling.js';
 import { PANEL_SPECIFICATION_CONFIG } from '../utils/panelSpecificationOverride.js';
+import { normalizePanelTypeToFamily, getSpecKeyForPanelType } from '../utils/panelTypeRules.js';
 
 const unwrapRows = (response) => {
   if (Array.isArray(response)) {
@@ -923,17 +924,21 @@ class Station4Service {
   validatePerformanceAgainstPanelType(data) {
     const { wattage, panel_type } = data;
 
-    const wattageRange = PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[panel_type];
+    const panelFamily = normalizePanelTypeToFamily(panel_type);
+    const specKey = getSpecKeyForPanelType(panel_type);
+    const wattageRange = specKey
+      ? PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[specKey]
+      : null;
 
     if (!wattageRange) {
       throw new ManufacturingError(
-        `Invalid panel type: ${panel_type}. Valid types: ${Object.keys(PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES).join(', ')}`
+        `Invalid panel type: ${panel_type}. Expected one of: 200W, 220W, 220M6, 330W, 450W`
       );
     }
 
     if (wattage < wattageRange.min || wattage > wattageRange.max) {
       throw new ManufacturingError(
-        `Wattage ${wattage}W is outside acceptable range (${wattageRange.min}-${wattageRange.max}W) for ${panel_type} panel. Please verify the measurement.`
+        `Wattage ${wattage}W is outside acceptable range (${wattageRange.min}-${wattageRange.max}W) for ${panelFamily || panel_type} panel. Please verify the measurement.`
       );
     }
   }

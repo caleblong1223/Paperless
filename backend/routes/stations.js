@@ -13,6 +13,8 @@ import stationCriteriaValidationEngine from '../services/stationCriteriaValidati
 import { panelService } from '../services/panelService.js';
 import simplePanelService from '../services/simplePanelService.js';
 import db from '../config/database.js';
+import { PANEL_SPECIFICATION_CONFIG } from '../utils/panelSpecificationOverride.js';
+import { normalizePanelTypeToFamily, getSpecKeyForFamily } from '../utils/panelTypeRules.js';
 // import { stationController } from '../controllers/index.js'; // Will be implemented in Task 6-9
 
 const router = express.Router();
@@ -1648,7 +1650,7 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
 
       // Verify panel exists and has correct status before creating inspection
   const panelCheck = await db.query(
-        'SELECT id, status FROM panels WHERE id = $1',
+        'SELECT id, status, current_station_id, panel_type FROM panels WHERE id = $1',
     [panelId]
   );
       
@@ -1818,6 +1820,53 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           } else {
           wattagePmax = null;
         }
+        }
+      }
+
+      // Enforce Station 4 panel wattage specification on PASS (authoritative server-side check).
+      if ((numericId === 4 || stationType === 'PERFORMANCE_FINAL') && overallResult === true) {
+        if (wattagePmax == null || Number.isNaN(wattagePmax)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Panel wattage is required for Station 4 pass inspections',
+            code: 'WATTAGE_REQUIRED'
+          });
+        }
+
+        const panelFamily = normalizePanelTypeToFamily(panelStatusRow.panel_type);
+        const specKey = getSpecKeyForFamily(panelFamily);
+        const wattageRange = specKey ? PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[specKey] : null;
+
+        if (!wattageRange) {
+          logger.warn('No wattage specification configured for panel type at Station 4', {
+            panelId,
+            panelType: panelStatusRow.panel_type,
+            normalizedPanelType: panelFamily
+          });
+          return res.status(400).json({
+            success: false,
+            error: `No wattage specification configured for panel type ${panelStatusRow.panel_type}. Please contact a supervisor.`,
+            code: 'PANEL_SPEC_NOT_FOUND',
+            details: {
+              panelType: panelStatusRow.panel_type,
+              normalizedPanelType: panelFamily
+            }
+          });
+        }
+
+        if (wattagePmax < wattageRange.min || wattagePmax > wattageRange.max) {
+          return res.status(422).json({
+            success: false,
+            error: `This is outside the panel spec wattage. Measured ${wattagePmax}W, expected ${wattageRange.min}-${wattageRange.max}W for ${panelFamily}.`,
+            code: 'WATTAGE_OUT_OF_SPEC',
+            details: {
+              panelType: panelStatusRow.panel_type,
+              normalizedPanelType: panelFamily,
+              measuredWattage: wattagePmax,
+              minWattage: wattageRange.min,
+              maxWattage: wattageRange.max
+            }
+          });
         }
       }
 
@@ -3874,7 +3923,7 @@ router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
   
   try {
     // Get panel ID from barcode
-    const panelResult = await db.query('SELECT id FROM panels WHERE barcode = $1', [barcode]);
+    const panelResult = await db.query('SELECT id, panel_type FROM panels WHERE barcode = $1', [barcode]);
     if (panelResult.rows.length === 0) {
       logger.warn('Panel not found for history', { barcode });
       return res.status(404).json({
@@ -3884,6 +3933,7 @@ router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
       });
     }
     const panelId = panelResult.rows[0].id;
+    const panelType = panelResult.rows[0].panel_type;
     logger.debug('Panel found', { panelId, barcode });
 
     // Query for relevant history: failures, repairs, comments, and inspection notes
@@ -4024,6 +4074,56 @@ router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
         error: error.message
       });
       // Don't fail the whole request if sun sim lookup fails
+    }
+
+    // Fallback: if no sun simulator data exists yet, use latest Station 4 inspection wattage as placeholder.
+    if (!sunSimulatorSummary) {
+      try {
+        const inspectionFallbackQuery = `
+          SELECT i.wattage_pmax, i.inspection_completed_at
+          FROM inspections i
+          JOIN stations s ON i.station_id = s.id
+          WHERE i.panel_id = $1
+            AND s.station_number = 4
+            AND i.wattage_pmax IS NOT NULL
+          ORDER BY i.inspection_completed_at DESC NULLS LAST, i.id DESC
+          LIMIT 1
+        `;
+        const inspectionFallbackResult = await db.query(inspectionFallbackQuery, [panelId]);
+
+        if (inspectionFallbackResult.rows.length > 0) {
+          const fallbackWattage = Number(inspectionFallbackResult.rows[0].wattage_pmax);
+          const fallbackTestDate = inspectionFallbackResult.rows[0].inspection_completed_at;
+          const panelFamily = normalizePanelTypeToFamily(panelType);
+          const specKey = getSpecKeyForFamily(panelFamily);
+          const wattageRange = specKey ? PANEL_SPECIFICATION_CONFIG.WATTAGE_RANGES[specKey] : null;
+          const withinSpec = wattageRange
+            ? fallbackWattage >= wattageRange.min && fallbackWattage <= wattageRange.max
+            : true;
+
+          if (Number.isFinite(fallbackWattage)) {
+            sunSimulatorSummary = {
+              pmSelected: fallbackWattage,
+              testDate: fallbackTestDate,
+              source: 'Station 4 Inspection (Placeholder)',
+              withinSpec
+            };
+
+            logger.info('Using Station 4 inspection wattage as sun simulator placeholder', {
+              barcode,
+              panelId,
+              panelType,
+              fallbackWattage
+            });
+          }
+        }
+      } catch (error) {
+        logger.warn('Failed to get Station 4 wattage fallback for panel history', {
+          barcode,
+          panelId,
+          error: error.message
+        });
+      }
     }
 
     // Check if EL history exists

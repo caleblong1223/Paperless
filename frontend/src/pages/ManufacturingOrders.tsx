@@ -24,6 +24,7 @@ import Modal from '../components/ui/Modal'
 import LoadingSpinner from '../components/ui/LoadingSpinner'
 import MOBarcodeManagement from '../components/barcode/MOBarcodeManagement'
 import { PANEL_TYPE_OPTIONS, getInternalValue, getDisplayValue } from '../utils/panelTypeMapping'
+import { mapPanelTypeToEnum as mapPanelTypeToCanonicalEnum } from '../utils/panelTypeRules'
 
 // Interfaces
 interface ManufacturingOrder {
@@ -941,17 +942,7 @@ function CreateOrderModal({ isOpen, onClose, onOrderCreated, customers }: Create
   const mapPanelTypeToEnum = (moPanelType: string): string | null => {
     // Convert display value to internal if needed
     const internalType = getInternalValue(moPanelType);
-    
-    // Database uses: TYPE_36, TYPE_40, TYPE_60, TYPE_72, TYPE_144
-    const mapping: Record<string, string> = {
-      '200WT': 'TYPE_36',
-      '220WT': 'TYPE_40',
-      '220M6': 'TYPE_40',
-      '330WT': 'TYPE_60',
-      '450WT': 'TYPE_72',
-      '450BT': 'TYPE_72'
-    };
-    return mapping[internalType] || null;
+    return mapPanelTypeToCanonicalEnum(internalType);
   };
   
   // Load templates when panel type changes

@@ -5,6 +5,7 @@
 
 import express from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
+import db from '../config/database.js';
 import stationCriteriaValidationEngine from '../services/stationCriteriaValidation.js';
 import offlineOperationsService from '../services/offlineOperationsService.js';
 import syncEngineService from '../services/syncEngineService.js';
@@ -29,6 +30,9 @@ router.get('/', asyncHandler(async (req, res) => {
       type: 'JUNCTION_BOX',
       lineNumber,
       status: 'active',
+      // Keep shape aligned with generic /api/v1/stations/:id responses
+      // consumed by StationWorkflow.
+      isActive: true,
       workflowSteps: [
         {
           id: 3001,
@@ -109,7 +113,7 @@ router.get('/', asyncHandler(async (req, res) => {
  * @body    { barcode: string, line?: number }
  */
 router.post('/scan', asyncHandler(async (req, res) => {
-  const { barcode, line = 1 } = req.body;
+  const { barcode, line = 1, timestamp } = req.body;
 
   if (!barcode) {
     return res.status(400).json({
@@ -130,26 +134,50 @@ router.post('/scan', asyncHandler(async (req, res) => {
   }
 
   try {
-    // Use Station 3 service to process barcode scan
-    const result = await station3Service.processBarcodeScan(
-      barcode, 
-      req.user?.id || 'system', 
-      line
-    );
+    // Normalize line to generic stations route format.
+    const normalizedLine = line === 2 || line === '2' ? 'LINE_2'
+      : line === 1 || line === '1' ? 'LINE_1'
+      : line;
 
-    return res.status(200).json({
-      success: true,
-      data: {
-        panel: result.panel,
-        workflow: result.workflow,
-        barcodeInfo: result.barcodeInfo,
-        message: 'Panel scanned and ready for Station 3 processing'
-      }
+    /**
+     * Use /stations/03/scan so request bypasses this /stations/3 router mount
+     * and is handled by the generic DB-backed stations scan workflow route.
+     */
+    const localPort = process.env.PORT || '3000';
+    const targetUrl = `http://127.0.0.1:${localPort}/api/v1/stations/03/scan`;
+
+    const upstreamResponse = await fetch(targetUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': req.headers.authorization || '',
+        'X-Forwarded-Proto': req.headers['x-forwarded-proto'] || 'https'
+      },
+      body: JSON.stringify({
+        barcode,
+        line: normalizedLine,
+        timestamp
+      })
     });
+
+    const upstreamText = await upstreamResponse.text();
+    let upstreamJson;
+    try {
+      upstreamJson = upstreamText ? JSON.parse(upstreamText) : {};
+    } catch {
+      upstreamJson = {
+        success: false,
+        error: 'Invalid response from stations scan service',
+        code: 'STATION3_SCAN_PROXY_PARSE_FAILED',
+        details: upstreamText
+      };
+    }
+
+    return res.status(upstreamResponse.status).json(upstreamJson);
   } catch (error) {
     return res.status(500).json({
       success: false,
-      error: 'Failed to process barcode scan',
+      error: 'Failed to process Station 3 scan via DB workflow',
       code: 'STATION3_SCAN_FAILED',
       details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
@@ -236,7 +264,7 @@ router.post('/operations', asyncHandler(async (req, res) => {
  * @body    { panelId: number, criteria: object, result: string, notes?: string }
  */
 router.post('/inspect', asyncHandler(async (req, res) => {
-  const { panelId, criteria, result, notes } = req.body;
+  const { panelId, criteria, result, notes, line } = req.body;
 
   // Validate required fields
   if (!panelId || !criteria || !result) {
@@ -247,43 +275,87 @@ router.post('/inspect', asyncHandler(async (req, res) => {
     });
   }
 
-  // Validate result
-  if (!['pass', 'fail'].includes(result)) {
+  // Normalize UI payload to generic stations route expectations
+  const normalizedResult = String(result).trim().toUpperCase();
+  if (!['PASS', 'FAIL'].includes(normalizedResult)) {
     return res.status(400).json({
       success: false,
-      error: 'Result must be pass or fail',
+      error: 'Result must be PASS or FAIL',
       code: 'INVALID_RESULT'
     });
   }
 
   try {
-    // Use Station 3 service to submit inspection
-    const result = await station3Service.submitInspection(
-      panelId,
-      criteria,
-      result,
-      notes,
-      req.user?.id || 'system',
-      req.query.line === '2' ? 2 : 1
-    );
+    // Convert numeric line to expected LINE_1/LINE_2 format when needed.
+    let normalizedLine = line === 2 || line === '2' ? 'LINE_2'
+      : line === 1 || line === '1' ? 'LINE_1'
+      : line;
 
-    return res.status(201).json({
-      success: true,
-      data: {
-        inspectionId: result.inspectionId,
-        panelId: result.panelId,
-        result: result.result,
-        validationScore: result.validationScore,
-        nextStation: result.nextStation,
-        syncTriggered: result.syncTriggered,
-        qualityMetrics: result.qualityMetrics,
-        message: `Station 3 inspection completed with result: ${result.result.toUpperCase()}`
+    // Compatibility for legacy offline queue items that were saved without line.
+    // Resolve line from panel assignment first, then from query parameter.
+    if (!normalizedLine && panelId) {
+      try {
+        const panelLineResult = await db.query(
+          'SELECT line_assignment FROM panels WHERE id = $1 LIMIT 1',
+          [panelId]
+        );
+        const assignedLine = panelLineResult.rows[0]?.line_assignment;
+        if (assignedLine === 'LINE_1' || assignedLine === 'LINE_2') {
+          normalizedLine = assignedLine;
+        }
+      } catch {
+        // Let downstream route handle validation errors if line cannot be resolved.
       }
+    }
+
+    if (!normalizedLine) {
+      normalizedLine = req.query.line === '2' ? 'LINE_2'
+        : req.query.line === '1' ? 'LINE_1'
+        : undefined;
+    }
+
+    /**
+     * IMPORTANT:
+     * Use /stations/03/inspect so request bypasses this /stations/3 router mount
+     * and is handled by the generic DB-backed stations workflow route.
+     */
+    const localPort = process.env.PORT || '3000';
+    const targetUrl = `http://127.0.0.1:${localPort}/api/v1/stations/03/inspect`;
+
+    const upstreamResponse = await fetch(targetUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': req.headers.authorization || '',
+        'X-Forwarded-Proto': req.headers['x-forwarded-proto'] || 'https'
+      },
+      body: JSON.stringify({
+        panelId,
+        result: normalizedResult,
+        criteria,
+        notes,
+        line: normalizedLine
+      })
     });
+
+    const upstreamText = await upstreamResponse.text();
+    let upstreamJson;
+    try {
+      upstreamJson = upstreamText ? JSON.parse(upstreamText) : {};
+    } catch {
+      upstreamJson = {
+        success: false,
+        error: 'Invalid response from stations inspection service',
+        code: 'STATION3_INSPECTION_PROXY_PARSE_FAILED',
+        details: upstreamText
+      };
+    }
+
+    return res.status(upstreamResponse.status).json(upstreamJson);
   } catch (error) {
     return res.status(500).json({
       success: false,
-      error: 'Failed to submit Station 3 inspection',
+      error: 'Failed to submit Station 3 inspection via DB workflow',
       code: 'STATION3_INSPECTION_FAILED',
       details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });

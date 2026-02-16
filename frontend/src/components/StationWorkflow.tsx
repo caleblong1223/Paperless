@@ -26,6 +26,7 @@ import { offlineInspectionService } from '../services/offlineInspectionService';
 import PanelHistoryModal from './barcode/PanelHistoryModal';
 import { ClockIcon } from '@heroicons/react/24/outline';
 import { getDisplayValue } from '../utils/panelTypeMapping';
+import { normalizePanelTypeToFamily, getSpecKeyForPanelType } from '../utils/panelTypeRules';
 import LineSelection, { useLineSelection } from './LineSelection';
 import { getApiBaseUrl } from '../utils/getApiBaseUrl';
 
@@ -168,6 +169,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
   // Offline sync status
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [syncErrorSummary, setSyncErrorSummary] = useState<string | null>(null);
   
   // Use reducer for queue status to ensure synchronous updates
   const [queueStatus, dispatchQueueUpdate] = useReducer(
@@ -213,6 +215,22 @@ export default function StationWorkflow({ stationId: propStationId, className = 
 
   // Track online/offline status and pending sync count
   useEffect(() => {
+    const updateSyncIndicators = () => {
+      const status = offlineInspectionService.getStatus();
+      setPendingSyncCount(status.pending);
+
+      const failedInspections = offlineInspectionService.getFailedInspections();
+      if (failedInspections.length > 0) {
+        const latestFailure = failedInspections
+          .slice()
+          .sort((a, b) => new Date(b.lastAttempt || b.timestamp).getTime() - new Date(a.lastAttempt || a.timestamp).getTime())[0];
+        const failureReason = latestFailure.errorMessage || 'Max retries reached';
+        setSyncErrorSummary(`${latestFailure.panelBarcode}: ${failureReason}`);
+      } else {
+        setSyncErrorSummary(null);
+      }
+    };
+
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
     
@@ -220,13 +238,12 @@ export default function StationWorkflow({ stationId: propStationId, className = 
     window.addEventListener('offline', handleOffline);
     
     // Subscribe to offline inspection service status
-    const unsubscribe = offlineInspectionService.subscribe((status) => {
-      setPendingSyncCount(status.pending);
+    const unsubscribe = offlineInspectionService.subscribe(() => {
+      updateSyncIndicators();
     });
     
     // Initial status check
-    const initialStatus = offlineInspectionService.getStatus();
-    setPendingSyncCount(initialStatus.pending);
+    updateSyncIndicators();
     
     return () => {
       window.removeEventListener('online', handleOnline);
@@ -759,12 +776,14 @@ export default function StationWorkflow({ stationId: propStationId, className = 
             '450BT': { min: 439, max: 463.5 }
           };
 
-          const wattageRange = wattageRanges[currentPanel.panelType];
+          const panelFamily = normalizePanelTypeToFamily(currentPanel.panelType) || currentPanel.panelType;
+          const panelTypeKey = getSpecKeyForPanelType(currentPanel.panelType) || currentPanel.panelType;
+          const wattageRange = wattageRanges[panelTypeKey];
           const wattageValue = parseFloat(panelWattage);
 
           if (wattageRange) {
             if (wattageValue < wattageRange.min || wattageValue > wattageRange.max) {
-              setError(`Wattage ${wattageValue}W is outside acceptable range (${wattageRange.min}-${wattageRange.max}W) for ${currentPanel.panelType} panel. Please verify the measurement.`);
+              setError(`This is outside the panel spec wattage. Measured ${wattageValue}W, expected ${wattageRange.min}-${wattageRange.max}W for ${panelFamily}.`);
               setIsProcessing(false);
               return;
             }
@@ -1202,6 +1221,15 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               <div className="flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
                 <CloudIcon className="h-4 w-4 mr-1" />
                 {pendingSyncCount} pending
+              </div>
+            )}
+            {syncErrorSummary && (
+              <div
+                className="max-w-[26rem] truncate flex items-center px-3 py-1 rounded-full text-sm font-medium bg-red-100 text-red-800"
+                title={syncErrorSummary}
+              >
+                <ExclamationTriangleIcon className="h-4 w-4 mr-1 flex-shrink-0" />
+                Sync error: {syncErrorSummary}
               </div>
             )}
             <div className={`px-3 py-1 rounded-full text-sm font-medium ${

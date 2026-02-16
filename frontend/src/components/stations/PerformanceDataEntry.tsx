@@ -13,6 +13,7 @@ import {
 import VirtualKeyboard from '../ui/VirtualKeyboard';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { getSpecKeyForPanelType } from '../../utils/panelTypeRules';
 
 export interface PerformanceData {
   wattage: number;
@@ -47,7 +48,8 @@ const getValidationRules = (panelType: string): ValidationRules => {
     '450BT': { min: 439, max: 463.5 }
   };
 
-  const wattageRange = wattageRanges[panelType];
+  const normalizedPanelType = getSpecKeyForPanelType(panelType);
+  const wattageRange = normalizedPanelType ? wattageRanges[normalizedPanelType] : null;
   
   if (!wattageRange) {
     // Fallback for unknown panel types - use wide ranges but still validate

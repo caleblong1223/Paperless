@@ -28,6 +28,7 @@ export default defineConfig(({ mode }) => {
       injectRegister: null,
       registerType: 'autoUpdate',
       includeAssets: [
+        'crossroads-solar-logo.svg',
         'pwa-32x32.png',
         'pwa-64x64.png',
         'pwa-192x192.png',
@@ -106,16 +107,6 @@ export default defineConfig(({ mode }) => {
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
-        // Stable cache keys prevent cache busting on every deployment
-        // Use content-based hashing for predictable cache invalidation
-        cacheKeyWillBeUsed: async ({ request, mode }) => {
-          // For navigation requests, use stable cache key
-          if (mode === 'navigate') {
-            return `${request.url}-nav-v1.0.0`;
-          }
-          // For other requests, use content-based cache key when possible
-          return request;
-        },
         // Keep runtime caching conservative to avoid stale API data issues.
         runtimeCaching: [
           {

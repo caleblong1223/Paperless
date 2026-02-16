@@ -14,14 +14,15 @@ const logger = new ManufacturingLogger('SimplePanelService');
  */
 function parseBarcodeForDatabase(barcode) {
   // Match pattern: CRS{YY}{F}{B}{PP}{####} where #### is 4-6 alphanumeric characters
-  // Updated to support variable-length sequences (4-6 characters) to match other validation logic
-  const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)([A-Z0-9]{4,6})$/);
-  
+  // Updated to support variable-length sequences (4-6 characters) and optional "M" modifier
+  // to match middleware validation logic
+  const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(M)?([A-Z0-9]{4,6})$/);
+
   if (!match) {
     throw new Error(`Invalid barcode format: ${barcode}`);
   }
 
-  const [, year, frameCode, backsheetCode, panelType, sequence] = match;
+  const [, year, frameCode, backsheetCode, panelType, modifier, sequence] = match;
   
   // Map codes to database enum values
   const frameTypeMap = { 'W': 'SILVER', 'B': 'BLACK' };
@@ -54,7 +55,7 @@ function parseBarcodeForDatabase(barcode) {
     // Extract numeric value from sequence (e.g., "0001" → 1, "000002" → 2)
     // Handle both numeric-only sequences and alphanumeric sequences
     sequence_number: parseInt(sequence) || 0,
-    raw: { year, frameCode, backsheetCode, panelType, sequence }
+    raw: { year, frameCode, backsheetCode, panelType, modifier: modifier || '', sequence }
   };
 }
 

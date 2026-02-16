@@ -353,7 +353,7 @@ router.get('/:id/criteria', asyncHandler(async (req, res) => {
  * @param   id - Station ID
  * @body    { barcode: string, timestamp?: string }
  */
-router.post('/:id/scan', asyncHandler(async (req, res) => {
+router.post('/:id/scan', authenticateToken, asyncHandler(async (req, res) => {
   const stationId = String(req.params.id).trim();
   const { barcode, line } = req.body || {};
 

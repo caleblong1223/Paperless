@@ -255,11 +255,14 @@ export default function StationWorkflow({ stationId: propStationId, className = 
           setCurrentStep(activeStep);
           setWorkflowStatus('inspecting');
         } else if (info.currentPanel) {
+          setCurrentStep(null);
           setWorkflowStatus('scanning');
         } else {
+          setCurrentStep(null);
           setWorkflowStatus('idle');
         }
       } else {
+        setCurrentStep(null);
         setWorkflowStatus('idle');
       }
     } catch (err) {
@@ -1309,7 +1312,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       )}
 
       {/* Line Selection - Show only on the barcode scan screen for stations 1-4 */}
-      {currentStationId && currentStationId <= 4 && workflowStatus === 'idle' && (
+      {currentStationId && currentStationId <= 4 && workflowStatus === 'idle' && !currentPanel && !currentStep && (
         <div className="card bg-blue-50 border-2 border-blue-200">
           <LineSelection
             stationId={currentStationId}

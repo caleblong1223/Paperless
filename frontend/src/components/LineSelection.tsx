@@ -12,6 +12,8 @@ export const LINE_TYPES = {
 interface LineSelectionProps {
   stationId: number;
   userId?: string;
+  selectedLine?: LineType;
+  onSelectLine?: (line: LineType) => void;
   onLineChange?: (line: LineType) => void;
   className?: string;
 }
@@ -26,11 +28,15 @@ interface LineSelectionProps {
 export default function LineSelection({
   stationId,
   userId,
+  selectedLine: controlledSelectedLine,
+  onSelectLine: controlledSetSelectedLine,
   onLineChange,
   className = ''
 }: LineSelectionProps) {
-  // Use the centralized hook for line selection
-  const [selectedLine, setSelectedLine] = useLineSelection(stationId, userId);
+  // Use controlled state when provided; otherwise use persisted hook state.
+  const [hookSelectedLine, hookSetSelectedLine] = useLineSelection(stationId, userId);
+  const selectedLine = controlledSelectedLine ?? hookSelectedLine;
+  const setSelectedLine = controlledSetSelectedLine ?? hookSetSelectedLine;
 
   // Call onLineChange when line changes (for backward compatibility)
   useEffect(() => {
@@ -177,34 +183,6 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
       window.removeEventListener('lineSelectionChange' as any, handleLineChange);
     };
   }, [stationStorageKey, globalStorageKey]);
-
-  // Fallback polling for environments where storage/custom events are unreliable.
-  // Station-specific value has precedence over global to avoid oscillation.
-  React.useEffect(() => {
-    const checkStorage = () => {
-      // First check station-specific selection
-      const stationCurrent = localStorage.getItem(stationStorageKey);
-      if (stationCurrent === 'LINE_1' || stationCurrent === 'LINE_2') {
-        if (stationCurrent !== selectedLine) {
-          setSelectedLine(stationCurrent);
-        }
-        return;
-      }
-
-      // Then check global selection
-      const globalCurrent = localStorage.getItem(globalStorageKey);
-      if ((globalCurrent === 'LINE_1' || globalCurrent === 'LINE_2') && globalCurrent !== selectedLine) {
-        setSelectedLine(globalCurrent);
-      }
-    };
-
-    // Check immediately on mount
-    checkStorage();
-
-    // Keep this lightweight; events should handle most updates.
-    const interval = setInterval(checkStorage, 500);
-    return () => clearInterval(interval);
-  }, [stationStorageKey, globalStorageKey, selectedLine]);
 
   return [selectedLine, updateLineSelection];
 }

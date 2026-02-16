@@ -201,8 +201,8 @@ export default function Layout({ children }: LayoutProps) {
         desktopSidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64'
       }`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <div className="flex items-center">
+          <div className="flex justify-between items-center h-16 gap-3">
+            <div className="flex items-center min-w-0 flex-1">
               {/* Mobile menu button */}
               <button
                 type="button"
@@ -213,24 +213,30 @@ export default function Layout({ children }: LayoutProps) {
                 <Bars3Icon className="h-6 w-6" aria-hidden="true" />
               </button>
               
-              <div className="flex items-center space-x-3">
-                <img 
-                  src="/icon-source.png"
-                  alt="Crossroads Solar Logo" 
-                  className="h-8 w-auto"
+              <div className="flex items-center space-x-3 min-w-0">
+                <img
+                  src="/crossroads-solar-logo.webp"
+                  alt="Crossroads Solar Logo"
+                  className="h-8 w-8 flex-shrink-0 object-contain"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (!img.src.includes('/crossroads-solar-logo-64.png')) {
+                      img.src = '/crossroads-solar-logo-64.png';
+                    }
+                  }}
                 />
-                <div>
-                  <h1 className="text-xl font-semibold text-gray-900">
+                <div className="min-w-0">
+                  <h1 className="text-sm sm:text-base md:text-lg lg:text-xl font-semibold text-gray-900 truncate">
                     Crossroads Solar Production Tracker
                   </h1>
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-gray-500 truncate hidden sm:block">
                     {isAdminPanel ? 'Admin Panel' : 'Station Panel'}
                   </p>
                 </div>
               </div>
             </div>
-            <div className="flex items-center space-x-4">
-              <div className="text-sm text-gray-500">
+            <div className="flex items-center space-x-4 flex-shrink-0">
+              <div className="hidden sm:block text-sm text-gray-500 max-w-[10rem] truncate">
                 {user?.username}
               </div>
             </div>
@@ -357,10 +363,16 @@ export default function Layout({ children }: LayoutProps) {
               <div className="flex grow flex-col gap-y-5 overflow-y-auto bg-white px-6 pb-4">
                 <div className="sidebar-header">
                   <div className="flex items-center space-x-3 mb-4">
-                    <img 
-                      src="/icon-source.png"
-                      alt="Crossroads Solar Logo" 
-                      className="h-8 w-auto"
+                    <img
+                      src="/crossroads-solar-logo.webp"
+                      alt="Crossroads Solar Logo"
+                      className="h-8 w-8 object-contain"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (!img.src.includes('/crossroads-solar-logo-64.png')) {
+                          img.src = '/crossroads-solar-logo-64.png';
+                        }
+                      }}
                     />
                     <h2 className="text-lg font-semibold text-gray-900">Crossroads Solar</h2>
                   </div>

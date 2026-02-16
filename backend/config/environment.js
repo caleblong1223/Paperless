@@ -19,7 +19,7 @@ const baseConfig = {
   manufacturing: {
     maxConcurrentStations: 8, // 4 per production line
     stationTimeoutMs: 30000, // 30 seconds for station operations
-    barcodeFormat: /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/,
+    barcodeFormat: /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(M)?([A-Z0-9]{4,6})$/,
     dualLineConfig: {
       line1: {
         panelTypes: ['200W', '220W', '220M6', '330W'],

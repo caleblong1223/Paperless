@@ -77,14 +77,14 @@ class Station3Service {
    * Validate barcode format and extract panel information
    */
   validateBarcode(barcode) {
-    const barcodePattern = /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/;
+    const barcodePattern = /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(M)?([A-Z0-9]{4,6})$/;
     const match = barcode.match(barcodePattern);
-    
+
     if (!match) {
-      throw new Error('Invalid barcode format. Expected CRSYYFBPP##### format');
+      throw new Error('Invalid barcode format. Expected CRSYYFBPP[M]##### format (YY=year, PP=panel type, [M]=optional modifier, #####=4-6 alphanumeric sequence)');
     }
 
-    const [, year, frameType, backsheetType, panelType, sequence] = match;
+    const [, year, frameType, backsheetType, panelType, modifier, sequence] = match;
     
     return {
       barcode,

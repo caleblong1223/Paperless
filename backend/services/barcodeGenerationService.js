@@ -458,7 +458,7 @@ class BarcodeGenerationService {
       // If barcode is being updated, validate format and uniqueness
       if (updates.barcode) {
         // Support both 4 and 5 digit sequences for flexibility
-        const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{4,5}$/;
+        const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/;
         if (!barcodePattern.test(updates.barcode)) {
           throw new ValidationError('Invalid barcode format. Expected format: CRSYYFBPP#### or #####', {
             field: 'barcode',

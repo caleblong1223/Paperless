@@ -569,7 +569,7 @@ class SyncEngineService {
           // recordId could be panel ID or barcode, try to determine which
           // If it looks like a barcode (CRS format), use it directly
           // Otherwise assume it's a panel ID and we need to fetch the barcode
-          if (recordId && recordId.match(/^CRS\d{2}[WB][TWB]\d{2}\d{5}$/)) {
+          if (recordId && recordId.match(/^CRS\d{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/)) {
             endpoint = `/api/v1/panels/${recordId}`;
           } else {
             // For panel IDs, we need to get the barcode first

@@ -315,8 +315,8 @@ export class DatabaseService {
    * Validate barcode format
    */
   validateBarcodeFormat(barcode) {
-    // CRSYYFBPP##### format validation
-    const barcodePattern = /^CRS\d{2}[YF]BPP\d{5}$/;
+    // CRSYYFBPP[M]##### format validation (supports M modifier)
+    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/;
     return barcodePattern.test(barcode);
   }
 

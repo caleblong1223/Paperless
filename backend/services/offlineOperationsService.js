@@ -46,7 +46,7 @@ class OfflineOperationsService {
       panel: {
         barcode: {
           required: true,
-          pattern: /^CRS\d{2}[WB][TWB]\d{2}\d{5}$/,
+          pattern: /^CRS\d{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/,
           message: 'Barcode must match CRSYYFBPP##### format'
         },
         panel_type: {

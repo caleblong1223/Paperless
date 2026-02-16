@@ -119,12 +119,12 @@ router.post('/scan', asyncHandler(async (req, res) => {
     });
   }
 
-  // Validate barcode format
-  const barcodePattern = /^CRS\d{2}[WB][TWB]\d{2}\d{5}$/;
+  // Validate barcode format (supports M modifier)
+  const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/;
   if (!barcodePattern.test(barcode)) {
     return res.status(400).json({
       success: false,
-      error: 'Invalid barcode format. Expected CRSYYFBPP##### format',
+      error: 'Invalid barcode format. Expected CRSYYFBPP[M]##### format (YY=year, PP=panel type, [M]=optional modifier, #####=4-6 alphanumeric sequence)',
       code: 'INVALID_BARCODE_FORMAT'
     });
   }

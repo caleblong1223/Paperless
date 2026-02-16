@@ -356,6 +356,18 @@ router.get('/:id/criteria', asyncHandler(async (req, res) => {
 router.post('/:id/scan', asyncHandler(async (req, res) => {
   const stationId = String(req.params.id).trim();
   const { barcode, line } = req.body || {};
+
+  // Debug logging to troubleshoot missing barcode issue
+  console.log('🔍 Backend station scan received:', {
+    stationId,
+    hasReqBody: !!req.body,
+    reqBodyKeys: req.body ? Object.keys(req.body) : 'NO_BODY',
+    barcode: barcode ? `"${barcode}"` : 'UNDEFINED/NULL',
+    barcodeLength: barcode ? barcode.length : 'N/A',
+    line,
+    rawBody: JSON.stringify(req.body).substring(0, 200) + '...'
+  });
+
   if (!barcode) {
     return res.status(400).json({ success: false, error: 'Missing barcode', code: 'MISSING_BARCODE' });
   }

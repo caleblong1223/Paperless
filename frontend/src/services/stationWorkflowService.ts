@@ -256,10 +256,21 @@ export class StationWorkflowService {
    */
   async processBarcodeScan(stationId: number, barcode: string, line?: 'LINE_1' | 'LINE_2'): Promise<PanelInfo> {
     try {
+      // Debug logging to troubleshoot missing barcode issue
+      console.log('🔍 StationWorkflowService.processBarcodeScan called with:', {
+        stationId,
+        barcode: barcode ? `"${barcode}"` : 'UNDEFINED/NULL',
+        barcodeLength: barcode ? barcode.length : 'N/A',
+        line
+      });
+
+      const requestBody = { barcode, timestamp: new Date().toISOString(), line };
+      console.log('📤 Sending request body:', JSON.stringify(requestBody, null, 2));
+
       return await this.request<PanelInfo>(`${this.baseUrl}/api/v1/stations/${stationId}/scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ barcode, timestamp: new Date().toISOString(), line }),
+        body: JSON.stringify(requestBody),
       });
     } catch (error) {
       if (error instanceof StationWorkflowError) {

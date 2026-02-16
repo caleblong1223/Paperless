@@ -16,8 +16,8 @@ import { ValidationError } from './errorHandler.js';
  * - #####: Sequential Number (5 digits: 00001-99999)
  */
 export const BARCODE_PATTERNS = {
-  // Full barcode pattern: CRSYYFBPP##### (variable length based on panel type)
-  FULL: /^CRS\d{2}[WB][TWB](36|40|60|72|144)\d{5}$/,
+  // Full barcode pattern: CRSYYFBPP[M]##### (variable length based on panel type, optional M modifier)
+  FULL: /^CRS\d{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/,
   
   // Individual component patterns
   COMPANY_CODE: /^CRS$/,
@@ -106,13 +106,13 @@ export const validateBarcode = createValidationMiddleware([
     .withMessage('Barcode is required')
     .isString()
     .withMessage('Barcode must be a string')
-    .isLength({ min: 13, max: 15 })
-    .withMessage('Barcode must be 13-15 characters (CRSYYFBPP#####)')
+    .isLength({ min: 13, max: 16 })
+    .withMessage('Barcode must be 13-16 characters (CRSYYFBPP[M]#####)')
     .matches(BARCODE_PATTERNS.FULL)
-    .withMessage('Invalid barcode format. Expected: CRSYYFBPP##### (CRS=Crossroads Solar, YY=Year, F=Frame type, B=Backsheet type, PP=Panel type, #####=Sequence)')
+    .withMessage('Invalid barcode format. Expected: CRSYYFBPP[M]##### (CRS=Crossroads Solar, YY=Year, F=Frame type, B=Backsheet type, PP=Panel type, [M]=Optional modifier, #####=4-6 alphanumeric sequence)')
     .custom((value) => {
       // Additional validation for barcode components
-      if (value.length < 13 || value.length > 15) return false;
+      if (value.length < 13 || value.length > 16) return false;
       
       // Extract components using dynamic parsing
       const company = value.substring(0, 3); // CRS
@@ -126,20 +126,29 @@ export const validateBarcode = createValidationMiddleware([
       // Find panel type by matching against valid types (longest first)
       let panelType = '';
       let sequence = '';
+      let hasModifier = false;
       const validPanelTypesList = ['36', '40', '60', '72', '144'];
       const sortedPanelTypes = validPanelTypesList.sort((a, b) => b.length - a.length);
-      
+
       for (const validType of sortedPanelTypes) {
         if (remainingPart.startsWith(validType)) {
           panelType = validType;
-          sequence = remainingPart.substring(validType.length);
+          let afterPanelType = remainingPart.substring(validType.length);
+
+          // Check for "M" modifier (for special panels)
+          if (afterPanelType.startsWith('M')) {
+            hasModifier = true;
+            sequence = afterPanelType.substring(1); // Skip the "M"
+          } else {
+            sequence = afterPanelType;
+          }
           break;
         }
       }
-      
-      // Accept 4-6 character sequences (updated to support 5-digit standard)
+
+      // Accept 4-6 character sequences (supports both with and without M modifier)
       if (!panelType || sequence.length < 4 || sequence.length > 6) {
-        throw new Error(`Invalid panel type or sequence format: ${remainingPart}. Sequence must be 4-6 characters.`);
+        throw new Error(`Invalid panel type or sequence format: ${remainingPart}. Sequence must be 4-6 characters after optional 'M' modifier.`);
       }
       
       const components = {

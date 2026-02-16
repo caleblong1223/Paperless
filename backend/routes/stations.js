@@ -842,13 +842,13 @@ router.post('/:id/scan', asyncHandler(async (req, res) => {
         if (barcodeError.message && barcodeError.message.includes('Invalid barcode format')) {
           return res.status(400).json({
             success: false,
-            error: 'Invalid barcode format. Expected: CRSYYFBPP#### (YY=year, PP=panel type 36/40/60/72/144, ####=4-6 alphanumeric sequence)',
+            error: 'Invalid barcode format. Expected: CRSYYFBPP[M]#### (YY=year, PP=panel type 36/40/60/72/144, [M]=optional modifier, ####=4-6 alphanumeric sequence)',
             code: 'INVALID_BARCODE_FORMAT',
             details: {
               barcode: normalizedBarcode,
               expectedFormat: 'CRSYYFBPP####',
-              explanation: 'CRS=Crossroads Solar, YY=Year (2 digits), F=Frame type (W/B), B=Backsheet type (T/W/B), PP=Panel type (36/40/60/72/144), ####=Sequence (4-6 alphanumeric characters, e.g., A00224, 00001, 123456)',
-              examples: ['CRS25BT144A00224', 'CRS25WT3600001', 'CRS25BW1440016']
+              explanation: 'CRS=Crossroads Solar, YY=Year (2 digits), F=Frame type (W/B), B=Backsheet type (T/W/B), PP=Panel type (36/40/60/72/144), [M]=Optional modifier for special panels, ####=Sequence (4-6 alphanumeric characters)',
+              examples: ['CRS25BT144A00224', 'CRS25WT3600001', 'CRS25BW1440016', 'CRS26WT72M00001']
             }
           });
         }

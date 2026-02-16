@@ -858,7 +858,7 @@ router.post('/:id/scan', authenticateToken, asyncHandler(async (req, res) => {
             code: 'INVALID_BARCODE_FORMAT',
             details: {
               barcode: normalizedBarcode,
-              expectedFormat: 'CRSYYFBPP####',
+              expectedFormat: 'CRSYYFBPP[M]####',
               explanation: 'CRS=Crossroads Solar, YY=Year (2 digits), F=Frame type (W/B), B=Backsheet type (T/W/B), PP=Panel type (36/40/60/72/144), [M]=Optional modifier for special panels, ####=Sequence (4-6 alphanumeric characters)',
               examples: ['CRS25BT144A00224', 'CRS25WT3600001', 'CRS25BW1440016', 'CRS26WT72M00001']
             }

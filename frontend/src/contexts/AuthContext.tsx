@@ -38,6 +38,10 @@ export interface AuthContextType extends AuthState {
   hasPermission: (permission: string) => boolean;
 }
 
+const AUTH_INACTIVITY_TIMEOUT_MINUTES = 30;
+const AUTH_INACTIVITY_TIMEOUT_MS = AUTH_INACTIVITY_TIMEOUT_MINUTES * 60 * 1000;
+const ACCESS_TOKEN_FALLBACK_MINUTES = 30;
+
 // Action types for reducer
 type AuthAction =
   | { type: 'AUTH_START' }
@@ -75,22 +79,21 @@ const loadInitialAuth = (): Pick<AuthState, 'user' | 'tokens' | 'isAuthenticated
       const tokens: AuthTokens = {
         accessToken: parsed.accessToken,
         refreshToken: parsed.refreshToken,
-        expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + 15 * 60 * 1000),
+        expiresAt: parsed.expiresAt ? new Date(parsed.expiresAt) : new Date(Date.now() + ACCESS_TOKEN_FALLBACK_MINUTES * 60 * 1000),
       };
       
       const now = new Date();
       const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
       
-      // Check for inactivity timeout (15 minutes of inactivity, not just elapsed time)
-      const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
+      // Check for inactivity timeout (30 minutes of inactivity, not just elapsed time)
       const lastActivityStr = localStorage.getItem('auth_last_activity');
       if (lastActivityStr) {
         const lastActivity = new Date(lastActivityStr);
         const inactivityDuration = now.getTime() - lastActivity.getTime();
         
-        if (inactivityDuration > INACTIVITY_TIMEOUT_MS) {
-          // 15 minutes of inactivity has passed - enforce logout
-          console.warn('[AuthContext] ❌ Inactivity timeout - 15 minutes of inactivity detected', {
+        if (inactivityDuration > AUTH_INACTIVITY_TIMEOUT_MS) {
+          // 30 minutes of inactivity has passed - enforce logout
+          console.warn('[AuthContext] ❌ Inactivity timeout - 30 minutes of inactivity detected', {
             lastActivity: lastActivity,
             now: now,
             inactivityMinutes: (inactivityDuration / (1000 * 60)).toFixed(2)
@@ -257,7 +260,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inactivityTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
-  const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes of inactivity
 
   // Cleanup on unmount
   useEffect(() => {
@@ -458,7 +460,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const authTokens: AuthTokens = {
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
-        expiresAt: new Date(tokens.expiresAt || Date.now() + 15 * 60 * 1000), // 15 minutes default
+        expiresAt: new Date(tokens.expiresAt || Date.now() + ACCESS_TOKEN_FALLBACK_MINUTES * 60 * 1000), // 30 minutes default
       };
 
       // Set auth header for API client
@@ -571,6 +573,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
+      // Enforce inactivity timeout before refreshing token
+      const lastActivityStr = localStorage.getItem('auth_last_activity');
+      if (lastActivityStr) {
+        const inactivityDuration = Date.now() - new Date(lastActivityStr).getTime();
+        if (inactivityDuration > AUTH_INACTIVITY_TIMEOUT_MS) {
+          console.warn('[AuthContext] Skipping refresh due to inactivity timeout', {
+            inactivityMinutes: (inactivityDuration / (1000 * 60)).toFixed(2),
+            timeoutMinutes: AUTH_INACTIVITY_TIMEOUT_MINUTES
+          });
+          await logout();
+          return;
+        }
+      }
+
       const response = await fetch(`${apiBaseUrl}/api/v1/auth/refresh`, {
         method: 'POST',
         headers: {
@@ -593,10 +609,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const newTokens: AuthTokens = {
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
-        expiresAt: new Date(tokens.expiresAt || Date.now() + 15 * 60 * 1000),
+        expiresAt: new Date(tokens.expiresAt || Date.now() + ACCESS_TOKEN_FALLBACK_MINUTES * 60 * 1000),
       };
 
       dispatch({ type: 'TOKEN_REFRESH', payload: { tokens: newTokens } });
+
+      // Persist refreshed tokens so reloads don't fall back to stale expiry
+      try {
+        localStorage.setItem('auth_tokens', JSON.stringify({
+          accessToken: newTokens.accessToken,
+          refreshToken: newTokens.refreshToken,
+          expiresAt: newTokens.expiresAt.toISOString(),
+        }));
+      } catch (persistError) {
+        console.warn('[AuthContext] Failed to persist refreshed tokens:', persistError);
+      }
       
       // Schedule next refresh
       scheduleTokenRefresh(newTokens.expiresAt);
@@ -616,7 +643,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error('Token refresh failed:', error);
       dispatch({ type: 'AUTH_LOGOUT' });
     }
-  }, [state.tokens]);
+  }, [state.tokens, logout]);
 
   // Schedule token refresh
   const scheduleTokenRefresh = React.useCallback((expiresAt: Date) => {
@@ -699,7 +726,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     checkExistingSession();
   }, [state.tokens, scheduleTokenRefresh]);
 
-  // Monitor inactivity and enforce timeout (15 minutes of inactivity, not elapsed time)
+  // Monitor inactivity and enforce timeout (30 minutes of inactivity, not elapsed time)
   useEffect(() => {
     if (!state.isAuthenticated || !state.tokens) {
       // Clear inactivity timeout if not authenticated
@@ -722,9 +749,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const now = new Date();
       const inactivityDuration = now.getTime() - lastActivity.getTime();
 
-      if (inactivityDuration > INACTIVITY_TIMEOUT_MS) {
-        // 15 minutes of inactivity - logout
-        console.warn('[AuthContext] Inactivity timeout - logging out due to 15 minutes of inactivity', {
+      if (inactivityDuration > AUTH_INACTIVITY_TIMEOUT_MS) {
+        // 30 minutes of inactivity - logout
+        console.warn('[AuthContext] Inactivity timeout - logging out due to 30 minutes of inactivity', {
           lastActivity: lastActivity,
           now: now,
           inactivityMinutes: (inactivityDuration / (1000 * 60)).toFixed(2)
@@ -732,7 +759,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logout();
       } else {
         // Schedule next check
-        const timeUntilTimeout = INACTIVITY_TIMEOUT_MS - inactivityDuration;
+        const timeUntilTimeout = AUTH_INACTIVITY_TIMEOUT_MS - inactivityDuration;
         inactivityTimeoutRef.current = setTimeout(checkInactivity, timeUntilTimeout);
       }
     };
@@ -744,7 +771,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (inactivityTimeoutRef.current) {
         clearTimeout(inactivityTimeoutRef.current);
       }
-      inactivityTimeoutRef.current = setTimeout(checkInactivity, INACTIVITY_TIMEOUT_MS);
+      inactivityTimeoutRef.current = setTimeout(checkInactivity, AUTH_INACTIVITY_TIMEOUT_MS);
     };
 
     // Listen for user activity events (mouse, keyboard, touch, scroll)
@@ -796,4 +823,3 @@ export const useAuth = (): AuthContextType => {
   }
   return context;
 };
-

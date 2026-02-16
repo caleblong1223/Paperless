@@ -5,7 +5,8 @@ import dotenv from 'dotenv';
 import path from 'path';
 
 // Load environment variables from backend/.env regardless of module system
-const envPath = path.resolve(process.cwd(), 'backend/.env');
+// Use the directory of this config file to find the .env file
+const envPath = path.resolve(path.dirname(import.meta.url.replace('file://', '')), '../.env');
 dotenv.config({ path: envPath });
 
 const environment = process.env.NODE_ENV || 'development';

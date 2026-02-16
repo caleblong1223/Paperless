@@ -15,7 +15,7 @@ export const TOKEN_TYPES = {
 };
 
 export const TOKEN_EXPIRY = {
-  ACCESS: '15m',    // 15 minutes for active operations
+  ACCESS: '30m',    // 30 minutes; client refresh extends active sessions
   REFRESH: '7d'     // 7 days for seamless shift handovers
 };
 
@@ -203,6 +203,7 @@ export const extractTokenFromHeader = (authHeader) => {
 export const generateTokenPair = (user) => {
   const accessToken = generateAccessToken(user);
   const refreshToken = generateRefreshToken(user);
+  const accessTokenExpiration = getTokenExpiration(accessToken);
 
   manufacturingLogger.info('Token pair generated', {
     userId: user.id,
@@ -216,6 +217,7 @@ export const generateTokenPair = (user) => {
     refreshToken,
     tokenType: 'Bearer',
     expiresIn: TOKEN_EXPIRY.ACCESS,
+    expiresAt: accessTokenExpiration?.expiresAt,
     refreshExpiresIn: TOKEN_EXPIRY.REFRESH
   };
 };
@@ -304,4 +306,3 @@ export default {
   needsRefresh,
   getTokenExpiration
 };
-

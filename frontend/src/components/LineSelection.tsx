@@ -144,8 +144,20 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
       // Listen for both station-specific and global changes
-      if ((e.key === stationStorageKey || e.key === globalStorageKey) && e.newValue) {
-        if (e.newValue === 'LINE_1' || e.newValue === 'LINE_2') {
+      if (!e.newValue || (e.newValue !== 'LINE_1' && e.newValue !== 'LINE_2')) {
+        return;
+      }
+
+      if (e.key === stationStorageKey) {
+        // Station-specific selection always wins for this station
+        setSelectedLine(e.newValue);
+        return;
+      }
+
+      if (e.key === globalStorageKey) {
+        // Only apply global selection when no station-specific override exists
+        const stationCurrent = localStorage.getItem(stationStorageKey);
+        if (stationCurrent !== 'LINE_1' && stationCurrent !== 'LINE_2') {
           setSelectedLine(e.newValue);
         }
       }
@@ -166,19 +178,22 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
     };
   }, [stationStorageKey, globalStorageKey]);
 
-  // Also check localStorage periodically to catch changes that might have been missed
-  // This is a fallback for cases where storage events don't fire reliably
+  // Fallback polling for environments where storage/custom events are unreliable.
+  // Station-specific value has precedence over global to avoid oscillation.
   React.useEffect(() => {
     const checkStorage = () => {
       // First check station-specific selection
       const stationCurrent = localStorage.getItem(stationStorageKey);
-      if (stationCurrent && (stationCurrent === 'LINE_1' || stationCurrent === 'LINE_2') && stationCurrent !== selectedLine) {
-        setSelectedLine(stationCurrent);
+      if (stationCurrent === 'LINE_1' || stationCurrent === 'LINE_2') {
+        if (stationCurrent !== selectedLine) {
+          setSelectedLine(stationCurrent);
+        }
         return;
       }
+
       // Then check global selection
       const globalCurrent = localStorage.getItem(globalStorageKey);
-      if (globalCurrent && (globalCurrent === 'LINE_1' || globalCurrent === 'LINE_2') && globalCurrent !== selectedLine) {
+      if ((globalCurrent === 'LINE_1' || globalCurrent === 'LINE_2') && globalCurrent !== selectedLine) {
         setSelectedLine(globalCurrent);
       }
     };
@@ -186,8 +201,8 @@ export function useLineSelection(stationId: number, userId?: string): [LineType,
     // Check immediately on mount
     checkStorage();
 
-    // Check frequently for immediate updates (much faster than 1000ms)
-    const interval = setInterval(checkStorage, 50);
+    // Keep this lightweight; events should handle most updates.
+    const interval = setInterval(checkStorage, 500);
     return () => clearInterval(interval);
   }, [stationStorageKey, globalStorageKey, selectedLine]);
 

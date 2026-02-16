@@ -1308,8 +1308,8 @@ export default function StationWorkflow({ stationId: propStationId, className = 
         </div>
       )}
 
-      {/* Line Selection - Show for stations 1-4 */}
-      {currentStationId && currentStationId <= 4 && (
+      {/* Line Selection - Show only on the barcode scan screen for stations 1-4 */}
+      {currentStationId && currentStationId <= 4 && workflowStatus === 'idle' && (
         <div className="card bg-blue-50 border-2 border-blue-200">
           <LineSelection
             stationId={currentStationId}

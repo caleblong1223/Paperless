@@ -39,6 +39,11 @@ export interface PanelInfo {
   stationNumber: number;
   scannedAt: string;
   assignedTo?: string;
+  rescan?: boolean;
+  previousInspection?: {
+    result: 'PASS' | 'FAIL';
+    completedAt?: string;
+  } | null;
 }
 
 export interface WorkflowState {
@@ -494,6 +499,35 @@ export class StationWorkflowService {
       
       throw new StationWorkflowError(
         'Unknown error occurred while clearing current panel',
+        'UNKNOWN_ERROR',
+        { originalError: error }
+      );
+    }
+  }
+
+  /**
+   * Clear the previous inspection at the current station so operator can re-inspect from scratch.
+   */
+  async clearPreviousInspection(
+    stationId: number,
+    barcode: string,
+    line?: 'LINE_1' | 'LINE_2'
+  ): Promise<void> {
+    try {
+      await this.request<any>(`${this.baseUrl}/api/v1/stations/${stationId}/clear-inspection`, {
+        method: 'POST',
+        body: JSON.stringify({
+          barcode,
+          line
+        }),
+      }, 0);
+    } catch (error) {
+      if (error instanceof StationWorkflowError) {
+        throw error;
+      }
+
+      throw new StationWorkflowError(
+        'Unknown error occurred while clearing previous inspection',
         'UNKNOWN_ERROR',
         { originalError: error }
       );

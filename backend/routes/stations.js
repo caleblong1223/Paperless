@@ -3130,6 +3130,149 @@ router.post('/:id/clear', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * @route   POST /api/v1/stations/:id/clear-inspection
+ * @desc    Clear an existing inspection result for this station so operator can re-inspect
+ * @access  Private (Inspector role)
+ * @param   id - Station number
+ * @body    { barcode: string, line?: 'LINE_1'|'LINE_2' }
+ */
+router.post('/:id/clear-inspection', asyncHandler(async (req, res) => {
+  const stationNumber = Number(String(req.params.id).trim());
+  const { barcode, line = 'LINE_1' } = req.body || {};
+
+  if (!stationNumber || Number.isNaN(stationNumber)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid station ID',
+      code: 'INVALID_STATION_ID'
+    });
+  }
+
+  if (!barcode || typeof barcode !== 'string') {
+    return res.status(400).json({
+      success: false,
+      error: 'Missing barcode',
+      code: 'MISSING_BARCODE'
+    });
+  }
+
+  const normalizedBarcode = barcode.trim().toUpperCase();
+  const client = await db.getClient();
+
+  try {
+    await client.query('BEGIN');
+
+    const panelResult = await client.query(
+      `SELECT id FROM panels WHERE UPPER(TRIM(barcode)) = UPPER(TRIM($1)) LIMIT 1`,
+      [normalizedBarcode]
+    );
+
+    if (panelResult.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({
+        success: false,
+        error: `Panel with barcode ${normalizedBarcode} not found`,
+        code: 'PANEL_NOT_FOUND'
+      });
+    }
+
+    const panelId = panelResult.rows[0].id;
+
+    let stationResult = await client.query(
+      `SELECT id, station_number, line FROM stations WHERE station_number = $1 AND line = $2 LIMIT 1`,
+      [stationNumber, line]
+    );
+
+    if (stationResult.rowCount === 0) {
+      stationResult = await client.query(
+        `SELECT id, station_number, line FROM stations WHERE station_number = $1 ORDER BY id LIMIT 1`,
+        [stationNumber]
+      );
+    }
+
+    if (stationResult.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({
+        success: false,
+        error: `Station ${stationNumber} not found`,
+        code: 'STATION_NOT_FOUND'
+      });
+    }
+
+    const stationDbId = stationResult.rows[0].id;
+
+    const deleteResult = await client.query(
+      `DELETE FROM inspections WHERE panel_id = $1 AND station_id = $2 RETURNING id`,
+      [panelId, stationDbId]
+    );
+
+    if (deleteResult.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({
+        success: false,
+        error: 'No previous inspection found to clear at this station',
+        code: 'INSPECTION_NOT_FOUND'
+      });
+    }
+
+    const stationCompletionColumn = ({
+      1: 'station_1_completed_at',
+      2: 'station_2_completed_at',
+      3: 'station_3_completed_at',
+      4: 'station_4_completed_at'
+    })[stationNumber];
+
+    if (stationCompletionColumn) {
+      await client.query(
+        `UPDATE panels
+         SET ${stationCompletionColumn} = NULL,
+             status = 'IN_PROGRESS',
+             current_station_id = $1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2`,
+        [stationDbId, panelId]
+      );
+    }
+
+    await client.query('COMMIT');
+
+    logger.info('Cleared previous station inspection for rescan', {
+      panelId,
+      barcode: normalizedBarcode,
+      stationNumber,
+      stationDbId,
+      line
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        panelId,
+        barcode: normalizedBarcode,
+        stationNumber,
+        stationDbId,
+        clearedInspectionCount: deleteResult.rowCount
+      }
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    logger.error('Failed to clear previous inspection for rescan', {
+      error: error.message,
+      barcode: normalizedBarcode,
+      stationNumber,
+      line
+    });
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to clear previous inspection',
+      code: 'CLEAR_INSPECTION_FAILED'
+    });
+  } finally {
+    client.release();
+  }
+}));
+
+/**
  * @route   POST /api/v1/stations/:id/reset-panel
  * @desc    Reset a panel's workflow to allow re-scanning and reprocessing
  * @access  Private (Inspector role)

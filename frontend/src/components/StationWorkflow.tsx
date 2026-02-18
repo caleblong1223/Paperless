@@ -447,10 +447,22 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       }
       
       // Online mode: Continue with normal server request
-      const panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode, lineSelection);
-      
-      // Note: Rescan detection would be handled by the backend if needed
-      // The PanelInfo interface doesn't include rescan/previousInspection properties
+      let panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode, lineSelection);
+
+      // If this panel was already inspected at this station, let operator decide whether to clear and re-inspect.
+      if (panelInfo.rescan) {
+        const shouldClearPreviousInspection = window.confirm(
+          '⚠️ This panel has already been inspected.\n\nDo you want to clear the previous inspection and inspect again?\n\nOK = Clear previous inspection and inspect again\nCancel = Continue without clearing'
+        );
+
+        if (shouldClearPreviousInspection) {
+          await stationWorkflowService.clearPreviousInspection(currentStationId, barcode, lineSelection);
+          panelInfo = await stationWorkflowService.processBarcodeScan(currentStationId, barcode, lineSelection);
+          setLastActionMessage('Previous inspection cleared. Please inspect the panel again.');
+        } else {
+          setLastActionMessage('Panel was already inspected. Continuing without clearing previous inspection.');
+        }
+      }
       
       setCurrentPanel(panelInfo);
       setPanelWattage(''); // Clear previous wattage

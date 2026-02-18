@@ -6,10 +6,15 @@
 import ExcelJS from 'exceljs';
 import path from 'path';
 import fs from 'fs/promises';
+import { fileURLToPath } from 'url';
 import palletDataService from './palletDataService.js';
 import { ManufacturingLogger } from '../middleware/logger.js';
 import { PANEL_SPECIFICATION_CONFIG } from '../utils/panelSpecificationOverride.js';
 // Removed SPECIFICATION_HELPERS import - no longer needed for Station 4 data
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectRoot = path.resolve(__dirname, '..', '..');
 
 const logger = new ManufacturingLogger('ExcelPalletSheetService');
 
@@ -36,9 +41,12 @@ export class ExcelPalletSheetService {
     this.config = {
       // Excel generation settings
       excel: {
-        templatePath: path.join(process.cwd(), 'CURRENT.xlsx'),
+        templatePaths: [
+          path.join(projectRoot, 'data', 'CURRENT.xlsx'),
+          path.join(projectRoot, 'CURRENT.xlsx')
+        ],
         output: {
-          directory: path.join(process.cwd(), 'backend/exports/excel-pallet-sheets'),
+          directory: path.join(projectRoot, 'backend/exports/excel-pallet-sheets'),
           filenameTemplate: 'pallet-sheet-{palletNumber}-{timestamp}.xlsx',
           retentionDays: 30
         }
@@ -55,6 +63,7 @@ export class ExcelPalletSheetService {
     };
 
     this.generatedSheets = new Map(); // Track generated sheets
+    this.templatePath = null;
   }
 
   /**
@@ -717,19 +726,32 @@ export class ExcelPalletSheetService {
       const excelPath = path.join(this.config.excel.output.directory, filename);
       console.log('📁 Excel path:', excelPath);
 
-      // Load template or create new workbook
+      // Load required template workbook
       let workbook;
-      console.log('📋 Loading Excel template from:', this.config.excel.templatePath);
+      const templatePath = await this.resolveTemplatePath();
+      console.log('📋 Loading Excel template from:', templatePath || '(none found)');
       try {
         workbook = new ExcelJS.Workbook();
-        await workbook.xlsx.readFile(this.config.excel.templatePath);
+        if (!templatePath) {
+          throw new Error('No template workbook found');
+        }
+        await workbook.xlsx.readFile(templatePath);
         console.log('✅ Excel template loaded successfully');
-        this.logger.info('Loaded Excel template', { templatePath: this.config.excel.templatePath });
+        this.logger.info('Loaded Excel template', { templatePath });
       } catch (templateError) {
         console.log('❌ Template loading failed:', templateError.message);
-        this.logger.warn('Template not found, creating new workbook', { error: templateError.message });
-        workbook = new ExcelJS.Workbook();
-        await this.createDefaultTemplate(workbook);
+        this.logger.error('Template loading failed for pallet sheet export', {
+          error: templateError.message,
+          searchedPaths: this.config.excel.templatePaths
+        });
+        throw new ExcelPalletSheetError(
+          'Pallet sheet template workbook could not be loaded',
+          'TEMPLATE_LOAD_FAILED',
+          {
+            error: templateError.message,
+            searchedPaths: this.config.excel.templatePaths
+          }
+        );
       }
 
       // Populate the workbook with pallet data
@@ -805,6 +827,12 @@ export class ExcelPalletSheetService {
       }
       console.log('📄 Worksheet:', worksheet.name);
 
+      // Require template to include an embedded logo image, but do not add a second image.
+      const hasEmbeddedLogo = this.hasEmbeddedTemplateLogo(workbook);
+      if (!hasEmbeddedLogo) {
+        throw new Error('Template workbook does not include an embedded logo image');
+      }
+
       // Populate header information
       console.log('📋 Setting header information...');
 
@@ -830,8 +858,8 @@ export class ExcelPalletSheetService {
     // Cell B3: Pallet Number
     this.setCellValue(worksheet, 'B3', palletData.palletInfo.palletNumber || 'N/A');
 
-    // Cell D2: Weight (panel count × 40 lbs)
-    const weight = panelCount * 40;
+    // Cell D2: Weight (panel count × 20 lbs)
+    const weight = panelCount * 20;
     this.setCellValue(worksheet, 'D2', weight.toString());
 
     // Packout date (when pallet was closed/finished, not when downloaded)
@@ -904,6 +932,51 @@ export class ExcelPalletSheetService {
       });
       throw error;
     }
+  }
+
+  /**
+   * Verify template workbook includes at least one embedded image.
+   * @param {Workbook} workbook - ExcelJS workbook
+   * @returns {boolean} true when embedded image is present
+   */
+  hasEmbeddedTemplateLogo(workbook) {
+    try {
+      const mediaItems = workbook?.model?.media || [];
+      const imageMedia = mediaItems.find(
+        (item) => item?.type === 'image' && item?.buffer && item?.extension
+      );
+
+      if (!imageMedia) {
+        this.logger.warn('No embedded image found in template workbook media');
+        return false;
+      }
+      return true;
+    } catch (error) {
+      this.logger.warn('Failed to validate embedded template logo', { error: error.message });
+      return false;
+    }
+  }
+
+  /**
+   * Resolve an available workbook template path once.
+   * @returns {Promise<string|null>} Template path or null if no file exists
+   */
+  async resolveTemplatePath() {
+    if (this.templatePath) {
+      return this.templatePath;
+    }
+
+    for (const candidatePath of this.config.excel.templatePaths) {
+      try {
+        await fs.access(candidatePath);
+        this.templatePath = candidatePath;
+        return this.templatePath;
+      } catch {
+        // Try next candidate.
+      }
+    }
+
+    return null;
   }
 
   /**

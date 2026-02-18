@@ -149,81 +149,67 @@ export default function PanelHistoryModal({ isOpen, barcode, onClose, stationId 
     setIsLoading(true)
     setError(null)
     try {
-      // Use stations endpoint if stationId is provided, otherwise fall back to barcode endpoint
+      // Prefer stations endpoint because it includes sun simulator summary.
+      // In admin views stationId may be omitted, so try known stations before fallback.
       let history: any[] = []
       let panelData: any = null
       let sunSimSummary: any = null
       let hasEl: boolean = false
-      
-      if (stationId) {
-        // Use stations endpoint which includes sun sim summary
+
+      const stationIdsToTry = stationId ? [stationId] : [1, 2, 3, 4, 5, 6, 7, 8]
+      let stationHistoryLoaded = false
+
+      for (const candidateStationId of stationIdsToTry) {
         try {
-          const historyRes = await apiClient.get(`/api/v1/stations/${stationId}/panel-history/${encodeURIComponent(barcode)}`)
+          const historyRes = await apiClient.get(`/api/v1/stations/${candidateStationId}/panel-history/${encodeURIComponent(barcode)}`)
           const historyData = historyRes.data?.data || historyRes.data
           history = historyData?.history || []
           sunSimSummary = historyData?.sunSimulatorSummary || null
           hasEl = historyData?.hasElHistory || false
-          
-          setSunSimulatorSummary(sunSimSummary)
-          setHasElHistory(hasEl)
-          // Filter out routine scan events - only show significant status changes
-          const filteredHistory = history.filter((e: any) => {
-            const eventType = (e.eventType || e.event_type || '').toUpperCase();
-            // Filter out routine scan events
-            return !['SCAN', 'SCANNED', 'RESCAN', 'BARCODE_SCAN'].includes(eventType);
-          });
-          
-          setEvents(filteredHistory.map((e: any) => ({
-            id: String(e.id),
-            eventType: e.eventType || e.event_type,
-            timestamp: e.timestamp,
-            stationName: e.stationName || e.station_name,
-            success: typeof e.success === 'boolean' ? e.success : undefined,
-            errorMessage: e.errorMessage || e.error_message,
-            finalGrade: e.finalGrade || e.final_grade,
-            palletNumber: e.palletNumber || e.pallet_number,
-            palletId: e.palletId || e.pallet_id,
-            palletizedAt: e.palletizedAt || e.palletized_at
-          })))
+          stationHistoryLoaded = true
+          break
         } catch (historyError: any) {
-          console.error('Failed to load panel history from stations endpoint:', historyError)
-          setEvents([])
-          if (!panelData) {
-            throw new Error(historyError?.data?.message || historyError?.message || 'Failed to load panel history')
-          }
-        }
-      } else {
-        // Fall back to barcode endpoint
-      try {
-        const historyRes = await apiClient.get(`/api/v1/barcode/history/${encodeURIComponent(barcode)}`)
-        history = Array.isArray(historyRes.data) ? historyRes.data : historyRes.data?.history || []
-        // Filter out routine scan events - only show significant status changes
-        const filteredHistory = history.filter((e: any) => {
-          const eventType = (e.eventType || e.event_type || '').toUpperCase();
-          // Filter out routine scan events
-          return !['SCAN', 'SCANNED', 'RESCAN', 'BARCODE_SCAN'].includes(eventType);
-        });
-        
-        setEvents(filteredHistory.map((e: any) => ({
-          id: String(e.id),
-          eventType: e.eventType || e.event_type,
-          timestamp: e.timestamp,
-          stationName: e.stationName || e.station_name,
-          success: typeof e.success === 'boolean' ? e.success : undefined,
-          errorMessage: e.errorMessage || e.error_message,
-          finalGrade: e.finalGrade || e.final_grade,
-          palletNumber: e.palletNumber || e.pallet_number,
-          palletId: e.palletId || e.pallet_id,
-          palletizedAt: e.palletizedAt || e.palletized_at
-        })))
-      } catch (historyError: any) {
-        console.error('Failed to load barcode history:', historyError)
-        setEvents([])
-        if (!panelData) {
-          throw new Error(historyError?.data?.message || historyError?.message || 'Failed to load barcode history')
+          const status = historyError?.response?.status || historyError?.status
+          if (status !== 404 && stationId) {
+            console.error('Failed to load panel history from stations endpoint:', historyError)
           }
         }
       }
+
+      if (!stationHistoryLoaded) {
+        // Final fallback for legacy paths where station endpoint is unavailable.
+        try {
+          const historyRes = await apiClient.get(`/api/v1/barcode/history/${encodeURIComponent(barcode)}`)
+          history = Array.isArray(historyRes.data) ? historyRes.data : historyRes.data?.history || []
+        } catch (historyError: any) {
+          console.error('Failed to load barcode history:', historyError)
+          setEvents([])
+          if (!panelData) {
+            throw new Error(historyError?.data?.message || historyError?.message || 'Failed to load barcode history')
+          }
+        }
+      }
+
+      setSunSimulatorSummary(sunSimSummary)
+      setHasElHistory(hasEl)
+      // Filter out routine scan events - only show significant status changes
+      const filteredHistory = history.filter((e: any) => {
+        const eventType = (e.eventType || e.event_type || '').toUpperCase();
+        return !['SCAN', 'SCANNED', 'RESCAN', 'BARCODE_SCAN'].includes(eventType);
+      });
+      
+      setEvents(filteredHistory.map((e: any) => ({
+        id: String(e.id),
+        eventType: e.eventType || e.event_type,
+        timestamp: e.timestamp,
+        stationName: e.stationName || e.station_name,
+        success: typeof e.success === 'boolean' ? e.success : undefined,
+        errorMessage: e.errorMessage || e.error_message,
+        finalGrade: e.finalGrade || e.final_grade,
+        palletNumber: e.palletNumber || e.pallet_number,
+        palletId: e.palletId || e.pallet_id,
+        palletizedAt: e.palletizedAt || e.palletized_at
+      })))
 
       // Load panel data (this might fail if panel doesn't exist, but that's OK)
       try {

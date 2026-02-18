@@ -6,7 +6,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import apiClient from '../../services/apiClient';
-import { requestDeduplication } from '../../utils/requestDeduplication';
 import { 
   CubeIcon,
   DocumentTextIcon,
@@ -117,6 +116,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [selectedOrderFilter, setSelectedOrderFilter] = useState<number | null>(null);
   const [showOrderSelectModal, setShowOrderSelectModal] = useState(false);
+  const [orderSearchTerm, setOrderSearchTerm] = useState('');
   const [currentOrderPage, setCurrentOrderPage] = useState(1);
   const orderPageSize = 10;
   // Pagination for pallets
@@ -218,15 +218,21 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     return allOptions;
   }, [pallets, manufacturingOrders]);
 
+  const filteredOrderOptions = useMemo(() => {
+    const trimmed = orderSearchTerm.trim().toLowerCase();
+    if (!trimmed) return orderOptions;
+    return orderOptions.filter((order) => order.orderNumber.toLowerCase().includes(trimmed));
+  }, [orderOptions, orderSearchTerm]);
+
   // Pagination for order selection modal
   const totalOrderPages = useMemo(() => {
-    return orderOptions.length === 0 ? 1 : Math.ceil(orderOptions.length / orderPageSize);
-  }, [orderOptions.length, orderPageSize]);
+    return filteredOrderOptions.length === 0 ? 1 : Math.ceil(filteredOrderOptions.length / orderPageSize);
+  }, [filteredOrderOptions.length, orderPageSize]);
 
   const paginatedOrders = useMemo(() => {
     const start = (currentOrderPage - 1) * orderPageSize;
-    return orderOptions.slice(start, start + orderPageSize);
-  }, [orderOptions, currentOrderPage, orderPageSize]);
+    return filteredOrderOptions.slice(start, start + orderPageSize);
+  }, [filteredOrderOptions, currentOrderPage, orderPageSize]);
 
   // Reset to page 1 when modal opens
   useEffect(() => {
@@ -234,6 +240,10 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
       setCurrentOrderPage(1);
     }
   }, [showOrderSelectModal]);
+
+  useEffect(() => {
+    setCurrentOrderPage(1);
+  }, [orderSearchTerm]);
 
   // Get selected order display name
   const selectedOrderName = useMemo(() => {
@@ -704,44 +714,38 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     }
 
     try {
-      // Clear deduplication cache if forcing refresh or if we had a 429 error
-      if (forceRefresh) {
-        requestDeduplication.clear('manufacturing_orders_pallet_management');
+      const pageSize = 100;
+      const maxPages = 20; // Safety guard: up to 2,000 records
+      const allOrders: any[] = [];
+
+      const extractOrders = (result: any): any[] => {
+        if (Array.isArray(result)) return result;
+        if (result?.data && Array.isArray(result.data)) return result.data;
+        if (result?.success && Array.isArray(result.data)) return result.data;
+        return [];
+      };
+
+      for (let page = 0; page < maxPages; page += 1) {
+        const offset = page * pageSize;
+        const result = await apiClient.getManufacturingOrders(
+          {
+            limit: String(pageSize),
+            offset: String(offset)
+          },
+          forceRefresh && page === 0
+        );
+
+        const batch = extractOrders(result);
+        allOrders.push(...batch);
+
+        if (batch.length < pageSize) {
+          break;
+        }
       }
 
-      // Load all manufacturing orders (not just ACTIVE) to populate the dropdown
-      // Filter out SHIPPED orders in the UI instead
-      const result = await requestDeduplication.execute(
-        'manufacturing_orders_pallet_management',
-        () => apiClient.getManufacturingOrders({}),
-        { ttl: 5000, force: forceRefresh } // 5 second deduplication window
-      );
-      
-      console.log('[loadManufacturingOrders] API response:', {
-        hasResult: !!result,
-        hasData: !!result?.data,
-        dataType: Array.isArray(result?.data) ? 'array' : typeof result?.data,
-        dataLength: Array.isArray(result?.data) ? result.data.length : 'N/A',
-        sampleData: Array.isArray(result?.data) ? result.data.slice(0, 2) : result?.data
-      });
-      
-      // Handle response structure: { success: true, data: [...], meta: {...} }
-      // The API might return data directly or wrapped in a data property
-      let orders = [];
-      if (Array.isArray(result)) {
-        orders = result;
-      } else if (result?.data && Array.isArray(result.data)) {
-        orders = result.data;
-      } else if (result?.success && Array.isArray(result.data)) {
-        orders = result.data;
-      }
-      
-      const validOrders = Array.isArray(orders) ? orders.filter((order: any) => order.status !== 'SHIPPED') : [];
+      const validOrders = allOrders.filter((order: any) => order.status !== 'SHIPPED');
       console.log('[loadManufacturingOrders] Setting manufacturing orders:', {
-        resultType: typeof result,
-        hasData: !!result?.data,
-        isArray: Array.isArray(result),
-        total: orders.length,
+        total: allOrders.length,
         valid: validOrders.length,
         sample: validOrders.slice(0, 3).map((o: any) => ({ id: o.id, orderNumber: o.orderNumber, status: o.status }))
       });
@@ -749,8 +753,6 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
     } catch (error: any) {
       console.error('Failed to load manufacturing orders:', error);
       if (error?.status === 429) {
-        // Clear the deduplication cache so we can retry after the rate limit expires
-        requestDeduplication.clear('manufacturing_orders_pallet_management');
         const retryAfter = error?.response?.headers?.get('Retry-After') || error?.data?.retryAfter || '60';
         const retrySeconds = parseInt(retryAfter, 10);
         console.warn(`Rate limited on manufacturing orders endpoint. Backing off for ${retrySeconds}s`);
@@ -1276,14 +1278,22 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
         size="lg"
       >
         <div className="space-y-4">
+          <div className="relative">
+            <MagnifyingGlassIcon className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={orderSearchTerm}
+              onChange={(e) => setOrderSearchTerm(e.target.value)}
+              placeholder="Search by order number"
+              className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
           {orderOptions.length === 0 ? (
             <div className="text-center py-8 space-y-4">
               <p className="text-gray-600">No manufacturing orders available</p>
               <Button
                 variant="secondary"
                 onClick={() => {
-                  // Force refresh by clearing cache and retrying
-                  requestDeduplication.clear('manufacturing_orders_pallet_management');
                   loadManufacturingOrders(true);
                 }}
               >
@@ -1298,6 +1308,10 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
               <p className="text-xs text-orange-600 mt-2">
                 If you see rate limit errors, wait a moment and try the Reload button again.
               </p>
+            </div>
+          ) : filteredOrderOptions.length === 0 ? (
+            <div className="text-center py-8">
+              <p className="text-gray-600">No matching manufacturing orders</p>
             </div>
           ) : (
             <>
@@ -1349,7 +1363,7 @@ export default function PalletManagementDashboard({ className = '' }: PalletMana
                 </table>
               </div>
               
-              {orderOptions.length > orderPageSize && (
+              {filteredOrderOptions.length > orderPageSize && (
                 <div className="flex items-center justify-between px-2 py-3 border-t">
                   <Button
                     variant="secondary"
@@ -1407,10 +1421,57 @@ function ManualPalletCreationModal({
   onPalletCreated
 }: ManualPalletCreationModalProps) {
   const [selectedMO, setSelectedMO] = useState<string>('');
+  const [showOrderSelectModal, setShowOrderSelectModal] = useState(false);
+  const [orderSearchTerm, setOrderSearchTerm] = useState('');
+  const [currentOrderPage, setCurrentOrderPage] = useState(1);
+  const orderPageSize = 10;
   const [capacity, setCapacity] = useState<string>('25');
   const [quantity, setQuantity] = useState<string>('25');
   const [isPartialPallet, setIsPartialPallet] = useState<boolean>(false);
   const [isCreating, setIsCreating] = useState(false);
+
+  const orderOptions = useMemo(() => {
+    return manufacturingOrders
+      .filter((order) => {
+        const orderId = Number(order.id);
+        return !isNaN(orderId);
+      })
+      .map((order) => ({
+        id: Number(order.id),
+        orderNumber: order.orderNumber,
+        panelType: order.panelType,
+        progress: `${order.completedQuantity}/${order.targetQuantity}`,
+        sortTimestamp: orderCompletedOrCreatedAt(order),
+        createdAt: order.createdAt || order.completedAt || new Date().toISOString(),
+      }))
+      .sort((a, b) => b.sortTimestamp - a.sortTimestamp);
+  }, [manufacturingOrders]);
+
+  const filteredOrderOptions = useMemo(() => {
+    const trimmed = orderSearchTerm.trim().toLowerCase();
+    if (!trimmed) return orderOptions;
+    return orderOptions.filter((order) =>
+      order.orderNumber.toLowerCase().includes(trimmed) ||
+      (order.panelType || '').toLowerCase().includes(trimmed)
+    );
+  }, [orderOptions, orderSearchTerm]);
+
+  const totalOrderPages = useMemo(() => {
+    return filteredOrderOptions.length === 0 ? 1 : Math.ceil(filteredOrderOptions.length / orderPageSize);
+  }, [filteredOrderOptions.length, orderPageSize]);
+
+  const paginatedOrders = useMemo(() => {
+    const start = (currentOrderPage - 1) * orderPageSize;
+    return filteredOrderOptions.slice(start, start + orderPageSize);
+  }, [filteredOrderOptions, currentOrderPage, orderPageSize]);
+
+  const selectedOrderName = useMemo(() => {
+    if (!selectedMO) return null;
+    const selectedId = Number(selectedMO);
+    if (isNaN(selectedId)) return null;
+    const order = orderOptions.find((o) => o.id === selectedId);
+    return order?.orderNumber || null;
+  }, [selectedMO, orderOptions]);
 
   // Update quantity when capacity changes, but don't exceed capacity
   const handleCapacityChange = (newCapacity: string) => {
@@ -1431,11 +1492,24 @@ function ManualPalletCreationModal({
   useEffect(() => {
     if (!isOpen) {
       setSelectedMO('');
+      setShowOrderSelectModal(false);
+      setOrderSearchTerm('');
+      setCurrentOrderPage(1);
       setCapacity('25');
       setQuantity('25');
       setIsPartialPallet(false);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (showOrderSelectModal) {
+      setCurrentOrderPage(1);
+    }
+  }, [showOrderSelectModal]);
+
+  useEffect(() => {
+    setCurrentOrderPage(1);
+  }, [orderSearchTerm]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1444,7 +1518,11 @@ function ManualPalletCreationModal({
     // Use quantity only if partial pallet is checked, otherwise use capacity
     const quantityNum = isPartialPallet ? parseInt(quantity) : capacityNum;
     
-    if (isNaN(moId) || isNaN(capacityNum)) return;
+    if (isNaN(moId)) {
+      alert('Please select a manufacturing order.');
+      return;
+    }
+    if (isNaN(capacityNum)) return;
     if (isPartialPallet && (isNaN(quantityNum) || quantityNum < 1 || quantityNum > capacityNum)) {
       alert(`Quantity must be between 1 and ${capacityNum}`);
       return;
@@ -1498,19 +1576,40 @@ function ManualPalletCreationModal({
           <label className="block text-sm font-medium text-gray-700 mb-1">
             Manufacturing Order
           </label>
-          <select
-            value={selectedMO}
-            onChange={(e) => setSelectedMO(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-            required
-          >
-            <option value="">Select Manufacturing Order</option>
-            {manufacturingOrders.map((mo) => (
-              <option key={mo.id} value={mo.id}>
-                {mo.orderNumber} - {mo.panelType} ({mo.completedQuantity}/{mo.targetQuantity})
-              </option>
-            ))}
-          </select>
+          {selectedOrderName ? (
+            <div className="flex items-center space-x-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setShowOrderSelectModal(true)}
+                title={`Current order: ${selectedOrderName}. Click to change.`}
+                className="flex-1 justify-between"
+              >
+                <span className="truncate">{selectedOrderName}</span>
+                <span className="ml-2 text-xs text-gray-500">Change</span>
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setSelectedMO('')}
+                title="Clear selected manufacturing order"
+              >
+                <XMarkIcon className="h-4 w-4" />
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowOrderSelectModal(true)}
+              title="Select manufacturing order"
+              className="w-full justify-center"
+            >
+              <MagnifyingGlassIcon className="h-4 w-4 mr-2" />
+              Select Order
+            </Button>
+          )}
         </div>
         
         <div>
@@ -1614,6 +1713,114 @@ function ManualPalletCreationModal({
           </Button>
         </div>
       </form>
+
+      <Modal
+        isOpen={showOrderSelectModal}
+        onClose={() => setShowOrderSelectModal(false)}
+        title="Select Manufacturing Order"
+        size="lg"
+      >
+        <div className="space-y-4">
+          <div className="relative">
+            <MagnifyingGlassIcon className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={orderSearchTerm}
+              onChange={(e) => setOrderSearchTerm(e.target.value)}
+              placeholder="Search by order number or panel type"
+              className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          {orderOptions.length === 0 ? (
+            <div className="text-center py-8">
+              <p className="text-gray-600">No manufacturing orders available</p>
+            </div>
+          ) : filteredOrderOptions.length === 0 ? (
+            <div className="text-center py-8">
+              <p className="text-gray-600">No matching manufacturing orders</p>
+            </div>
+          ) : (
+            <>
+              <div className="max-h-96 overflow-y-auto border rounded-lg">
+                <table className="min-w-full">
+                  <thead className="bg-gray-50 sticky top-0">
+                    <tr>
+                      <th className="text-left py-3 px-4 font-semibold text-gray-900">Order Number</th>
+                      <th className="text-left py-3 px-4 font-semibold text-gray-900">Panel Type</th>
+                      <th className="text-left py-3 px-4 font-semibold text-gray-900">Progress</th>
+                      <th className="text-left py-3 px-4 font-semibold text-gray-900">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {paginatedOrders.map((order) => (
+                      <tr
+                        key={order.id}
+                        className={`hover:bg-gray-50 cursor-pointer ${
+                          Number(selectedMO) === order.id ? 'bg-blue-50' : ''
+                        }`}
+                        onClick={() => {
+                          setSelectedMO(String(order.id));
+                          setShowOrderSelectModal(false);
+                        }}
+                      >
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-gray-900">{order.orderNumber}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="text-sm text-gray-700">{order.panelType || 'N/A'}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="text-sm text-gray-600">{order.progress}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedMO(String(order.id));
+                              setShowOrderSelectModal(false);
+                            }}
+                          >
+                            Select
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {filteredOrderOptions.length > orderPageSize && (
+                <div className="flex items-center justify-between px-2 py-3 border-t">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setCurrentOrderPage((prev) => Math.max(1, prev - 1))}
+                    disabled={currentOrderPage === 1}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-sm text-gray-600">
+                    Page {currentOrderPage} of {totalOrderPages}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setCurrentOrderPage((prev) => Math.min(totalOrderPages, prev + 1))}
+                    disabled={currentOrderPage === totalOrderPages}
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Modal>
     </Modal>
   );
 }

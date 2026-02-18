@@ -165,19 +165,6 @@ export default function FinalizedPanels() {
     }
   };
 
-  const getSeverityColor = (severity: string) => {
-    switch (severity) {
-      case 'CRITICAL':
-        return 'text-red-600 bg-red-50';
-      case 'MAJOR':
-        return 'text-orange-600 bg-orange-50';
-      case 'MINOR':
-        return 'text-yellow-600 bg-yellow-50';
-      default:
-        return 'text-gray-600 bg-gray-50';
-    }
-  };
-
   if (isLoading && panels.length === 0) {
     return (
       <div className="flex justify-center items-center p-8">
@@ -261,8 +248,6 @@ export default function FinalizedPanels() {
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Barcode</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Decision</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Failure</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Category</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Severity</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Station</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Supervisor</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Decided At</th>
@@ -272,7 +257,7 @@ export default function FinalizedPanels() {
             <tbody className="bg-white divide-y divide-gray-200">
               {panels.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
                     No Decided Non-Spec Panels found
                   </td>
                 </tr>
@@ -287,16 +272,6 @@ export default function FinalizedPanels() {
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-600">
                       {panel.failure_description}
-                    </td>
-                    <td className="px-4 py-3 text-sm">
-                      <span className="text-xs font-medium px-2 py-1 rounded bg-gray-100">
-                        {panel.failure_category}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm">
-                      <span className={`text-xs font-medium px-2 py-1 rounded ${getSeverityColor(panel.severity)}`}>
-                        {panel.severity}
-                      </span>
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-600">
                       Station {panel.failure_station_number}
@@ -337,4 +312,3 @@ export default function FinalizedPanels() {
     </div>
   );
 }
-

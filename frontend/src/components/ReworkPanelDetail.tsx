@@ -7,7 +7,6 @@ import React, { useState, useEffect } from 'react';
 import {
   CheckCircleIcon,
   XCircleIcon,
-  PencilIcon,
   UserIcon,
   ClipboardDocumentCheckIcon,
   ExclamationTriangleIcon
@@ -15,6 +14,7 @@ import {
 import { Card } from './ui/Card';
 import { Button } from './ui/Button';
 import { LoadingSpinner } from './ui/LoadingSpinner';
+import { normalizePanelTypeToFamily } from '../utils/panelTypeRules';
 
 interface ReworkPanelDetailProps {
   panelId: string;
@@ -36,9 +36,6 @@ interface PanelDetails {
   supervisor_notes: string | null;
   supervisor_decision: string | null;
   failure_description: string;
-  failure_category: string;
-  severity: string;
-  priority: number;
   hours_in_queue: number;
 }
 
@@ -63,11 +60,10 @@ const COMMON_FAIL_CHECKLIST = [
   'Other'
 ];
 
-export default function ReworkPanelDetail({ panelId, onDecision, onClose }: ReworkPanelDetailProps) {
+export default function ReworkPanelDetail({ panelId, onDecision }: ReworkPanelDetailProps) {
   const [panelDetails, setPanelDetails] = useState<PanelDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isEditing, setIsEditing] = useState(false);
   const [supervisorChecklist, setSupervisorChecklist] = useState<Set<string>>(new Set());
   const [supervisorNotes, setSupervisorNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -144,7 +140,6 @@ export default function ReworkPanelDetail({ panelId, onDecision, onClose }: Rewo
     try {
       setIsSubmitting(true);
       await onDecision(decision, supervisorNotes, Array.from(supervisorChecklist));
-      setIsEditing(false);
     } catch (err: any) {
       alert(`Failed to submit decision: ${err.message}`);
     } finally {
@@ -178,32 +173,34 @@ export default function ReworkPanelDetail({ panelId, onDecision, onClose }: Rewo
     'jboxed': 'Jboxed',
     'not_jboxed': 'Not Jboxed'
   };
+  const isAlreadyMarkedForRework = panelDetails.supervisor_decision === 'R';
+
+  const formatPanelTypeAsWattage = (panelType: string | null | undefined): string => {
+    if (!panelType) return 'Unknown';
+
+    const family = normalizePanelTypeToFamily(panelType);
+    if (family) return family;
+
+    const normalized = panelType.trim().toUpperCase();
+    const numericMatch = normalized.match(/^(\d{3})/);
+    if (numericMatch) {
+      return `${numericMatch[1]}W`;
+    }
+
+    return panelType;
+  };
 
   return (
     <div className="space-y-6">
       {/* Panel Header */}
       <Card>
         <div className="p-6">
-          <div className="flex items-center justify-between mb-4">
+          <div className="mb-4">
             <div>
               <h2 className="text-2xl font-bold text-gray-900">{panelDetails.barcode}</h2>
               <p className="text-sm text-gray-600 mt-1">
-                {panelDetails.panel_type} • Station {panelDetails.failure_station_number} • {panelDetails.failure_category}
+                {formatPanelTypeAsWattage(panelDetails.panel_type)} • Station {panelDetails.failure_station_number}
               </p>
-            </div>
-            <div className="flex items-center space-x-2">
-              <span className={`px-3 py-1 rounded-full text-sm font-medium ${
-                panelDetails.priority >= 8 ? 'bg-red-100 text-red-800' :
-                panelDetails.priority >= 4 ? 'bg-yellow-100 text-yellow-800' :
-                'bg-green-100 text-green-800'
-              }`}>
-                Priority {panelDetails.priority}/10
-              </span>
-              {onClose && (
-                <Button variant="ghost" size="sm" onClick={onClose}>
-                  Close
-                </Button>
-              )}
             </div>
           </div>
 
@@ -275,27 +272,17 @@ export default function ReworkPanelDetail({ panelId, onDecision, onClose }: Rewo
       {/* Supervisor Editing Section */}
       <Card>
         <div className="p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center">
-              <ClipboardDocumentCheckIcon className="h-5 w-5 text-purple-600 mr-2" />
-              <h3 className="text-lg font-semibold text-gray-900">Supervisor Decision</h3>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setIsEditing(!isEditing)}
-            >
-              <PencilIcon className="h-4 w-4 mr-1" />
-              {isEditing ? 'Cancel Edit' : 'Edit Checklist'}
-            </Button>
+          <div className="flex items-center mb-4">
+            <ClipboardDocumentCheckIcon className="h-5 w-5 text-purple-600 mr-2" />
+            <h3 className="text-lg font-semibold text-gray-900">Supervisor Decision</h3>
           </div>
 
           {/* Failure Checklist Editor */}
           <div className="mb-4">
             <label className="block text-sm font-medium text-gray-700 mb-2">
-              Failure Checklist {isEditing && '(Edit as needed)'}
+              Failure Checklist
             </label>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto border border-gray-200 rounded-lg p-3 bg-gray-50">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 border border-gray-200 rounded-lg p-3 bg-gray-50">
               {COMMON_FAIL_CHECKLIST.map(item => {
                 const isSelected = supervisorChecklist.has(item);
                 const wasOperatorSelected = panelDetails.operator_failure_checklist?.includes(item);
@@ -311,7 +298,6 @@ export default function ReworkPanelDetail({ panelId, onDecision, onClose }: Rewo
                       type="checkbox"
                       checked={isSelected}
                       onChange={() => handleChecklistToggle(item)}
-                      disabled={!isEditing}
                       className="mt-0.5 h-4 w-4 text-purple-600 border-gray-300 rounded focus:ring-purple-500"
                     />
                     <span className="text-sm text-gray-700">
@@ -366,11 +352,12 @@ export default function ReworkPanelDetail({ panelId, onDecision, onClose }: Rewo
             <Button
               variant="primary"
               onClick={() => handleDecision('R')}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isAlreadyMarkedForRework}
               className="flex items-center justify-center"
+              title={isAlreadyMarkedForRework ? 'Panel is already marked for rework' : undefined}
             >
               <ClipboardDocumentCheckIcon className="h-5 w-5 mr-2" />
-              R - Rework
+              {isAlreadyMarkedForRework ? 'R - Rework (Already Set)' : 'R - Rework'}
             </Button>
             <Button
               variant="success"
@@ -394,4 +381,3 @@ export default function ReworkPanelDetail({ panelId, onDecision, onClose }: Rewo
     </div>
   );
 }
-

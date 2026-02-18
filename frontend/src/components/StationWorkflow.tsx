@@ -757,8 +757,9 @@ export default function StationWorkflow({ stationId: propStationId, className = 
       setIsProcessing(true);
       setError(null);
 
-      // Station 4: Validate wattage is entered and within acceptable range for panel type
-      if (currentStationId === 4) {
+      // Station 4 PASS flow: Validate wattage is entered and within acceptable range for panel type.
+      // FAIL flow should not block on wattage range/value.
+      if (currentStationId === 4 && inspectionResult === 'PASS') {
         if (!panelWattage || parseFloat(panelWattage) <= 0) {
           setError('Panel wattage is required for Station 4');
           setIsProcessing(false);
@@ -1391,11 +1392,11 @@ export default function StationWorkflow({ stationId: propStationId, className = 
                       placeholder="Enter measured wattage..."
                       className="flex-1 rounded border border-gray-300 px-4 py-3 text-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                       disabled={isProcessing}
-                      required
+                      required={inspectionResult === 'PASS'}
                     />
                     <span className="text-gray-600 font-medium">W</span>
                   </div>
-                  <p className="mt-1 text-xs text-gray-600">Required field - Enter the measured maximum power output</p>
+                  <p className="mt-1 text-xs text-gray-600">Required for PASS. For FAIL, any value (or blank) is allowed.</p>
                 </div>
               )}
 
@@ -1627,7 +1628,7 @@ export default function StationWorkflow({ stationId: propStationId, className = 
               disabled={
                 isProcessing || 
                 !inspectionResult || 
-                (currentStationId === 4 && (!panelWattage || parseFloat(panelWattage) <= 0))
+                (currentStationId === 4 && inspectionResult === 'PASS' && (!panelWattage || parseFloat(panelWattage) <= 0))
               }
               className="flex-1 touch-button btn-primary px-8 py-5 text-lg focus:outline-4 focus:outline-offset-2"
             >

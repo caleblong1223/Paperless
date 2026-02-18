@@ -112,15 +112,8 @@ function isDevelopmentMode(): boolean {
   if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'development') {
     return true;
   }
-  // Fallback to import.meta for Vite (only in browser/Vite context)
-  // Use eval to avoid TypeScript compilation of import.meta
-  try {
-    // eslint-disable-next-line no-eval
-    const importMeta = eval('typeof import.meta !== "undefined" ? import.meta : undefined');
-    return importMeta?.env?.MODE === 'development';
-  } catch {
-    return false;
-  }
+  // Fallback to Vite runtime env.
+  return import.meta.env.MODE === 'development';
 }
 
 export class StationWorkflowService {

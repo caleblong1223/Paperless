@@ -153,6 +153,7 @@ export default function Dashboard() {
         'inspections': '/api/v1/exports/inspections.csv',
         'manufacturing_orders': '/api/v1/exports/manufacturing-orders.csv',
         'rework': '/api/v1/exports/rework.csv',
+        'decided_non_spec_panels': '/api/v1/exports/decided-non-spec-panels.csv',
         'pallets': '/api/v1/exports/pallets.csv',
         'sun_simulator': '/api/v1/exports/sun-simulator.csv',
         'el_images': '/api/v1/exports/el-images.csv',
@@ -431,6 +432,18 @@ export default function Dashboard() {
                 Rework
               </button>
               <button
+                onClick={() => handleExport('decided_non_spec_panels')}
+                disabled={isExporting !== null}
+                className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
+              >
+                {isExporting === 'decided_non_spec_panels' ? (
+                  <ArrowPathIcon className="h-5 w-5 mr-2 animate-spin" />
+                ) : (
+                  <ArrowDownTrayIcon className="h-5 w-5 mr-2" />
+                )}
+                Decided Non-Spec Panels
+              </button>
+              <button
                 onClick={() => handleExportClick('pallets')}
                 disabled={isExporting !== null}
                 className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
@@ -469,7 +482,7 @@ export default function Dashboard() {
               <button
                 onClick={() => handleExportClick('el_images_zip')}
                 disabled={isExporting !== null}
-                className="flex items-center justify-center px-4 py-3 bg-blue-50 hover:bg-blue-100 border border-blue-300 rounded-lg text-blue-700 font-medium transition-colors disabled:opacity-50"
+                className="flex items-center justify-center px-4 py-3 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-lg text-gray-700 font-medium transition-colors disabled:opacity-50"
               >
                 {isExporting === 'el_images_zip' ? (
                   <ArrowPathIcon className="h-5 w-5 mr-2 animate-spin" />

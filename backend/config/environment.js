@@ -4,10 +4,21 @@
 import dotenv from 'dotenv';
 import path from 'path';
 
-// Load environment variables from backend/.env regardless of module system
-// Use the directory of this config file to find the .env file
-const envPath = path.resolve(path.dirname(import.meta.url.replace('file://', '')), '../.env');
-dotenv.config({ path: envPath });
+// Load environment variables from backend/.env without relying on import.meta
+// (keeps Jest/CommonJS test transforms compatible).
+const cwd = process.cwd();
+const candidateEnvPaths = [
+  path.resolve(cwd, '.env'),
+  path.resolve(cwd, 'backend/.env'),
+  path.resolve(cwd, '../backend/.env')
+];
+
+for (const candidatePath of candidateEnvPaths) {
+  const result = dotenv.config({ path: candidatePath });
+  if (!result.error) {
+    break;
+  }
+}
 
 const environment = process.env.NODE_ENV || 'development';
 

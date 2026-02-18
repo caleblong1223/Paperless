@@ -5,15 +5,9 @@ type AnalyticsEvent = {
 };
 
 function resolveAnalyticsEndpoint(): string {
-  // Prefer Vite env (runtime) via import.meta, but avoid hard dependency for Jest
-  try {
-    // eslint-disable-next-line no-eval
-    const viteEnv = eval('typeof import.meta !== "undefined" ? import.meta.env : undefined');
-    if (viteEnv?.VITE_ANALYTICS_URL) {
-      return viteEnv.VITE_ANALYTICS_URL as string;
-    }
-  } catch {
-    // ignore - Not running in Vite context
+  // Prefer Vite env (runtime).
+  if (import.meta.env.VITE_ANALYTICS_URL) {
+    return import.meta.env.VITE_ANALYTICS_URL as string;
   }
 
   // Fallback to process.env for Jest/Node environments

@@ -220,28 +220,22 @@ async function testMOValidation() {
       throw new Error(`Test 1 failed unexpectedly: ${error.message}`);
     }
 
-    // Step 9: Test 2 - Add panel from MO2 to pallet (should fail)
-    log('\n📦 Step 8: Test 2 - Adding panel from MO2 to pallet (should fail)...', 'blue');
+    // Step 9: Test 2 - Add panel from MO2 to pallet (should succeed with mixed-MO support)
+    log('\n📦 Step 8: Test 2 - Adding panel from MO2 to pallet (mixed-MO allowed)...', 'blue');
     let test2Passed = false;
     try {
-      await palletGenerationService.addPanelToPallet({
+      const result2 = await palletGenerationService.addPanelToPallet({
         palletId: pallet1Id,
         panelId: panel2Id,
         addedBy: testUserId,
         finalGrade: 'A'
       });
-      log(`✗ FAILED: Panel ${barcode2} was incorrectly added to pallet`, 'red');
-      throw new Error('Test 2 failed: Panel from different MO was added to pallet');
+      log(`✓ SUCCESS: Panel ${barcode2} added to pallet (Position: ${result2.position})`, 'green');
+      test2Passed = true;
     } catch (error) {
-      if (error.code === 'MO_MISMATCH') {
-        log(`✓ SUCCESS: Validation correctly rejected panel from different MO`, 'green');
-        log(`  Error message: ${error.message}`, 'yellow');
-        test2Passed = true;
-      } else {
-        log(`✗ FAILED: Wrong error type. Expected MO_MISMATCH, got: ${error.code}`, 'red');
-        log(`  Error message: ${error.message}`, 'red');
-        throw new Error(`Test 2 failed with unexpected error: ${error.message}`);
-      }
+      log(`✗ FAILED: ${error.message}`, 'red');
+      log(`  Error code: ${error.code}`, 'red');
+      throw new Error(`Test 2 failed unexpectedly: ${error.message}`);
     }
 
     // Summary
@@ -250,11 +244,11 @@ async function testMOValidation() {
     log('='.repeat(70), 'cyan');
     log('✓ Test 1: Adding panel from same MO - PASSED', 'green');
     if (test2Passed) {
-      log('✓ Test 2: Rejecting panel from different MO - PASSED', 'green');
+      log('✓ Test 2: Adding panel from different MO - PASSED', 'green');
     } else {
-      log('✗ Test 2: Rejecting panel from different MO - FAILED', 'red');
+      log('✗ Test 2: Adding panel from different MO - FAILED', 'red');
     }
-    log('\n✅ All MO validation tests passed!', 'green');
+    log('\n✅ Mixed-MO pallet validation tests passed!', 'green');
 
   } catch (error) {
     log('\n' + '='.repeat(70), 'red');
@@ -318,4 +312,3 @@ testMOValidation()
     console.error(error);
     process.exit(1);
   });
-

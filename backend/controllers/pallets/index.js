@@ -807,11 +807,12 @@ class PalletController {
       console.log('Generating Excel for pallet:', palletId, 'with options:', options);
       const startTime = Date.now();
       let result;
+      let timeoutId;
       try {
         // Add timeout wrapper for Excel generation (2 minutes)
         const generationPromise = excelPalletSheetService.generatePalletSheet(palletId, options);
         const timeoutPromise = new Promise((_, reject) => {
-          setTimeout(() => {
+          timeoutId = setTimeout(() => {
             reject(new Error('Excel generation timed out after 2 minutes'));
           }, 120000); // 2 minute timeout
         });
@@ -829,6 +830,10 @@ class PalletController {
           error: genError.message,
           elapsedTime: `${elapsedTime}s`
         });
+      } finally {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
       }
 
       logger.info('Excel pallet sheet downloaded via API', {
@@ -1238,8 +1243,6 @@ class PalletController {
 }
 
 export default new PalletController();
-
-
 
 
 

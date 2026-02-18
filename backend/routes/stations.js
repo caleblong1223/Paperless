@@ -400,6 +400,7 @@ router.post('/:id/scan', authenticateToken, asyncHandler(async (req, res) => {
 
   // Normalize barcode (trim whitespace, uppercase for consistency)
   const normalizedBarcode = String(barcode).trim().toUpperCase();
+  let moBarcodeRecord = null;
 
   // Get station configuration
   let station = null;
@@ -444,6 +445,45 @@ router.post('/:id/scan', authenticateToken, asyncHandler(async (req, res) => {
         },
         workflowState
       }
+    });
+  }
+
+  // Strict guard: barcode must exist in mo_barcodes before any panel create/update logic.
+  try {
+    const moBarcodeCheckQuery = `
+      SELECT
+        mb.barcode,
+        mb.mo_id,
+        mo.order_number
+      FROM mo_barcodes mb
+      LEFT JOIN manufacturing_orders mo ON mb.mo_id = mo.id
+      WHERE UPPER(TRIM(mb.barcode)) = $1
+        AND mb.deleted_at IS NULL
+      LIMIT 1
+    `;
+    const moBarcodeCheckResult = await db.query(moBarcodeCheckQuery, [normalizedBarcode]);
+
+    if (moBarcodeCheckResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Barcode is invalid or not assigned to any manufacturing order.',
+        code: 'BARCODE_NOT_IN_MO',
+        details: {
+          barcode: normalizedBarcode
+        }
+      });
+    }
+
+    moBarcodeRecord = moBarcodeCheckResult.rows[0];
+  } catch (moLookupError) {
+    logger.error('Failed to validate barcode against mo_barcodes', {
+      barcode: normalizedBarcode,
+      error: moLookupError.message
+    });
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to validate barcode assignment',
+      code: 'BARCODE_MO_VALIDATION_ERROR'
     });
   }
 
@@ -873,71 +913,26 @@ router.post('/:id/scan', authenticateToken, asyncHandler(async (req, res) => {
 
     // Extract panel data from the result
     if (result.success && result.panel) {
-      // Query for full MO data - FIRST check mo_barcodes table for correct association
+      // Query for full MO data - barcode is already validated against mo_barcodes.
       let moOrderNumber = 'UNASSIGNED';
       
       try {
-        // First, check if this barcode is already associated with a specific MO in mo_barcodes table
-        const barcodeMoQuery = `
-          SELECT mo.order_number, mo.id as mo_id
-          FROM mo_barcodes mb
-          JOIN manufacturing_orders mo ON mb.mo_id = mo.id
-          WHERE UPPER(TRIM(mb.barcode)) = $1 AND mb.deleted_at IS NULL
-          LIMIT 1
-        `;
-        const barcodeMoResult = await db.query(barcodeMoQuery, [normalizedBarcode]);
+        moOrderNumber = moBarcodeRecord.order_number || moOrderNumber;
+
+        // Update the panel with the exact MO bound to this barcode.
+        await db.query('UPDATE panels SET mo_id = $1 WHERE id = $2', [moBarcodeRecord.mo_id, result.panel.id]);
+        result.panel.mo_id = moBarcodeRecord.mo_id;
         
-        if (barcodeMoResult.rows.length > 0) {
-          // Barcode is already associated with a specific MO
-          const barcodeMo = barcodeMoResult.rows[0];
-          moOrderNumber = barcodeMo.order_number;
-          
-          // Update the panel with the correct MO
-          await db.query('UPDATE panels SET mo_id = $1 WHERE id = $2', [barcodeMo.mo_id, result.panel.id]);
-          
-          // Update the barcode status to SCANNED (use original barcode from database for update)
-          await db.query('UPDATE mo_barcodes SET status = $1, panel_id = $2, first_scanned_at = CURRENT_TIMESTAMP WHERE UPPER(TRIM(barcode)) = $3', 
-            ['SCANNED', result.panel.id, normalizedBarcode]);
-          
-          logger.info('Found correct MO for barcode', { 
-            barcode: normalizedBarcode, 
-            panelId: result.panel.id, 
-            moId: barcodeMo.mo_id, 
-            moOrderNumber 
-          });
-        } else if (result.panel.mo_id) {
-          // Fallback: use the MO from the panel if it exists
-          const moQuery = 'SELECT order_number FROM manufacturing_orders WHERE id = $1';
-          const moResult = await db.query(moQuery, [result.panel.mo_id]);
-          if (moResult.rows.length > 0) {
-            moOrderNumber = moResult.rows[0].order_number;
-          }
-        } else {
-          // Last resort: find a DRAFT or ACTIVE MO for this panel type
-          const activeMoQuery = `
-            SELECT id, order_number 
-            FROM manufacturing_orders 
-            WHERE panel_type = $1 
-            AND status IN ('DRAFT', 'ACTIVE') 
-            AND target_quantity > completed_quantity
-            ORDER BY 
-              CASE status 
-                WHEN 'ACTIVE' THEN 1 
-                WHEN 'DRAFT' THEN 2 
-                ELSE 3 
-              END,
-              created_at DESC 
-            LIMIT 1
-          `;
-          const activeMoResult = await db.query(activeMoQuery, [result.panel.panel_type]);
-          if (activeMoResult.rows.length > 0) {
-            const activeMo = activeMoResult.rows[0];
-            // Update the panel with the active MO
-            await db.query('UPDATE panels SET mo_id = $1 WHERE id = $2', [activeMo.id, result.panel.id]);
-            moOrderNumber = activeMo.order_number;
-            logger.info('Assigned panel to fallback MO', { panelId: result.panel.id, moId: activeMo.id, moOrderNumber });
-          }
-        }
+        // Update the barcode status to SCANNED (use original barcode from database for update)
+        await db.query('UPDATE mo_barcodes SET status = $1, panel_id = $2, first_scanned_at = CURRENT_TIMESTAMP WHERE UPPER(TRIM(barcode)) = $3', 
+          ['SCANNED', result.panel.id, normalizedBarcode]);
+        
+        logger.info('Found correct MO for barcode', { 
+          barcode: normalizedBarcode, 
+          panelId: result.panel.id, 
+          moId: moBarcodeRecord.mo_id, 
+          moOrderNumber 
+        });
         } catch (moError) {
           logger.warn('Failed to process MO assignment', { barcode: normalizedBarcode, panelType: result.panel.panel_type, error: moError.message });
         }
@@ -1319,9 +1314,9 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
   let inspectionCreated = false;
   let createdInspectionId = null;
   let inspectionData = null; // Declare outside try block for use in catch
+  let station = null; // Used across try/catch for safe error logging.
   try {
     // Get station configuration
-    let station = null;
     if (!isNaN(numericId) && numericId >= 1 && numericId <= 4) {
       station = stationConfigService.getStationById(`STATION_${numericId}_LINE_1`);
     } else {
@@ -1916,7 +1911,14 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
       }
 
       // Append verification note if needed (from offline sync with deferred verification)
-      const finalNotes = verificationNote ? ((notes || '') + verificationNote) : notes;
+      const normalizedNotes = typeof notes === 'string' ? notes.trim() : '';
+      let finalNotes = verificationNote ? `${normalizedNotes}${verificationNote}` : normalizedNotes;
+
+      // Ensure FAIL inspections always carry documentation notes for DB constraints,
+      // even when operator leaves free-text notes blank.
+      if (!overallResult && !finalNotes) {
+        finalNotes = failureReason || 'Panel failed inspection';
+      }
 
       // Build inspection parameters - include wattage for Station 4, requires_rework and failure_reason for FAIL
       // Include inspector_line_selection for stations 1-4
@@ -2008,13 +2010,24 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
           // First, copy electrical data from the inspection to the panels table
           const electricalDataQuery = `
             UPDATE panels
-            SET wattage_pmax = COALESCE(wattage_pmax, i.wattage_pmax),
-                vmp = COALESCE(vmp, i.vmp),
-                imp = COALESCE(imp, i.imp)
+            SET wattage_pmax = COALESCE(i.wattage_pmax, panels.wattage_pmax),
+                vmp = COALESCE(i.vmp, panels.vmp),
+                imp = COALESCE(i.imp, panels.imp)
             FROM inspections i
             WHERE panels.id = $1 AND i.panel_id = $1 AND i.station_id = $2 AND i.overall_result = true
           `;
           await db.query(electricalDataQuery, [panelId, numericStationId]);
+          await db.query(
+            `UPDATE pallet_panels pp
+             SET panel_wattage = i.wattage_pmax
+             FROM inspections i
+             WHERE pp.panel_id = $1
+               AND i.panel_id = $1
+               AND i.station_id = $2
+               AND i.overall_result = true
+               AND i.wattage_pmax IS NOT NULL`,
+            [panelId, numericStationId]
+          );
 
           // Then finalize the panel with timestamps and status
           const setClauses = [];
@@ -2314,13 +2327,19 @@ router.post('/:id/inspect', asyncHandler(async (req, res) => {
             
             // Update panel with status and wattage
             const updateQuery = wattageFromInspection ? 
-              'UPDATE panels SET status = $1, updated_at = CURRENT_TIMESTAMP, wattage_pmax = COALESCE(wattage_pmax, $2) WHERE id = $3' :
+              'UPDATE panels SET status = $1, updated_at = CURRENT_TIMESTAMP, wattage_pmax = $2 WHERE id = $3' :
               'UPDATE panels SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2';
             const updateParams = wattageFromInspection ? 
               ['COMPLETED', wattageFromInspection, panelId] :
               ['COMPLETED', panelId];
             
             await db.query(updateQuery, updateParams);
+            if (wattageFromInspection != null) {
+              await db.query(
+                'UPDATE pallet_panels SET panel_wattage = $1 WHERE panel_id = $2',
+                [wattageFromInspection, panelId]
+              );
+            }
             
             console.log(`[ROUTING] Panel completed workflow:`, { panelId, wattage: wattageFromInspection });
             logger.info('Panel completed workflow', { panelId, wattage: wattageFromInspection });
@@ -4061,12 +4080,20 @@ router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
       const sunSimulatorService = (await import('../services/sunSimulatorService.js')).default;
       const summary = await sunSimulatorService.getSunSimulatorSummary(barcode);
       if (summary) {
-        sunSimulatorSummary = {
-          pmSelected: summary.pm,
-          testDate: summary.testDate,
-          source: summary.source,
-          withinSpec: summary.withinSpec
-        };
+        const pmSelected = Number(summary.pm);
+        if (Number.isFinite(pmSelected)) {
+          sunSimulatorSummary = {
+            pmSelected,
+            testDate: summary.testDate,
+            source: summary.source,
+            withinSpec: summary.withinSpec
+          };
+        } else {
+          logger.info('Sun simulator summary present but missing numeric pm; using fallback path', {
+            barcode,
+            summaryPm: summary.pm
+          });
+        }
       }
     } catch (error) {
       logger.warn('Failed to get sun simulator summary for panel history', {

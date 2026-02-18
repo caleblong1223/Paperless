@@ -49,8 +49,7 @@ export class PalletGenerationService {
       },
       
       // Panel type consistency
-      requireSamePanelType: true,
-      requireSameManufacturingOrder: true
+      requireSamePanelType: true
     };
     
     this.activePallets = new Map(); // Track active pallets by MO
@@ -465,41 +464,7 @@ export class PalletGenerationService {
         );
       }
       
-      // Check manufacturing order compatibility - panels must belong to the same MO as the pallet
-      // If pallet already has an MO assigned, panel must match it
-      if (pallet.mo_id) {
-        if (!panel.mo_id) {
-          throw new PalletGenerationError(
-            `Panel ${panel.barcode} does not belong to a manufacturing order. This pallet is assigned to a specific manufacturing order and can only accept panels from that order.`,
-            'MO_MISMATCH',
-            { 
-              panelMoId: panel.mo_id, 
-              palletMoId: pallet.mo_id
-            }
-          );
-        }
-        
-        if (pallet.mo_id !== panel.mo_id) {
-          // Get MO details for better error message
-          const moQuery = `
-            SELECT mo.order_number, mo.panel_type
-            FROM manufacturing_orders mo
-            WHERE mo.id = $1
-          `;
-          const moResult = await db.query(moQuery, [pallet.mo_id]);
-          const palletMO = moResult.rows[0];
-          
-          throw new PalletGenerationError(
-            `Panel ${panel.barcode} does not belong to this manufacturing order. This pallet is for MO ${palletMO?.order_number || pallet.mo_id}. Only panels from the same manufacturing order can be added to a pallet.`,
-            'MO_MISMATCH',
-            { 
-              panelMoId: panel.mo_id, 
-              palletMoId: pallet.mo_id,
-              palletMoNumber: palletMO?.order_number
-            }
-          );
-        }
-      }
+      // Mixed-MO pallets are allowed. Compatibility is enforced by panel type/line/status checks.
       
       // Check if panel is already on a pallet
       const existingQuery = `
@@ -1783,6 +1748,129 @@ export class PalletGenerationService {
       throw new PalletGenerationError(
         'Failed to set active pallet',
         'SET_ACTIVE_PALLET_FAILED',
+        { palletId, originalError: error.message }
+      );
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Delete a pallet safely.
+   * Only empty pallets can be deleted to avoid losing panel assignment history.
+   */
+  async deletePallet({ palletId, deletedBy }) {
+    if (!db || !db.getPool()) {
+      throw new PalletGenerationError(
+        'Database connection is not available',
+        'DATABASE_NOT_INITIALIZED'
+      );
+    }
+
+    const client = await db.getClient();
+    const actingUser = deletedBy || null;
+
+    try {
+      await client.query('BEGIN');
+
+      const palletResult = await client.query(
+        `
+          SELECT id, pallet_number, status, mo_id, current_panel_count
+          FROM pallets
+          WHERE id = $1
+          FOR UPDATE
+        `,
+        [palletId]
+      );
+
+      if (palletResult.rows.length === 0) {
+        throw new PalletGenerationError(
+          `Pallet ${palletId} not found`,
+          'PALLET_NOT_FOUND',
+          { palletId }
+        );
+      }
+
+      const pallet = palletResult.rows[0];
+      const panelCount = Number(pallet.current_panel_count || 0);
+
+      if (panelCount > 0) {
+        throw new PalletGenerationError(
+          `Cannot delete pallet ${pallet.pallet_number} because it has ${panelCount} panel(s)`,
+          'PALLET_NOT_EMPTY',
+          { palletId, panelCount }
+        );
+      }
+
+      // If this pallet is currently configured as active, deactivate the config.
+      const activeConfigResult = await client.query(
+        `
+          SELECT config_value_numeric
+          FROM system_configurations
+          WHERE config_key = $1
+            AND is_active = true
+          LIMIT 1
+        `,
+        [ACTIVE_PALLET_CONFIG_KEY]
+      );
+
+      if (activeConfigResult.rows.length > 0) {
+        const currentActivePalletId = Number(activeConfigResult.rows[0].config_value_numeric);
+        if (currentActivePalletId === palletId) {
+          await client.query(
+            `
+              UPDATE system_configurations
+              SET is_active = false,
+                  updated_at = CURRENT_TIMESTAMP,
+                  updated_by = $1
+              WHERE config_key = $2
+                AND is_active = true
+            `,
+            [actingUser, ACTIVE_PALLET_CONFIG_KEY]
+          );
+        }
+      }
+
+      await client.query(
+        `
+          DELETE FROM pallets
+          WHERE id = $1
+        `,
+        [palletId]
+      );
+
+      await client.query('COMMIT');
+
+      this.logger.info('Deleted empty pallet', {
+        palletId: pallet.id,
+        palletNumber: pallet.pallet_number,
+        moId: pallet.mo_id,
+        status: pallet.status,
+        deletedBy: actingUser
+      });
+
+      return {
+        palletId: pallet.id,
+        palletNumber: pallet.pallet_number,
+        moId: pallet.mo_id,
+        status: pallet.status
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+
+      if (error instanceof PalletGenerationError) {
+        throw error;
+      }
+
+      this.logger.error('Failed to delete pallet', {
+        error: error.message,
+        palletId,
+        deletedBy: actingUser
+      });
+
+      throw new PalletGenerationError(
+        'Failed to delete pallet',
+        'DELETE_PALLET_FAILED',
         { palletId, originalError: error.message }
       );
     } finally {

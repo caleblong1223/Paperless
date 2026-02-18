@@ -425,6 +425,124 @@ router.get(
 );
 
 /**
+ * GET /api/v1/exports/decided-non-spec-panels.csv
+ * Export panels with supervisor decision F/B (Decided Non-Spec Panels)
+ * Role: SYSTEM_ADMIN, PRODUCTION_SUPERVISOR
+ */
+router.get(
+  '/decided-non-spec-panels.csv',
+  guard(['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR']),
+  asyncHandler(async (req, res) => {
+    const filters = buildFiltersFromQuery(req.query);
+    const { from, to, status, mo, barcode } = filters;
+    const { databaseManager } = await import('../config/database.js');
+
+    try {
+      const conditions = [`rq.supervisor_decision IN ('F', 'B')`];
+      const values = [];
+      let paramIndex = 1;
+
+      // Optional decision filter via status query param (F/B)
+      if (status && ['F', 'B'].includes(String(status).toUpperCase())) {
+        conditions.push(`rq.supervisor_decision = $${paramIndex++}`);
+        values.push(String(status).toUpperCase());
+      }
+      if (mo) {
+        conditions.push(`mo.order_number = $${paramIndex++}`);
+        values.push(mo);
+      }
+      if (barcode) {
+        conditions.push(`p.barcode ILIKE $${paramIndex++}`);
+        values.push(`%${barcode}%`);
+      }
+      if (from) {
+        let fromDate = from;
+        if (!from.includes('T') && !from.includes(' ')) {
+          fromDate = `${from} 00:00:00`;
+        }
+        conditions.push(`rq.supervisor_decided_at >= $${paramIndex++}::timestamp`);
+        values.push(fromDate);
+      }
+      if (to) {
+        let toDate = to;
+        if (!to.includes('T') && !to.includes(' ')) {
+          toDate = `${to} 23:59:59`;
+        }
+        conditions.push(`rq.supervisor_decided_at <= $${paramIndex++}::timestamp`);
+        values.push(toDate);
+      }
+
+      // Exclude test MOs: validation test MOs and customer test MOs
+      conditions.push(`(mo.customer_name IS NULL OR (mo.customer_name NOT ILIKE '%test%' AND mo.customer_name NOT ILIKE '%validation%'))`);
+      conditions.push(`(mo.order_number IS NULL OR (mo.order_number NOT ILIKE '%TEST%' AND mo.order_number NOT ILIKE '%VALIDATION%'))`);
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+      const query = `
+        SELECT
+          p.barcode,
+          mo.order_number as mo_number,
+          p.panel_type,
+          rq.supervisor_decision,
+          rq.supervisor_notes,
+          rq.supervisor_decided_at,
+          supervisor.username as supervisor_name,
+          rq.failure_category,
+          rq.failure_type,
+          rq.failure_reason_code,
+          rq.severity,
+          rq.priority,
+          failed_station.name as failed_at_station
+        FROM rework_queue rq
+        JOIN panels p ON rq.panel_id = p.id
+        LEFT JOIN manufacturing_orders mo ON p.mo_id = mo.id
+        LEFT JOIN users supervisor ON rq.supervisor_decided_by = supervisor.id
+        LEFT JOIN stations failed_station ON rq.failure_station_id = failed_station.id
+        ${whereClause}
+        ORDER BY rq.supervisor_decided_at DESC NULLS LAST, rq.queued_at DESC
+        LIMIT 10000
+      `;
+
+      const result = await databaseManager.query(query, values);
+
+      const csvRows = [];
+      csvRows.push('Barcode,MO Number,Panel Type,Decision,Supervisor,Supervisor Decided At,Failure Category,Failure Type,Failure Reason Code,Severity,Priority,Failed At Station,Supervisor Notes');
+
+      for (const row of result.rows) {
+        csvRows.push([
+          row.barcode || '',
+          row.mo_number || '',
+          row.panel_type || '',
+          row.supervisor_decision === 'F' ? 'Failed (Final)' : row.supervisor_decision === 'B' ? 'Buyback' : row.supervisor_decision || '',
+          row.supervisor_name || '',
+          row.supervisor_decided_at || '',
+          row.failure_category || '',
+          row.failure_type || '',
+          row.failure_reason_code || '',
+          row.severity || '',
+          row.priority ?? '',
+          row.failed_at_station || '',
+          `"${(row.supervisor_notes || '').replace(/"/g, '""')}"`
+        ].join(','));
+      }
+
+      const BOM = '\uFEFF';
+      const csvContent = BOM + csvRows.join('\n');
+
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="decided_non_spec_panels_${new Date().toISOString().split('T')[0]}.csv"`);
+      res.send(csvContent);
+    } catch (err) {
+      console.error('Decided Non-Spec export error:', err);
+      const headerLine = 'Barcode,MO Number,Panel Type,Decision,Supervisor,Supervisor Decided At,Failure Category,Failure Type,Failure Reason Code,Severity,Priority,Failed At Station,Supervisor Notes\n';
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="decided_non_spec_panels_export.csv"');
+      res.send(headerLine);
+    }
+  })
+);
+
+/**
  * GET /api/v1/exports/inspections.csv
  * Export inspection history (pass/fail records)
  * Role: SYSTEM_ADMIN, PRODUCTION_SUPERVISOR

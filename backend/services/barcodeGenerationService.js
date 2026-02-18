@@ -664,9 +664,16 @@ class BarcodeGenerationService {
       if (!includeDeleted) {
         whereConditions.push('mb.deleted_at IS NULL');
       }
-      
+
       if (status) {
-        whereConditions.push(`mb.status = $${paramIndex}`);
+        whereConditions.push(`
+          COALESCE(
+            CASE WHEN pp.panel_id IS NOT NULL THEN 'ON_PALLET' END,
+            COALESCE(p_linked.status, p_barcode.status),
+            mb.status,
+            'GENERATED'
+          ) = $${paramIndex}
+        `);
         values.push(status);
         paramIndex++;
       }
@@ -687,13 +694,26 @@ class BarcodeGenerationService {
           mb.deleted_at,
           mb.first_scanned_at,
           mb.notes,
-          p.current_station_id,
-          p.status as panel_status,
-          CASE WHEN pp.panel_id IS NOT NULL THEN 'ON_PALLET' ELSE p.status END as effective_status,
+          COALESCE(p_linked.current_station_id, p_barcode.current_station_id) as current_station_id,
+          COALESCE(p_linked.status, p_barcode.status) as panel_status,
+          CASE
+            WHEN pp.panel_id IS NOT NULL THEN 'ON_PALLET'
+            ELSE COALESCE(p_linked.status, p_barcode.status)
+          END as effective_status,
           u.username as created_by_username
         FROM mo_barcodes mb
-        LEFT JOIN panels p ON mb.panel_id = p.id
-        LEFT JOIN pallet_panels pp ON p.id = pp.panel_id
+        LEFT JOIN panels p_linked ON mb.panel_id = p_linked.id
+        LEFT JOIN LATERAL (
+          SELECT
+            p2.id,
+            p2.current_station_id,
+            p2.status
+          FROM panels p2
+          WHERE UPPER(TRIM(p2.barcode)) = UPPER(TRIM(mb.barcode))
+          ORDER BY p2.updated_at DESC NULLS LAST, p2.created_at DESC
+          LIMIT 1
+        ) p_barcode ON p_linked.id IS NULL
+        LEFT JOIN pallet_panels pp ON pp.panel_id = COALESCE(p_linked.id, p_barcode.id)
         LEFT JOIN users u ON mb.created_by = u.id
         WHERE ${whereConditions.join(' AND ')}
         ORDER BY mb.sequence_number ASC
@@ -708,6 +728,18 @@ class BarcodeGenerationService {
       const countQuery = `
         SELECT COUNT(*) as total
         FROM mo_barcodes mb
+        LEFT JOIN panels p_linked ON mb.panel_id = p_linked.id
+        LEFT JOIN LATERAL (
+          SELECT
+            p2.id,
+            p2.current_station_id,
+            p2.status
+          FROM panels p2
+          WHERE UPPER(TRIM(p2.barcode)) = UPPER(TRIM(mb.barcode))
+          ORDER BY p2.updated_at DESC NULLS LAST, p2.created_at DESC
+          LIMIT 1
+        ) p_barcode ON p_linked.id IS NULL
+        LEFT JOIN pallet_panels pp ON pp.panel_id = COALESCE(p_linked.id, p_barcode.id)
         WHERE ${whereConditions.join(' AND ')}
       `;
       
@@ -875,5 +907,4 @@ class BarcodeGenerationService {
 
 export const barcodeGenerationService = new BarcodeGenerationService();
 export default barcodeGenerationService;
-
 

@@ -2,6 +2,12 @@
 
 This directory contains the complete database schema for the Solar Panel Production Tracking System.
 
+## Active Migration Location
+
+Use `database/migrations/` for all new migrations.
+
+There is also a legacy `backend/database/` folder in this repository, but it is deprecated and not used by `npm run db:migrate`.
+
 ## 🗂️ Directory Structure
 
 ```

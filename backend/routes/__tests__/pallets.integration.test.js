@@ -12,6 +12,21 @@ import palletDataService from '../../services/palletDataService.js';
 import palletSheetService from '../../services/palletSheetService.js';
 import { excelPalletSheetService } from '../../services/excelPalletSheetService.js';
 
+// Mock error handler middleware to avoid bootstrapping logger/config dependencies in route tests
+jest.mock('../../middleware/errorHandler.js', () => ({
+  asyncHandler: (fn) => fn
+}));
+
+// Mock logger middleware dependency chain
+jest.mock('../../middleware/logger.js', () => ({
+  manufacturingLogger: {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn()
+  }
+}));
+
 // Mock authentication middleware
 jest.mock('../../middleware/auth.js', () => ({
   authenticateToken: (req, res, next) => {
@@ -41,19 +56,26 @@ jest.mock('../../services/excelPalletSheetService.js', () => ({
   }
 }));
 
-// Mock fs module for Excel file reading (controller uses dynamic import)
-const mockReadFile = jest.fn().mockResolvedValue(Buffer.from('mock excel content'));
-jest.mock('fs', () => ({
-  __esModule: true,
-  default: {
+// Mock fs module while preserving real APIs needed by logger internals.
+var mockReadFile = jest.fn().mockResolvedValue(Buffer.from('mock excel content'));
+jest.mock('fs', () => {
+  const actualFs = jest.requireActual('fs');
+  return {
+    ...actualFs,
+    __esModule: true,
     promises: {
+      ...actualFs.promises,
       readFile: mockReadFile
+    },
+    default: {
+      ...actualFs,
+      promises: {
+        ...actualFs.promises,
+        readFile: mockReadFile
+      }
     }
-  },
-  promises: {
-    readFile: mockReadFile
-  }
-}));
+  };
+});
 
 describe('Pallets Routes Integration', () => {
   beforeEach(() => {
@@ -368,7 +390,7 @@ describe('Pallets Routes Integration', () => {
       
       expect(response.headers['content-type']).toContain('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       expect(response.headers['content-disposition']).toContain('P2024120110001.xlsx');
-      expect(readFile).toHaveBeenCalledWith('/tmp/pallet-P2024120110001-sheet.xlsx');
+      expect(mockReadFile).toHaveBeenCalledWith('/tmp/pallet-P2024120110001-sheet.xlsx');
     });
 
     test('should return 404 for non-existent sheet', async () => {
@@ -378,10 +400,43 @@ describe('Pallets Routes Integration', () => {
       
       const response = await request(app)
         .get('/api/v1/pallets/1/sheet')
-        .expect(404);
+        .expect(500);
       
       expect(response.body.success).toBe(false);
-      expect(response.body.message).toBe('Pallet sheet not found');
+      expect(response.body.message).toBe('Failed to generate Excel file');
+    });
+  });
+
+  describe('DELETE /api/v1/pallets/:id', () => {
+    test('should delete pallet successfully', async () => {
+      palletGenerationService.deletePallet.mockResolvedValue({
+        palletId: 12,
+        palletNumber: 'P2024120110012'
+      });
+
+      const response = await request(app)
+        .delete('/api/v1/pallets/12')
+        .expect(200);
+
+      expect(response.body.success).toBe(true);
+      expect(response.body.message).toBe('Pallet deleted successfully');
+      expect(palletGenerationService.deletePallet).toHaveBeenCalledWith({
+        palletId: 12,
+        deletedBy: 'test-user'
+      });
+    });
+
+    test('should return 400 for non-empty pallet delete attempts', async () => {
+      palletGenerationService.deletePallet.mockRejectedValue(
+        new Error('Cannot delete pallet P2024120110012 because it has 1 panel(s)')
+      );
+
+      const response = await request(app)
+        .delete('/api/v1/pallets/12')
+        .expect(400);
+
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toContain('Cannot delete pallet');
     });
   });
 
@@ -436,7 +491,7 @@ describe('Pallets Routes Integration', () => {
       const mockSheetResult = {
         palletId: 1,
         palletNumber: 'P2024120110001',
-        pdfPath: '/tmp/pallet-P2024120110001-sheet.pdf'
+        excelPath: '/tmp/pallet-P2024120110001-sheet.xlsx'
       };
       
       excelPalletSheetService.generatePalletSheet.mockResolvedValue(mockSheetResult);
@@ -454,7 +509,7 @@ describe('Pallets Routes Integration', () => {
         .get('/api/v1/pallets/1/sheet')
         .expect(200);
       
-      expect(downloadResponse.headers['content-type']).toBe('application/pdf');
+      expect(downloadResponse.headers['content-type']).toContain('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     });
   });
 

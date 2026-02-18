@@ -116,15 +116,10 @@ export default function ManufacturingOrders() {
   const [showFailedPanelsModal, setShowFailedPanelsModal] = useState(false)
   const [failedPanelsReport, setFailedPanelsReport] = useState<FailedPanelsReport | null>(null)
   const [isLoadingFailedPanels, setIsLoadingFailedPanels] = useState(false)
-  const filterStatusRef = useRef<string>('all')
+  const previousFilterStatusRef = useRef<string | null>(null)
   const isLoadingRef = useRef<boolean>(false)
   const hasLoadedRef = useRef<boolean>(false)
   const isLoadingCustomersRef = useRef<boolean>(false)
-
-  // Keep filterStatusRef in sync
-  useEffect(() => {
-    filterStatusRef.current = filterStatus
-  }, [filterStatus])
 
   // Load manufacturing orders
   const loadOrders = useCallback(async (forceRefresh: boolean = false) => {
@@ -141,22 +136,49 @@ export default function ManufacturingOrders() {
       isLoadingRef.current = true
       setIsLoading(true)
       
-      console.log('📊 [loadOrders] Preparing filters', { filterStatus: filterStatusRef.current })
+      console.log('📊 [loadOrders] Preparing filters', { filterStatus })
       
       let filters = undefined
-      if (filterStatusRef.current === 'active_only') {
+      if (filterStatus === 'active_only') {
         filters = { status: 'ACTIVE,DRAFT' } // Show only active and draft orders
-      } else if (filterStatusRef.current !== 'all') {
-        filters = { status: filterStatusRef.current }
+      } else if (filterStatus !== 'all') {
+        filters = { status: filterStatus }
       }
       
       console.log('📡 [loadOrders] Calling API with filters:', filters, 'forceRefresh:', forceRefresh)
-      const response = await apiClient.getManufacturingOrders(filters, forceRefresh)
-      console.log('✅ [loadOrders] API response received:', response)
-      
-      if (response.success && response.data) {
-        console.log('📦 [loadOrders] Processing', response.data.length, 'orders')
-        const ordersData = response.data.map((order: any) => ({
+      const pageSize = 100
+      const maxPages = 50 // Safety guard: up to 5,000 orders
+      const allOrdersRaw: any[] = []
+
+      for (let page = 0; page < maxPages; page += 1) {
+        const offset = page * pageSize
+        const pageFilters = {
+          ...(filters || {}),
+          limit: String(pageSize),
+          offset: String(offset)
+        }
+        const response = await apiClient.getManufacturingOrders(pageFilters, forceRefresh && page === 0)
+        console.log('✅ [loadOrders] API page response received:', {
+          page: page + 1,
+          offset,
+          count: response?.data?.length || 0
+        })
+
+        if (!response?.success || !Array.isArray(response.data)) {
+          console.warn('⚠️ [loadOrders] Invalid response page:', response)
+          break
+        }
+
+        allOrdersRaw.push(...response.data)
+
+        if (response.data.length < pageSize) {
+          break
+        }
+      }
+
+      if (allOrdersRaw.length > 0) {
+        console.log('📦 [loadOrders] Processing', allOrdersRaw.length, 'orders')
+        const ordersData = allOrdersRaw.map((order: any) => ({
           id: order.id,
           orderNumber: order.order_number,
           panelType: order.panel_type,
@@ -200,7 +222,8 @@ export default function ManufacturingOrders() {
         setStatistics(stats)
         console.log('📈 [loadOrders] Statistics updated:', stats)
       } else {
-        console.warn('⚠️ [loadOrders] No data in response:', response)
+        console.warn('⚠️ [loadOrders] No data in response')
+        setOrders([])
       }
     } catch (error) {
       console.error('❌ [loadOrders] Failed to load manufacturing orders:', error)
@@ -209,7 +232,7 @@ export default function ManufacturingOrders() {
       isLoadingRef.current = false
       setIsLoading(false)
     }
-  }, [])
+  }, [filterStatus])
 
   // Load customers
   const loadCustomers = useCallback(async () => {
@@ -288,13 +311,14 @@ export default function ManufacturingOrders() {
     if (!isAuthenticated) {
       console.log('🟡 [MO useEffect] User not authenticated, skipping load')
       hasLoadedRef.current = false // Reset on logout
+      previousFilterStatusRef.current = null
       return
     }
 
     // Prevent duplicate loads on initial mount (React StrictMode causes double renders)
     // Use a combination of hasLoadedRef and checking if we're already loading
     const isInitialLoad = !hasLoadedRef.current
-    const filterChanged = filterStatusRef.current !== filterStatus
+    const filterChanged = previousFilterStatusRef.current !== filterStatus
     const shouldLoad = isInitialLoad || filterChanged
     
     if (shouldLoad && !isLoadingRef.current) {
@@ -303,7 +327,7 @@ export default function ManufacturingOrders() {
         filterChanged 
       })
       hasLoadedRef.current = true
-      filterStatusRef.current = filterStatus
+      previousFilterStatusRef.current = filterStatus
       loadOrders()
       // Only load customers once on initial mount, not on every filter change
       if (isInitialLoad) {

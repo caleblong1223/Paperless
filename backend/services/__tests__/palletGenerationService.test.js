@@ -321,6 +321,86 @@ describe('PalletGenerationService', () => {
     });
   });
 
+  describe('addPanelToPallet (mixed MO)', () => {
+    test('should allow adding a panel from a different MO to the pallet', async () => {
+      const panelId = 'panel-uuid-1';
+      const palletId = 101;
+
+      db.query.mockImplementation(async (query, params = []) => {
+        const sql = String(query);
+
+        if (sql.includes('SELECT id, barcode, panel_type, wattage_pmax, vmp, imp, status, mo_id')) {
+          return {
+            rows: [{
+              id: panelId,
+              barcode: 'CRS26WT7200019',
+              panel_type: '220WT',
+              wattage_pmax: 225,
+              vmp: 30.1,
+              imp: 7.48,
+              status: 'COMPLETED',
+              mo_id: 2,
+              station_1_completed_at: '2026-02-16T00:00:00.000Z',
+              station_2_completed_at: '2026-02-16T00:00:00.000Z',
+              station_3_completed_at: '2026-02-16T00:00:00.000Z',
+              station_4_completed_at: '2026-02-16T00:00:00.000Z'
+            }]
+          };
+        }
+
+        if (sql.includes('FROM pallets p') && sql.includes('GROUP BY p.id')) {
+          return {
+            rows: [{
+              id: palletId,
+              pallet_number: 'PLTMO-2026-0001001',
+              mo_id: 1,
+              max_capacity: 25,
+              current_panel_count: 0,
+              status: 'OPEN',
+              actual_panel_count: 0
+            }]
+          };
+        }
+
+        if (sql.includes('SELECT id, pallet_id, position FROM pallet_panels WHERE panel_id = $1')) {
+          return { rows: [] };
+        }
+
+        if (sql.includes('INSERT INTO pallet_panels')) {
+          return { rows: [{ id: 5001, position: 1 }] };
+        }
+
+        if (sql.includes('SELECT status FROM pallets WHERE id = $1')) {
+          return { rows: [{ status: 'OPEN' }] };
+        }
+
+        return { rows: [] };
+      });
+
+      jest.spyOn(palletGenerationService, 'logPalletAssignmentEvent').mockResolvedValue();
+
+      const result = await palletGenerationService.addPanelToPallet({
+        palletId,
+        panelId,
+        position: 1,
+        addedBy: 'test-user',
+        finalGrade: 'A'
+      });
+
+      expect(result).toEqual({
+        id: 5001,
+        position: 1,
+        panel: {
+          id: panelId,
+          barcode: 'CRS26WT7200019',
+          wattage: 225,
+          vmp: 30.1,
+          imp: 7.48
+        }
+      });
+    });
+  });
+
   describe('getGenerationStatistics', () => {
     test('should return generation statistics', async () => {
       const mockStats = {
@@ -354,7 +434,7 @@ describe('PalletGenerationService', () => {
             autoGenerationEnabled: false,
             checkInterval: 30000,
             requireSamePanelType: true,
-            requireSameManufacturingOrder: true,
+            requireSameManufacturingOrder: false,
             qualityThresholds: expect.objectContaining({
               minPassRate: 0.95,
               maxReworkRate: 0.05

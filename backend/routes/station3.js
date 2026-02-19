@@ -10,6 +10,7 @@ import stationCriteriaValidationEngine from '../services/stationCriteriaValidati
 import offlineOperationsService from '../services/offlineOperationsService.js';
 import syncEngineService from '../services/syncEngineService.js';
 import station3Service from '../services/station3Service.js';
+import { normalizeBarcodeInput } from '../utils/barcodeNormalization.js';
 
 const router = express.Router();
 
@@ -123,9 +124,11 @@ router.post('/scan', asyncHandler(async (req, res) => {
     });
   }
 
+  const normalizedBarcode = normalizeBarcodeInput(barcode);
+
   // Validate barcode format (supports M modifier)
-  const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/;
-  if (!barcodePattern.test(barcode)) {
+  const barcodePattern = /^CRS\d{2,3}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/;
+  if (!barcodePattern.test(normalizedBarcode)) {
     return res.status(400).json({
       success: false,
       error: 'Invalid barcode format. Expected CRSYYFBPP[M]##### format (YY=year, PP=panel type, [M]=optional modifier, #####=4-6 alphanumeric sequence)',
@@ -154,7 +157,7 @@ router.post('/scan', asyncHandler(async (req, res) => {
         'X-Forwarded-Proto': req.headers['x-forwarded-proto'] || 'https'
       },
       body: JSON.stringify({
-        barcode,
+        barcode: normalizedBarcode,
         line: normalizedLine,
         timestamp
       })

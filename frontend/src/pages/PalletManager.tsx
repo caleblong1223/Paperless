@@ -75,6 +75,13 @@ const makeAuthenticatedRequest = async (url: string, options: RequestInit = {}) 
   return response;
 };
 
+const normalizeBarcodeInput = (value: string) =>
+  String(value || '')
+    .toUpperCase()
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+    .replace(/[^A-Z0-9]/g, '')
+    .trim();
+
 interface ManufacturingOrderOption {
   id: number;
   orderNumber: string;
@@ -609,6 +616,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
 
   // Handle barcode scan - add panel to current pallet (with rescan logic)
   const handlePanelScan = useCallback(async (barcode: string) => {
+    const normalizedBarcode = normalizeBarcodeInput(barcode);
     if (!palletInfo) {
       setScanError('No active pallet. Please create a pallet first.');
       return;
@@ -618,7 +626,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       setIsScanning(true);
       setScanError(null);
       // First, get the panel information
-      const panelResponse = await makeAuthenticatedRequest(`/api/v1/panels/${barcode}`);
+      const panelResponse = await makeAuthenticatedRequest(`/api/v1/panels/${encodeURIComponent(normalizedBarcode)}`);
       
       if (!panelResponse.ok) {
         throw new Error('Panel not found or not ready for pallet');
@@ -634,7 +642,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
         (panel.current_station_id === 4 && !!panel.station_3_completed_at)
       );
       if (!finalCompleted) {
-        setScanError(`Panel ${barcode} must complete Station 4 inspection first (current status: ${panel.status})`);
+        setScanError(`Panel ${normalizedBarcode} must complete Station 4 inspection first (current status: ${panel.status})`);
         return;
       }
       
@@ -647,7 +655,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       
       try {
         // Check if panel is already assigned to a pallet
-        const assignmentResponse = await makeAuthenticatedRequest(`/api/v1/panels/${barcode}/assignment`);
+        const assignmentResponse = await makeAuthenticatedRequest(`/api/v1/panels/${encodeURIComponent(normalizedBarcode)}/assignment`);
         
         if (assignmentResponse.ok) {
           const assignmentData = await assignmentResponse.json();
@@ -664,7 +672,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
             // Try to fetch previous final visual inspection data
             if (token) {
               try {
-                const auditResponse = await fetch(`/api/v1/panels/final-visual/audit/${barcode}`, {
+                const auditResponse = await fetch(`/api/v1/panels/final-visual/audit/${encodeURIComponent(normalizedBarcode)}`, {
                   headers: {
                     'Authorization': `Bearer ${token}`,
                     'Content-Type': 'application/json'
@@ -706,7 +714,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
             }
             
             setRescanInfo({
-              panel: { id: panel.id, barcode },
+              panel: { id: panel.id, barcode: normalizedBarcode },
               previousGrade: mappedPreviousGrade,
               previousNotes: previousNotes || '',
               previousReasons: [], // No longer using reasons
@@ -732,7 +740,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       }
       
       // No rescan - open Final Inspection modal directly
-      setFinalPanel({ id: panel.id, barcode });
+      setFinalPanel({ id: panel.id, barcode: normalizedBarcode });
       setPreviousGrade(null);
       setFinalGrade(null);
       setFinalNotes('');
@@ -740,7 +748,7 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
       
       // Check for relevant panel history (failures, repairs)
       try {
-        const historyResponse = await makeAuthenticatedRequest(`/api/v1/barcode/history/${encodeURIComponent(barcode)}`);
+        const historyResponse = await makeAuthenticatedRequest(`/api/v1/barcode/history/${encodeURIComponent(normalizedBarcode)}`);
         
         if (historyResponse.ok) {
           const historyData = await historyResponse.json();
@@ -912,13 +920,14 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
 
   // Add panel to closed pallet
   const handleAddPanelToClosedPallet = useCallback(async (barcode: string) => {
+    const normalizedBarcode = normalizeBarcodeInput(barcode);
     if (!palletToEdit) return;
     
     try {
       setIsScanning(true);
 
       // Get panel by barcode
-      const panelResponse = await makeAuthenticatedRequest(`/api/v1/panels/${barcode}`);
+      const panelResponse = await makeAuthenticatedRequest(`/api/v1/panels/${encodeURIComponent(normalizedBarcode)}`);
       
       if (!panelResponse.ok) {
         throw new Error('Panel not found');
@@ -937,13 +946,13 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
         method: 'POST',
         body: JSON.stringify({
           panelId: panel.id,
-          panelBarcode: barcode,
+          panelBarcode: normalizedBarcode,
           finalGrade: 'A' // Default grade when adding to existing pallet
         })
       });
       
       if (addResponse.ok) {
-        setLastPalletAction(`✅ Panel ${barcode} added to pallet ${palletToEdit.palletNumber}`);
+        setLastPalletAction(`✅ Panel ${normalizedBarcode} added to pallet ${palletToEdit.palletNumber}`);
         await loadPalletData(palletToEdit.id);
         if (palletInfo?.id === palletToEdit.id) {
           await loadPalletInfo();
@@ -957,9 +966,9 @@ const [isPrintingAllSheets, setIsPrintingAllSheets] = useState(false);
         if (errorData.code === 'PALLET_FULL') {
           setPalletFullInfo({
             palletNumber: palletToEdit.palletNumber,
-            moId: palletToEdit.moId,
-            pendingBarcode: barcode
-          });
+              moId: palletToEdit.moId,
+              pendingBarcode: normalizedBarcode
+            });
           setShowPalletFullModal(true);
           setLastPalletAction(`⚠️ Pallet ${palletToEdit.palletNumber} is full`);
           return;

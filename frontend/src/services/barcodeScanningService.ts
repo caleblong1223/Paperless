@@ -107,6 +107,14 @@ export class BarcodeScanningService {
     });
   }
 
+  normalizeBarcodeInput(barcode: string): string {
+    return String(barcode || '')
+      .toUpperCase()
+      .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+      .replace(/[^A-Z0-9]/g, '')
+      .trim();
+  }
+
   /**
    * Process a barcode through the backend API or offline storage
    */
@@ -133,19 +141,20 @@ export class BarcodeScanningService {
   }
 
   async processBarcode(barcode: string): Promise<PanelData> {
+    const normalizedBarcode = this.normalizeBarcodeInput(barcode);
     // Keep internal online flag in sync with navigator for tests and runtime
     this.isOnline = navigator.onLine;
 
     // If offline, process locally and store for sync
     if (!this.isOnline) {
-      return this.processBarcodeOffline(barcode);
+      return this.processBarcodeOffline(normalizedBarcode);
     }
 
     try {
       const response = await fetch(`${this.baseUrl}/api/v1/barcode/process`, {
         method: 'POST',
         headers: this.getAuthHeaders(),
-        body: JSON.stringify({ barcode }),
+        body: JSON.stringify({ barcode: normalizedBarcode }),
       });
 
       if (!response.ok) {
@@ -191,7 +200,7 @@ export class BarcodeScanningService {
       // Handle network errors - fallback to offline processing
       if (error instanceof TypeError && error.message.includes('fetch')) {
         console.warn('Network error, falling back to offline processing:', error.message);
-        return this.processBarcodeOffline(barcode);
+        return this.processBarcodeOffline(normalizedBarcode);
       }
       
       throw new BarcodeScanningError(
@@ -206,18 +215,19 @@ export class BarcodeScanningService {
    * Process barcode offline with local validation and storage
    */
   private async processBarcodeOffline(barcode: string): Promise<PanelData> {
+    const normalizedBarcode = this.normalizeBarcodeInput(barcode);
     // Validate barcode format locally
-    const validation = this.validateBarcodeFormat(barcode);
+    const validation = this.validateBarcodeFormat(normalizedBarcode);
     if (!validation.isValid) {
       throw new BarcodeScanningError(
         validation.error || 'Invalid barcode format',
         'VALIDATION_FAILED',
-        { barcode, offline: true }
+        { barcode: normalizedBarcode, offline: true }
       );
     }
 
     // Parse barcode components locally
-    const components = this.parseBarcodeOffline(barcode);
+    const components = this.parseBarcodeOffline(normalizedBarcode);
     
     // Create panel data with offline indicator
     const panelData: PanelData = {
@@ -233,7 +243,7 @@ export class BarcodeScanningService {
     };
 
     // Store for sync when online
-    await this.storeOfflineScan(barcode, panelData);
+    await this.storeOfflineScan(normalizedBarcode, panelData);
 
     return panelData;
   }
@@ -249,7 +259,7 @@ export class BarcodeScanningService {
     // - B: backsheet (T/W/B)
     // - PP: panel type (36,40,60,72,144)
     // - ##### : 5 digit numeric sequence
-    const match = barcode.match(/^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(\d{5})$/);
+    const match = barcode.match(/^CRS(\d{2,3})([WB])([TWB])(36|40|60|72|144)(M)?([A-Z0-9]{4,6})$/);
     if (!match) {
       throw new BarcodeScanningError(
         'Invalid barcode format',
@@ -258,9 +268,9 @@ export class BarcodeScanningService {
       );
     }
 
-    const [, yearStr, frame, backsheet, panelType, sequenceStr] = match;
+    const [, yearStr, frame, backsheet, panelType, modifier, sequenceStr] = match;
     const year = 2000 + parseInt(yearStr);
-    const sequence = parseInt(sequenceStr, 10);
+    const sequence = parseInt(sequenceStr.replace(/[^0-9]/g, '') || '0', 10);
 
     // Simple power rating heuristic by panel type (placeholder values)
     const powerByType: Record<string, string> = {
@@ -276,7 +286,7 @@ export class BarcodeScanningService {
       raw: barcode,
       company: 'CRS',
       year,
-      facility: `${frame}${backsheet}`,
+      facility: `${frame}${backsheet}${modifier || ''}`,
       panelType,
       powerRating,
       sequence: sequence,
@@ -435,6 +445,7 @@ export class BarcodeScanningService {
    * Validate barcode format (client-side validation)
    */
   validateBarcodeFormat(barcode: string): { isValid: boolean; error?: string } {
+    const normalizedBarcode = this.normalizeBarcodeInput(barcode);
     // Barcode format validation: CRSYYFBPP####
     // - CRS: literal prefix
     // - YY: 2 digit year
@@ -442,12 +453,12 @@ export class BarcodeScanningService {
     // - B: backsheet (T/W/B)
     // - PP: panel type (36,40,60,72,144)
     // - #### : 4-6 alphanumeric sequence (e.g., A00224, 00001, 123456)
-    const barcodePattern = /^CRS\d{2}[WB][TWB](36|40|60|72|144)[A-Z0-9]{4,6}$/;
+    const barcodePattern = /^CRS\d{2,3}[WB][TWB](36|40|60|72|144)(M)?[A-Z0-9]{4,6}$/;
 
-    if (!barcodePattern.test(barcode)) {
+    if (!barcodePattern.test(normalizedBarcode)) {
       return {
         isValid: false,
-        error: 'Invalid barcode format. Expected: CRSYYFBPP#### (YY=year, PP=panel type 36/40/60/72/144, ####=4-6 alphanumeric sequence, e.g., CRS25BT144A00224)'
+        error: 'Invalid barcode format. Expected: CRSYYFBPP[M]#### (YY=year, PP=panel type 36/40/60/72/144, [M]=optional modifier, ####=4-6 alphanumeric sequence)'
       };
     }
 

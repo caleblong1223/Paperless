@@ -15,6 +15,7 @@ import simplePanelService from '../services/simplePanelService.js';
 import db from '../config/database.js';
 import { PANEL_SPECIFICATION_CONFIG } from '../utils/panelSpecificationOverride.js';
 import { normalizePanelTypeToFamily, getSpecKeyForFamily } from '../utils/panelTypeRules.js';
+import { normalizeBarcodeInput } from '../utils/barcodeNormalization.js';
 // import { stationController } from '../controllers/index.js'; // Will be implemented in Task 6-9
 
 const router = express.Router();
@@ -401,8 +402,8 @@ router.post('/:id/scan', authenticateToken, asyncHandler(async (req, res) => {
     logger.warn('No line selection provided for station that requires it', { stationId: numericId });
   }
 
-  // Normalize barcode (trim whitespace, uppercase for consistency)
-  const normalizedBarcode = String(barcode).trim().toUpperCase();
+  // Normalize barcode (scanner-safe sanitization)
+  const normalizedBarcode = normalizeBarcodeInput(barcode);
   let moBarcodeRecord = null;
 
   // Get station configuration
@@ -1086,14 +1087,14 @@ router.post('/:id/scan', authenticateToken, asyncHandler(async (req, res) => {
  */
 router.get('/:id/scan/existing/:barcode', asyncHandler(async (req, res) => {
   const stationId = String(req.params.id).trim();
-  const barcode = String(req.params.barcode).trim();
+  const normalizedBarcode = normalizeBarcodeInput(req.params.barcode);
   
-  logger.info('Fetching existing panel', { barcode, stationId });
+  logger.info('Fetching existing panel', { barcode: normalizedBarcode, stationId });
   
   // Fetch the existing panel from the database
   const existingPanelResult = await db.query(
-    'SELECT * FROM panels WHERE barcode = $1',
-    [barcode]
+    'SELECT * FROM panels WHERE UPPER(TRIM(barcode)) = $1',
+    [normalizedBarcode]
   );
   
   if (existingPanelResult.rows.length === 0) {
@@ -2514,9 +2515,9 @@ router.post('/:id/force-complete', asyncHandler(async (req, res) => {
  * Force-complete by barcode (admin-only). Ignores station id, derives final station from panel's line.
  */
 router.post('/finalize/:barcode', asyncHandler(async (req, res) => {
-  const { barcode } = req.params;
+  const normalizedBarcode = normalizeBarcodeInput(req.params.barcode);
   try {
-    const p = await db.query('SELECT id, line_assignment FROM panels WHERE barcode = $1 LIMIT 1', [barcode]);
+    const p = await db.query('SELECT id, line_assignment FROM panels WHERE UPPER(TRIM(barcode)) = $1 LIMIT 1', [normalizedBarcode]);
     if (p.rows.length === 0) {
       return res.status(404).json({ success: false, error: 'Panel not found', code: 'PANEL_NOT_FOUND' });
     }
@@ -3159,7 +3160,7 @@ router.post('/:id/clear-inspection', asyncHandler(async (req, res) => {
     });
   }
 
-  const normalizedBarcode = barcode.trim().toUpperCase();
+  const normalizedBarcode = normalizeBarcodeInput(barcode);
   const client = await db.getClient();
 
   try {
@@ -3293,18 +3294,19 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
       code: 'MISSING_BARCODE' 
     });
   }
+  const normalizedBarcode = normalizeBarcodeInput(barcode);
 
   try {
     // First check if panel exists
     const checkResult = await db.query(
-      'SELECT id FROM panels WHERE barcode = $1',
-      [barcode]
+      'SELECT id FROM panels WHERE UPPER(TRIM(barcode)) = $1',
+      [normalizedBarcode]
     );
 
     if (checkResult.rowCount === 0) {
       return res.status(404).json({
         success: false,
-        error: `Panel with barcode ${barcode} not found`,
+        error: `Panel with barcode ${normalizedBarcode} not found`,
         code: 'PANEL_NOT_FOUND'
       });
     }
@@ -3335,12 +3337,12 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
 
     // Verify deletion
     const verifyResult = await db.query(
-      'SELECT id FROM panels WHERE barcode = $1',
-      [barcode]
+      'SELECT id FROM panels WHERE UPPER(TRIM(barcode)) = $1',
+      [normalizedBarcode]
     );
 
     if (verifyResult.rowCount > 0) {
-      logger.error('Panel still exists after delete attempt', { barcode, panelId });
+      logger.error('Panel still exists after delete attempt', { barcode: normalizedBarcode, panelId });
       return res.status(500).json({
         success: false,
         error: 'Panel deletion verification failed - panel still exists',
@@ -3352,7 +3354,7 @@ router.post('/:id/reset-panel', asyncHandler(async (req, res) => {
     inMemoryWorkflows.delete(stationId);
 
     logger.info('Panel workflow reset and verified', { 
-      barcode, 
+      barcode: normalizedBarcode, 
       stationId, 
       panelId,
       deletedSuccessfully: true,
@@ -4081,16 +4083,16 @@ router.post('/validate-batch', asyncHandler(async (req, res) => {
  * @param   barcode - Panel barcode
  */
 router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
-  const { barcode } = req.params;
+  const normalizedBarcode = normalizeBarcodeInput(req.params.barcode);
   const stationId = req.params.id;
   
-  logger.info('Fetching panel history', { barcode, stationId });
+  logger.info('Fetching panel history', { barcode: normalizedBarcode, stationId });
   
   try {
     // Get panel ID from barcode
-    const panelResult = await db.query('SELECT id, panel_type FROM panels WHERE barcode = $1', [barcode]);
+    const panelResult = await db.query('SELECT id, panel_type FROM panels WHERE UPPER(TRIM(barcode)) = $1', [normalizedBarcode]);
     if (panelResult.rows.length === 0) {
-      logger.warn('Panel not found for history', { barcode });
+      logger.warn('Panel not found for history', { barcode: normalizedBarcode });
       return res.status(404).json({
         success: false,
         error: 'Panel not found',
@@ -4099,7 +4101,7 @@ router.get('/:id/panel-history/:barcode', asyncHandler(async (req, res) => {
     }
     const panelId = panelResult.rows[0].id;
     const panelType = panelResult.rows[0].panel_type;
-    logger.debug('Panel found', { panelId, barcode });
+    logger.debug('Panel found', { panelId, barcode: normalizedBarcode });
 
     // Query for relevant history: failures, repairs, comments, and inspection notes
     // Using UNION ALL to combine results from different sources

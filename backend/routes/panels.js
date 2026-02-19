@@ -9,6 +9,7 @@ import { BarcodeError } from '../utils/barcodeProcessor.js';
 import { createValidationMiddleware } from '../middleware/validation.js';
 import { databaseManager } from '../config/database.js';
 import { ManufacturingLogger } from '../middleware/logger.js';
+import { normalizeBarcodeInput } from '../utils/barcodeNormalization.js';
 
 const logger = new ManufacturingLogger();
 
@@ -55,11 +56,9 @@ router.get('/', asyncHandler(async (req, res) => {
  * @param   barcode - Panel barcode (CRSYYFBPP#####)
  */
 router.get('/:barcode', asyncHandler(async (req, res) => {
-  const { barcode } = req.params;
+  const normalizedBarcode = normalizeBarcodeInput(req.params.barcode);
   
   try {
-    // Normalize barcode to uppercase for case-insensitive lookup
-    const normalizedBarcode = barcode ? barcode.toUpperCase().trim() : '';
     let panel = await panelService.findByBarcode(normalizedBarcode);
     
     // If panel not found, check if it's a barcode from mo_barcodes (for draft MOs)
@@ -240,11 +239,11 @@ router.get('/:barcode/history', asyncHandler(async (req, res) => {
  * @param   barcode - Panel barcode
  */
 router.get('/:barcode/sun-sim-history', asyncHandler(async (req, res) => {
-  const { barcode } = req.params;
+  const normalizedBarcode = normalizeBarcodeInput(req.params.barcode);
   
   try {
     const sunSimulatorService = (await import('../services/sunSimulatorService.js')).default;
-    const history = await sunSimulatorService.getSunSimulatorHistory(barcode);
+    const history = await sunSimulatorService.getSunSimulatorHistory(normalizedBarcode);
     
     res.json({
       success: true,
@@ -254,6 +253,7 @@ router.get('/:barcode/sun-sim-history', asyncHandler(async (req, res) => {
   } catch (error) {
     logger.error('Failed to get sun simulator history', {
       barcode,
+      normalizedBarcode,
       error: error.message
     });
     
@@ -273,11 +273,11 @@ router.get('/:barcode/sun-sim-history', asyncHandler(async (req, res) => {
  * @param   barcode - Panel barcode
  */
 router.get('/:barcode/el-history', asyncHandler(async (req, res) => {
-  const { barcode } = req.params;
+  const normalizedBarcode = normalizeBarcodeInput(req.params.barcode);
   
   try {
     const elImportService = (await import('../services/elImportService.js')).default;
-    const history = await elImportService.getELHistory(barcode);
+    const history = await elImportService.getELHistory(normalizedBarcode);
     
     res.json({
       success: true,
@@ -289,6 +289,7 @@ router.get('/:barcode/el-history', asyncHandler(async (req, res) => {
   } catch (error) {
     logger.error('Failed to get EL history', {
       barcode,
+      normalizedBarcode,
       error: error.message
     });
     
@@ -308,7 +309,7 @@ router.get('/:barcode/el-history', asyncHandler(async (req, res) => {
  * @param   barcode - Panel barcode
  */
 router.get('/:barcode/assignment', asyncHandler(async (req, res) => {
-  const { barcode } = req.params;
+  const normalizedBarcode = normalizeBarcodeInput(req.params.barcode);
 
   try {
     // Find latest pallet assignment for the panel by barcode
@@ -321,12 +322,12 @@ router.get('/:barcode/assignment', asyncHandler(async (req, res) => {
       FROM pallet_panels pp
       JOIN panels p ON pp.panel_id = p.id
       JOIN pallets p2 ON pp.pallet_id = p2.id
-      WHERE p.barcode = $1
+      WHERE UPPER(TRIM(p.barcode)) = $1
       ORDER BY pp.assigned_at DESC NULLS LAST, pp.id DESC
       LIMIT 1
     `;
 
-    const result = await databaseManager.query(query, [barcode]);
+    const result = await databaseManager.query(query, [normalizedBarcode]);
 
     if (result.rows.length === 0) {
       // Log 404 as info (expected case when panel isn't on pallet)
@@ -340,7 +341,7 @@ router.get('/:barcode/assignment', asyncHandler(async (req, res) => {
       return res.status(404).json(errorResponse(
         'Panel is not assigned to any pallet',
         'NO_PALLET_ASSIGNMENT',
-        { barcode }
+        { barcode: normalizedBarcode }
       ));
     }
 
@@ -456,12 +457,13 @@ router.post('/validate-barcode', asyncHandler(async (req, res) => {
       'MISSING_BARCODE'
     ));
   }
+  const normalizedBarcode = normalizeBarcodeInput(barcode);
   
   try {
-    await panelService.validateBarcodeUniqueness(barcode);
+    await panelService.validateBarcodeUniqueness(normalizedBarcode);
     
     res.json(successResponse(
-      { barcode, isUnique: true, validatedAt: new Date().toISOString() },
+      { barcode: normalizedBarcode, isUnique: true, validatedAt: new Date().toISOString() },
       'Barcode is unique and available'
     ));
     
@@ -539,6 +541,7 @@ router.post('/final-visual/audit', asyncHandler(async (req, res) => {
       'INVALID_REQUEST'
     ));
   }
+  const normalizedBarcode = normalizeBarcodeInput(barcode);
   
   // Grade I (Investigate) - notes are optional, reasons not used
   
@@ -569,7 +572,7 @@ router.post('/final-visual/audit', asyncHandler(async (req, res) => {
     `;
     
     const result = await databaseManager.query(insertQuery, [
-      barcode,
+      normalizedBarcode,
       'FINAL_VISUAL_INSPECTION',
       'QUALITY_CONTROL',
       notes || '',
@@ -580,6 +583,7 @@ router.post('/final-visual/audit', asyncHandler(async (req, res) => {
     // Log successful audit creation
     logger.info('Final visual inspection audit logged', {
       barcode,
+      normalizedBarcode,
       grade,
       auditId: result.rows[0].id,
       userId: req.user?.id || null,
@@ -598,6 +602,7 @@ router.post('/final-visual/audit', asyncHandler(async (req, res) => {
     // Log error for tracking
     logger.error('Failed to log final visual inspection audit', {
       barcode,
+      normalizedBarcode,
       grade,
       error: error.message,
       errorStack: error.stack,
@@ -621,7 +626,7 @@ router.post('/final-visual/audit', asyncHandler(async (req, res) => {
  * @param   barcode - Panel barcode
  */
 router.get('/final-visual/audit/:barcode', asyncHandler(async (req, res) => {
-  const { barcode } = req.params;
+  const normalizedBarcode = normalizeBarcodeInput(req.params.barcode);
   
   try {
     // Query barcode_audit_log for most recent final visual inspection
@@ -635,13 +640,13 @@ router.get('/final-visual/audit/:barcode', asyncHandler(async (req, res) => {
         performed_at,
         performed_by
       FROM barcode_audit_log
-      WHERE barcode = $1 
+      WHERE UPPER(TRIM(barcode)) = $1 
         AND action = 'FINAL_VISUAL_INSPECTION'
       ORDER BY performed_at DESC
       LIMIT 1
     `;
     
-    const result = await databaseManager.query(query, [barcode]);
+    const result = await databaseManager.query(query, [normalizedBarcode]);
     
     if (result.rows.length === 0) {
       // Log 404 as info (expected case when no audit record exists)
@@ -655,7 +660,7 @@ router.get('/final-visual/audit/:barcode', asyncHandler(async (req, res) => {
       return res.status(404).json(errorResponse(
         'No final visual inspection audit found for this panel',
         'AUDIT_NOT_FOUND',
-        { barcode }
+        { barcode: normalizedBarcode }
       ));
     }
     

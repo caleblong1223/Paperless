@@ -216,11 +216,16 @@ export default function Dashboard() {
   }
 
   const handleScanPanel = useCallback(async (barcode: string) => {
+    const normalizedBarcode = String(barcode || '')
+      .toUpperCase()
+      .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+      .replace(/[^A-Z0-9]/g, '')
+      .trim()
     setIsScanning(true)
     try {
       // Validate barcode exists by attempting to load panel data
-      await apiClient.get(`/api/v1/panels/${encodeURIComponent(barcode)}`)
-      setScannedBarcode(barcode)
+      await apiClient.get(`/api/v1/panels/${encodeURIComponent(normalizedBarcode)}`)
+      setScannedBarcode(normalizedBarcode)
       setShowPanelHistory(true)
     } catch (error: any) {
       console.error('Panel scan error:', error)

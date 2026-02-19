@@ -59,6 +59,14 @@ export default function BarcodeScanner({
   const streamRef = useRef<MediaStream | null>(null);
   const ocrWorkerRef = useRef<any>(null);
 
+  const normalizeScannedBarcode = useCallback((value: string) => (
+    String(value || '')
+      .toUpperCase()
+      .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+      .replace(/[^A-Z0-9]/g, '')
+      .trim()
+  ), []);
+
   // Initialize audio feedback service
   useEffect(() => {
     audioFeedbackService.initialize();
@@ -564,7 +572,7 @@ export default function BarcodeScanner({
           timestamp: Date.now()
         });
         
-        onScanSuccess(extractedBarcode);
+        onScanSuccess(normalizeScannedBarcode(extractedBarcode));
         stopScanning();
       } else {
         console.warn('[BarcodeScanner] No barcode found in OCR text');
@@ -646,7 +654,8 @@ export default function BarcodeScanner({
     if (manualBarcode.trim()) {
       const startTime = performance.now();
       
-      const validation = barcodeScanningService.validateBarcodeFormat(manualBarcode.trim());
+      const normalizedBarcode = normalizeScannedBarcode(manualBarcode);
+      const validation = barcodeScanningService.validateBarcodeFormat(normalizedBarcode);
       const validationTime = performance.now() - startTime;
       
       if (validation.isValid) {
@@ -665,10 +674,10 @@ export default function BarcodeScanner({
           timestamp: Date.now()
         });
         
-        onManualEntry(manualBarcode.trim());
+        onManualEntry(normalizedBarcode);
         setManualBarcode('');
       } else {
-        setErrorMessage(validation.error || 'Invalid barcode format. Expected: CRSYYFBPP#####');
+        setErrorMessage(validation.error || 'Invalid barcode format. Expected: CRSYYFBPP[M]#####');
         audioFeedbackService.playError();
         
         // Record failed manual entry metrics

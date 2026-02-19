@@ -9,6 +9,7 @@ import { manufacturingLogger } from '../middleware/logger.js';
 import { getEventWebSocket } from './eventWebSocket.js';
 
 const ACTIVE_PALLET_CONFIG_KEY = 'pallet_manager.current_pallet_id';
+const ACTIVE_PALLET_CONFIG_USER_KEY_PREFIX = `${ACTIVE_PALLET_CONFIG_KEY}.user.`;
 const ACTIVE_PALLET_CONFIG_NAME = 'Current Pallet Selection';
 const ACTIVE_PALLET_CONFIG_DESCRIPTION =
   'Stores the pallet that operators have marked as the active pallet within the Pallet Manager UI.';
@@ -49,11 +50,24 @@ export class PalletGenerationService {
       },
       
       // Panel type consistency
-      requireSamePanelType: true
+      requireSamePanelType: true,
+      // Keep legacy status/config shape expected by existing tests and admin diagnostics.
+      requireSameManufacturingOrder: false
     };
     
     this.activePallets = new Map(); // Track active pallets by MO
     this.generationHistory = new Map(); // Track generation history
+  }
+
+  /**
+   * Build a per-user active pallet config key.
+   * Falls back to legacy global key when user context is unavailable.
+   */
+  getActivePalletConfigKey(userId) {
+    if (userId === null || userId === undefined || userId === '') {
+      return ACTIVE_PALLET_CONFIG_KEY;
+    }
+    return `${ACTIVE_PALLET_CONFIG_USER_KEY_PREFIX}${userId}`;
   }
 
   /**
@@ -1003,7 +1017,7 @@ export class PalletGenerationService {
   /**
    * Get current open pallet
    */
-  async getCurrentPallet() {
+  async getCurrentPallet({ userId } = {}) {
     console.log('getCurrentPallet called, db available:', !!db);
     // In dev mode without database, return null (no active pallet)
     if (!db || !db.getPool()) {
@@ -1032,16 +1046,23 @@ export class PalletGenerationService {
     try {
       // First, attempt to use the operator-selected pallet stored in system configuration
       try {
+        const requestedConfigKey = this.getActivePalletConfigKey(userId);
+        const configKeys = requestedConfigKey === ACTIVE_PALLET_CONFIG_KEY
+          ? [ACTIVE_PALLET_CONFIG_KEY]
+          : [requestedConfigKey, ACTIVE_PALLET_CONFIG_KEY];
+
         const configResult = await db.query(
           `
-            SELECT config_value_numeric, config_value
+            SELECT config_value_numeric, config_value, config_key
             FROM system_configurations
-            WHERE config_key = $1
+            WHERE config_key = ANY($1::text[])
               AND is_active = true
-            ORDER BY updated_at DESC
+            ORDER BY
+              CASE WHEN config_key = $2 THEN 0 ELSE 1 END,
+              updated_at DESC
             LIMIT 1
           `,
-          [ACTIVE_PALLET_CONFIG_KEY]
+          [configKeys, requestedConfigKey]
         );
         
         if (configResult.rows.length > 0) {
@@ -1074,7 +1095,13 @@ export class PalletGenerationService {
         });
       }
       
-      // Fallback to latest open pallet (exclude CLOSED pallets from fallback)
+      // Strict user isolation: if a user-scoped request has no configured pallet,
+      // return null and require explicit activation.
+      if (userId !== null && userId !== undefined && userId !== '') {
+        return null;
+      }
+
+      // Legacy/global fallback for non-user-scoped callers.
       const fallbackQuery = `
         ${baseSelect}
         WHERE p.status IN ('OPEN','FULL')
@@ -1514,42 +1541,28 @@ export class PalletGenerationService {
           END $$;
         `);
         
-        // If closing the pallet and it's the current active pallet, clear the current pallet configuration
+        // If closing the pallet, clear active pallet selections that point to this pallet.
         if (status === 'CLOSED') {
-          const currentPalletConfig = await client.query(
+          await client.query(
             `
-              SELECT config_value_numeric
-              FROM system_configurations
-              WHERE config_key = $1
-                AND is_active = true
-              ORDER BY updated_at DESC
-              LIMIT 1
+              UPDATE system_configurations
+              SET is_active = false,
+                  updated_at = CURRENT_TIMESTAMP,
+                  updated_by = $1
+              WHERE is_active = true
+                AND config_value_numeric = $2
+                AND (
+                  config_key = $3
+                  OR config_key LIKE $4
+                )
             `,
-            [ACTIVE_PALLET_CONFIG_KEY]
+            [updatedBy, palletId, ACTIVE_PALLET_CONFIG_KEY, `${ACTIVE_PALLET_CONFIG_USER_KEY_PREFIX}%`]
           );
-          
-          if (currentPalletConfig.rows.length > 0) {
-            const currentPalletId = currentPalletConfig.rows[0].config_value_numeric;
-            if (currentPalletId === palletId) {
-              // Clear the current pallet configuration
-              await client.query(
-                `
-                  UPDATE system_configurations
-                  SET is_active = false,
-                      updated_at = CURRENT_TIMESTAMP,
-                      updated_by = $1
-                  WHERE config_key = $2
-                    AND is_active = true
-                `,
-                [updatedBy, ACTIVE_PALLET_CONFIG_KEY]
-              );
-              
-              this.logger.info('Cleared current pallet configuration after closing', {
-                palletId,
-                palletNumber: updateResult.rows[0].pallet_number
-              });
-            }
-          }
+
+          this.logger.info('Cleared active pallet configuration(s) after closing', {
+            palletId,
+            palletNumber: updateResult.rows[0].pallet_number
+          });
         }
         
         await client.query('COMMIT');
@@ -1624,6 +1637,7 @@ export class PalletGenerationService {
 
     const client = await db.getClient();
     const actingUser = updatedBy || null;
+    const scopedConfigKey = this.getActivePalletConfigKey(actingUser);
     const configMetadata = JSON.stringify({
       palletId,
       updatedAt: new Date().toISOString()
@@ -1707,7 +1721,7 @@ export class PalletGenerationService {
             is_active = true
         `,
         [
-          ACTIVE_PALLET_CONFIG_KEY,
+          scopedConfigKey,
           ACTIVE_PALLET_CONFIG_NAME,
           ACTIVE_PALLET_CONFIG_DESCRIPTION,
           palletId.toString(),
@@ -1723,7 +1737,8 @@ export class PalletGenerationService {
         palletId,
         palletNumber: pallet.pallet_number,
         moId: pallet.mo_id,
-        updatedBy: actingUser
+        updatedBy: actingUser,
+        configKey: scopedConfigKey
       });
 
       return {
@@ -1802,34 +1817,22 @@ export class PalletGenerationService {
         );
       }
 
-      // If this pallet is currently configured as active, deactivate the config.
-      const activeConfigResult = await client.query(
+      // Clear active-pallet selections for any user that point to this pallet.
+      await client.query(
         `
-          SELECT config_value_numeric
-          FROM system_configurations
-          WHERE config_key = $1
-            AND is_active = true
-          LIMIT 1
+          UPDATE system_configurations
+          SET is_active = false,
+              updated_at = CURRENT_TIMESTAMP,
+              updated_by = $1
+          WHERE is_active = true
+            AND config_value_numeric = $2
+            AND (
+              config_key = $3
+              OR config_key LIKE $4
+            )
         `,
-        [ACTIVE_PALLET_CONFIG_KEY]
+        [actingUser, palletId, ACTIVE_PALLET_CONFIG_KEY, `${ACTIVE_PALLET_CONFIG_USER_KEY_PREFIX}%`]
       );
-
-      if (activeConfigResult.rows.length > 0) {
-        const currentActivePalletId = Number(activeConfigResult.rows[0].config_value_numeric);
-        if (currentActivePalletId === palletId) {
-          await client.query(
-            `
-              UPDATE system_configurations
-              SET is_active = false,
-                  updated_at = CURRENT_TIMESTAMP,
-                  updated_by = $1
-              WHERE config_key = $2
-                AND is_active = true
-            `,
-            [actingUser, ACTIVE_PALLET_CONFIG_KEY]
-          );
-        }
-      }
 
       await client.query(
         `

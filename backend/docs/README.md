@@ -64,7 +64,7 @@ The Barcode Processing and Validation System is a comprehensive solution for par
 - <2 second response time guarantee
 - Connection pooling optimization
 - Caching for validation rules
-- Load testing for 8 concurrent stations
+- Load testing for 12 concurrent stations
 
 ### 4. Error Handling and Recovery
 - Comprehensive error categorization
@@ -178,7 +178,7 @@ const result = await fetch('/api/v1/barcode/process-with-database', {
 - **95th Percentile**: <1.5 seconds
 
 ### Throughput
-- **Concurrent Stations**: 8
+- **Concurrent Stations**: 12
 - **Barcodes per Second**: 50+
 - **Database Operations**: 100+ per second
 

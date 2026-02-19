@@ -29,7 +29,7 @@ const baseConfig = {
   
   // Manufacturing-specific settings
   manufacturing: {
-    maxConcurrentStations: 8, // 4 per production line
+    maxConcurrentStations: parseInt(process.env.MAX_CONCURRENT_STATIONS, 10) || 8,
     stationTimeoutMs: 30000, // 30 seconds for station operations
     barcodeFormat: /^CRS(\d{2})([WB])([TWB])(36|40|60|72|144)(M)?([A-Z0-9]{4,6})$/,
     dualLineConfig: {

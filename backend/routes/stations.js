@@ -220,8 +220,11 @@ router.get('/daily-stats', asyncHandler(async (req, res) => {
  * @access  Private (Inspector must be assigned to station)
  * @param   id - Station ID (1-8)
  */
-router.get('/:id', asyncHandler(async (req, res) => {
+router.get('/:id', asyncHandler(async (req, res, next) => {
   const idParam = String(req.params.id).trim();
+  if (idParam.toLowerCase() === 'events') {
+    return next();
+  }
   
   try {
     // Get station from configuration service

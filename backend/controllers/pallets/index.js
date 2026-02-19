@@ -257,7 +257,7 @@ class PalletController {
   async getCurrentPallet(req, res) {
     try {
       console.log('Getting current pallet for user:', req.user?.id);
-      const currentPallet = await palletGenerationService.getCurrentPallet();
+      const currentPallet = await palletGenerationService.getCurrentPallet({ userId: req.user?.id ?? null });
       console.log('Current pallet result:', currentPallet ? 'found' : 'not found');
 
       if (!currentPallet) {
@@ -315,7 +315,7 @@ class PalletController {
         updatedBy: req.user?.id ?? null
       });
 
-      const currentPallet = await palletGenerationService.getCurrentPallet();
+      const currentPallet = await palletGenerationService.getCurrentPallet({ userId: req.user?.id ?? null });
 
       return res.json({
         success: true,
@@ -1243,7 +1243,6 @@ class PalletController {
 }
 
 export default new PalletController();
-
 
 
 

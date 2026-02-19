@@ -5,7 +5,6 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   WrenchScrewdriverIcon,
   QueueListIcon,
@@ -31,18 +30,20 @@ interface ReworkQueueItem {
   panel_type: string;
   failure_reason_code: string;
   failure_description: string;
-  failure_category: string;
-  severity: string;
   status: string;
   re_entry_station_id: number;
   estimated_time: number;
   hours_in_queue: number;
   assigned_operator_name?: string;
+  operator_grid_location?: string | null;
+  operator_notes?: string | null;
+  operator_failure_checklist?: string[] | string | null;
+  failure_notes?: string | null;
 }
 
 export default function ReworkStation() {
   const { user } = useAuth();
-  const navigate = useNavigate();
+  const ACTIVE_REWORK_PANEL_KEY = 'active_rework_panel_id';
 
   // State management
   const [reworkQueue, setReworkQueue] = useState<ReworkQueueItem[]>([]);
@@ -54,12 +55,26 @@ export default function ReworkStation() {
   const [showQueueModal, setShowQueueModal] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
 
-  // Filters
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   // Track loading state to prevent concurrent calls
   const isLoadingQueueRef = useRef(false);
   const lastLoadTimeRef = useRef(0);
   const rateLimitBackoffRef = useRef(0);
+
+  const getChecklistItems = useCallback((panel: ReworkQueueItem | null): string[] => {
+    if (!panel?.operator_failure_checklist) return [];
+    if (Array.isArray(panel.operator_failure_checklist)) {
+      return panel.operator_failure_checklist;
+    }
+    if (typeof panel.operator_failure_checklist === 'string') {
+      try {
+        const parsed = JSON.parse(panel.operator_failure_checklist);
+        return Array.isArray(parsed) ? parsed : [panel.operator_failure_checklist];
+      } catch {
+        return [panel.operator_failure_checklist];
+      }
+    }
+    return [];
+  }, []);
 
   // Load rework queue
   const loadReworkQueue = useCallback(async (force = false) => {
@@ -102,10 +117,6 @@ export default function ReworkStation() {
       params.append('limit', '50');
       params.append('forAdmin', 'false'); // Rework station view
 
-      if (categoryFilter !== 'all') {
-        params.append('category', categoryFilter);
-      }
-
       if (!accessToken) {
         throw new Error('No access token available. Please log in again.');
       }
@@ -147,12 +158,7 @@ export default function ReworkStation() {
       isLoadingQueueRef.current = false;
       setIsLoading(false);
     }
-  }, [categoryFilter]);
-  
-  // Reload queue when filters change - force reload to bypass rate limiting
-  useEffect(() => {
-    loadReworkQueue(true); // Force reload when filter changes
-  }, [categoryFilter, loadReworkQueue]);
+  }, []);
 
   // Assign panel to current operator
   const assignPanel = useCallback(async (panelId: string) => {
@@ -237,6 +243,7 @@ export default function ReworkStation() {
 
       // Clear selected panel and reload queue
       setSelectedPanel(null);
+      localStorage.removeItem(ACTIVE_REWORK_PANEL_KEY);
       await loadReworkQueue();
 
     } catch (err: any) {
@@ -250,6 +257,7 @@ export default function ReworkStation() {
   // Handle panel selection from queue
   const handlePanelSelect = useCallback(async (panel: ReworkQueueItem) => {
     setSelectedPanel(panel);
+    localStorage.setItem(ACTIVE_REWORK_PANEL_KEY, panel.panel_id);
 
     // If panel is QUEUED, assign it
     if (panel.status === 'QUEUED') {
@@ -258,6 +266,44 @@ export default function ReworkStation() {
 
     setShowQueueModal(false);
   }, [assignPanel]);
+
+  // Restore active panel after navigation/reload.
+  useEffect(() => {
+    const restoreSelectedPanel = async () => {
+      if (selectedPanel) return;
+
+      const panelId = localStorage.getItem(ACTIVE_REWORK_PANEL_KEY);
+      if (!panelId) return;
+
+      try {
+        const token = localStorage.getItem('auth_tokens');
+        const parsedTokens = token ? JSON.parse(token) : null;
+        const accessToken = parsedTokens?.accessToken;
+        if (!accessToken) return;
+
+        const response = await fetch(`/api/v1/rework/queue/${panelId}`, {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          }
+        });
+
+        if (!response.ok) {
+          localStorage.removeItem(ACTIVE_REWORK_PANEL_KEY);
+          return;
+        }
+
+        const data = await response.json();
+        if (data?.data) {
+          setSelectedPanel(data.data);
+        }
+      } catch (err) {
+        console.error('Failed to restore active rework panel:', err);
+      }
+    };
+
+    restoreSelectedPanel();
+  }, [selectedPanel]);
 
   // Handle barcode scan success (from camera or USB scanner)
   const handleScanSuccess = useCallback(async (barcode: string) => {
@@ -436,13 +482,6 @@ export default function ReworkStation() {
                 status={isConnected ? 'active' : 'error'}
                 label={isConnected ? 'Live' : 'Offline'}
               />
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => navigate('/dashboard')}
-              >
-                Dashboard
-              </Button>
             </div>
           </div>
         </div>
@@ -494,30 +533,6 @@ export default function ReworkStation() {
                       <span className="text-gray-600">Total in Queue:</span>
                       <span className="font-semibold">{reworkQueue.length}</span>
                     </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-600">My Assigned:</span>
-                      <span className="font-semibold text-blue-600">
-                      {reworkQueue.filter(q => q.status === 'ASSIGNED').length}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Category Filters */}
-                <div className="mb-4">
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Filter by Category
-                  </label>
-                  <select
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                    className="w-full rounded-lg border-gray-300 text-sm"
-                  >
-                    <option value="all">All Categories</option>
-                    <option value="COSMETIC">Cosmetic</option>
-                    <option value="FUNCTIONAL">Functional</option>
-                    <option value="ELECTRICAL">Electrical</option>
-                    <option value="STRUCTURAL">Structural</option>
-                  </select>
                 </div>
 
                 {/* Quick Actions */}
@@ -554,32 +569,47 @@ export default function ReworkStation() {
                       <h2 className="text-lg font-semibold text-gray-900">
                         Current Panel: {selectedPanel.barcode}
                       </h2>
-                      <div className="flex items-center space-x-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setSelectedPanel(null);
-                          }}
-                        >
-                          Release
-                        </Button>
-                      </div>
                     </div>
 
                     {/* Failure Info */}
-                    <div className="grid grid-cols-2 gap-4 mb-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                       <div>
                         <p className="text-sm text-gray-600">Failure Type</p>
                         <p className="font-medium text-gray-900">{selectedPanel.failure_description}</p>
-                        <p className="text-xs text-gray-500 mt-1">
-                          {selectedPanel.failure_category} - {selectedPanel.severity}
-                        </p>
                       </div>
                       <div>
                         <p className="text-sm text-gray-600">Re-entry Station</p>
                         <p className="font-medium text-gray-900">Station {selectedPanel.re_entry_station_id}</p>
                       </div>
+                    </div>
+
+                    {/* Operator Context from failed inspection (when available) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                      <div>
+                        <p className="text-sm text-gray-600">Grid Location</p>
+                        <p className="font-medium text-gray-900">
+                          {selectedPanel.operator_grid_location || 'Not provided'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-sm text-gray-600">Operator Notes</p>
+                        <p className="font-medium text-gray-900 whitespace-pre-wrap">
+                          {selectedPanel.operator_notes || selectedPanel.failure_notes || 'Not provided'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mb-5">
+                      <p className="text-sm text-gray-600 mb-1">Failure Checklist</p>
+                      {getChecklistItems(selectedPanel).length > 0 ? (
+                        <ul className="list-disc pl-5 text-sm text-gray-900 space-y-1">
+                          {getChecklistItems(selectedPanel).map((item, idx) => (
+                            <li key={`${item}-${idx}`}>{item}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="font-medium text-gray-900">Not provided</p>
+                      )}
                     </div>
 
                     {/* Action Buttons */}
@@ -602,6 +632,7 @@ export default function ReworkStation() {
                         variant="secondary"
                         onClick={() => {
                           setSelectedPanel(null);
+                          localStorage.removeItem(ACTIVE_REWORK_PANEL_KEY);
                         }}
                       >
                         Back Out - Clear Selection

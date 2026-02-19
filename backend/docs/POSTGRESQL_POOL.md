@@ -36,7 +36,7 @@ pool: {
 ```javascript
 pool: {
   min: 5,        // Higher minimum for reliability
-  max: 20,       // Higher maximum for 8 concurrent stations
+  max: 20,       // Higher maximum for 12 concurrent stations
   acquire: 60000, // Longer acquisition timeout (60s)
   idle: 300000   // Longer idle timeout (5 minutes)
 }

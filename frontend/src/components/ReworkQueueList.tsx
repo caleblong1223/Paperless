@@ -18,8 +18,6 @@ interface ReworkQueueItem {
   panel_type: string;
   failure_reason_code: string;
   failure_description: string;
-  failure_category: string;
-  severity: string;
   status: string;
   re_entry_station_id: number;
   estimated_time: number;
@@ -35,16 +33,6 @@ interface ReworkQueueListProps {
 }
 
 export default function ReworkQueueList({ queue, onSelectPanel, isLoading }: ReworkQueueListProps) {
-  const getCategoryColor = (category: string) => {
-    switch (category) {
-      case 'COSMETIC': return 'text-blue-600';
-      case 'FUNCTIONAL': return 'text-purple-600';
-      case 'ELECTRICAL': return 'text-red-600';
-      case 'STRUCTURAL': return 'text-orange-600';
-      default: return 'text-gray-600';
-    }
-  };
-
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'QUEUED': return 'bg-gray-100 text-gray-800';
@@ -92,7 +80,7 @@ export default function ReworkQueueList({ queue, onSelectPanel, isLoading }: Rew
             <div className="flex items-start justify-between mb-2">
               <div className="flex-1">
                 <p className="font-semibold text-gray-900">{item.barcode}</p>
-                <p className={`text-sm font-medium ${getCategoryColor(item.failure_category)}`}>
+                <p className="text-sm font-medium text-gray-800">
                   {item.failure_description}
                 </p>
               </div>

@@ -29,13 +29,13 @@ backend/
 - **Dual-Line Operations**: Line 1 (36,40,60,72) and Line 2 (144)
 - **Barcode Processing**: CRSYYFBPP##### format validation
 - **Pass/Fail Logic**: One-touch pass, selective fail criteria
-- **Real-time Updates**: WebSocket support for 8 concurrent stations
+- **Real-time Updates**: WebSocket support for 12 concurrent stations
 - **Offline Sync**: Local storage with USB export capability
 
 ### Performance Requirements
 
 - **Response Time**: <2 seconds for barcode scan to workflow initiation
-- **Concurrent Users**: 8 stations simultaneously (4 per line)
+- **Concurrent Users**: 12 stations simultaneously (capacity target)
 - **Database**: PostgreSQL with optimized connection pooling
 - **Reliability**: 99.9% uptime for production floor operations
 

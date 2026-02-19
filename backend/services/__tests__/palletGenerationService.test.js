@@ -419,6 +419,45 @@ describe('PalletGenerationService', () => {
     });
   });
 
+  describe('getCurrentPallet', () => {
+    test('should return null for user-scoped request when no active pallet is set', async () => {
+      db.query.mockResolvedValueOnce({ rows: [] });
+
+      const result = await palletGenerationService.getCurrentPallet({ userId: 'user-1' });
+
+      expect(result).toBeNull();
+      expect(db.query).toHaveBeenCalledTimes(1);
+      expect(db.query).toHaveBeenCalledWith(
+        expect.stringContaining('FROM system_configurations'),
+        expect.arrayContaining([expect.arrayContaining([
+          'pallet_manager.current_pallet_id.user.user-1',
+          'pallet_manager.current_pallet_id'
+        ])])
+      );
+    });
+
+    test('should fallback to latest open/full pallet for non-user-scoped request', async () => {
+      const fallbackPallet = {
+        id: 42,
+        palletNumber: 'P20260042',
+        status: 'OPEN'
+      };
+
+      db.query
+        .mockResolvedValueOnce({ rows: [] }) // no configured active pallet
+        .mockResolvedValueOnce({ rows: [fallbackPallet] }); // fallback query
+
+      const result = await palletGenerationService.getCurrentPallet();
+
+      expect(result).toEqual(fallbackPallet);
+      expect(db.query).toHaveBeenCalledTimes(2);
+      expect(db.query).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining("WHERE p.status IN ('OPEN','FULL')")
+      );
+    });
+  });
+
   describe('getStatus', () => {
     test('should return service status', () => {
       const status = palletGenerationService.getStatus();

@@ -111,9 +111,9 @@ export default function ReworkStation() {
       const accessToken = parsedTokens?.accessToken;
 
       // Build query params
-      // Rework station should only show panels marked for rework by admin (supervisor_decision='R')
+      // Rework station should show all active rework items.
       const params = new URLSearchParams();
-      params.append('status', 'QUEUED,ASSIGNED,IN_PROGRESS');
+      params.append('status', 'QUEUED,ASSIGNED,IN_PROGRESS,REWORK');
       params.append('limit', '50');
       params.append('forAdmin', 'false'); // Rework station view
 

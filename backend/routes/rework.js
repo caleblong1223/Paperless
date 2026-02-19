@@ -154,9 +154,9 @@ router.get('/queue', authenticateToken, asyncHandler(async (req, res) => {
       (Array.isArray(status) ? status : status.split(',')) : 
       ['QUEUED', 'ASSIGNED', 'IN_PROGRESS'];
 
-    // Admin dashboard: show panels WITHOUT supervisor_decision='R' (waiting for admin review)
-    // Rework station: show panels WITH supervisor_decision='R' (marked for rework by admin)
-    const supervisorDecisionFilter = forAdmin === 'true' ? null : 'R';
+    // Admin dashboard: show only panels waiting for supervisor review (supervisor_decision IS NULL)
+    // Rework station: show all active rework statuses regardless of supervisor_decision
+    const supervisorDecisionFilter = forAdmin === 'true' ? null : undefined;
 
     const filters = {
       status: statusArray,
@@ -466,14 +466,13 @@ router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, re
   try {
     await client.query('BEGIN');
 
-      // Get rework queue entry - check for any status that might have supervisor_decision = 'R'
-      // This includes QUEUED, ASSIGNED, IN_PROGRESS, or REWORK statuses
+      // Get latest active rework queue entry for this panel.
+      // Operators can complete active rework regardless of supervisor decision state.
       const queueQuery = `
       SELECT rq.*, p.barcode, p.status as panel_status, p.current_station_id as panel_current_station_id
       FROM rework_queue rq
       JOIN panels p ON rq.panel_id = p.id
       WHERE rq.panel_id = $1 
-        AND rq.supervisor_decision = 'R'
         AND rq.status IN ('QUEUED', 'ASSIGNED', 'IN_PROGRESS', 'REWORK')
       ORDER BY rq.created_at DESC
       LIMIT 1
@@ -493,8 +492,7 @@ router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, re
     const reworkEntry = queueResult.rows[0];
 
     if (normalizedOutcome === 'FIXED') {
-      // Panel is fixed - clear the rework restriction so it can be scanned at any station
-      // Clear supervisor_decision to remove the restriction for ALL entries for this panel
+      // Panel is fixed - mark the active rework entry completed and clear decision lock.
       await client.query(`
         UPDATE rework_queue
         SET status = 'COMPLETED',
@@ -504,12 +502,11 @@ router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, re
             qc_verified_at = CURRENT_TIMESTAMP,
             qc_notes = $2,
             updated_at = CURRENT_TIMESTAMP
-        WHERE panel_id = $3
-          AND supervisor_decision = 'R'
+        WHERE id = $3
       `, [
         req.user?.id || null,
         notes || 'Panel fixed and cleared for production',
-        panelId
+        reworkEntry.id
       ]);
 
       // Return panel to line at re-entry station (fallback to failure/current station).
@@ -563,8 +560,7 @@ router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, re
       });
 
     } else if (normalizedOutcome === 'NOT_FIXED') {
-      // Panel not fixed - send back to review queue in admin dashboard
-      // Update ALL entries for this panel to clear supervisor_decision restriction
+      // Panel not fixed - send this active entry back to admin review queue.
       await client.query(`
         UPDATE rework_queue
         SET status = 'QUEUED',
@@ -574,12 +570,11 @@ router.post('/:panelId/complete', authenticateToken, asyncHandler(async (req, re
             qc_verified_at = CURRENT_TIMESTAMP,
             qc_notes = $2,
             updated_at = CURRENT_TIMESTAMP
-        WHERE panel_id = $3
-          AND supervisor_decision = 'R'
+        WHERE id = $3
       `, [
         req.user?.id || null,
         notes || 'Panel not fixed, sent back to review',
-        panelId
+        reworkEntry.id
       ]);
 
       // Update panel status back to failed so it appears in review queue

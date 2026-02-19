@@ -9,8 +9,8 @@ import { ValidationError, AuthenticationError, DatabaseError } from '../middlewa
 
 class AccountLockoutService {
   constructor() {
-    this.maxFailedAttempts = 5; // Max failed login attempts
-    this.lockoutDurationMinutes = 30; // Lockout duration in minutes
+    this.maxFailedAttempts = 15; // Max failed login attempts
+    this.lockoutDurationMinutes = 15; // Lockout duration in minutes
     this.maxLockoutDurationHours = 24; // Maximum lockout duration
     this.cleanupInterval = 60 * 60 * 1000; // 1 hour cleanup interval
     this.startCleanupJob();

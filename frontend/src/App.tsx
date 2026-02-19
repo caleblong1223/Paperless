@@ -19,12 +19,29 @@ const PageLoading = () => (
 )
 
 function RootRoute() {
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, user } = useAuth()
+
+  const getDefaultRoute = () => {
+    if (!user) return '/login'
+
+    if (['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR', 'QC_MANAGER'].includes(user.role)) {
+      return '/admin/dashboard'
+    }
+
+    const stationAssignments = Array.isArray(user.station_assignments) ? user.station_assignments : []
+    if (stationAssignments.includes(99)) return '/pallet-manager'
+
+    const firstAssignedStation = stationAssignments
+      .map((stationId) => Number(stationId))
+      .find((stationId) => stationId >= 1 && stationId <= 4)
+
+    return firstAssignedStation ? `/station-${firstAssignedStation}` : '/unauthorized'
+  }
 
   // Avoid an extra client-side redirect hop for first paint:
   // render login directly at "/" when unauthenticated.
   if (!isAuthenticated) return <StationLogin />
-  return <Navigate to="/station-1" replace />
+  return <Navigate to={getDefaultRoute()} replace />
 }
 
 function ProtectedAppLoader() {

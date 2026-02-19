@@ -4,6 +4,26 @@ import { useAuth } from '../contexts/AuthContext'
 import Button from '../components/ui/Button'
 import { QrCodeIcon, EyeIcon, EyeSlashIcon, WifiIcon, NoSymbolIcon } from '@heroicons/react/24/outline'
 
+const getDefaultRouteForUser = (currentUser: any): string => {
+  if (!currentUser) return '/login'
+
+  if (['SYSTEM_ADMIN', 'PRODUCTION_SUPERVISOR', 'QC_MANAGER'].includes(currentUser.role)) {
+    return '/admin/dashboard'
+  }
+
+  const stationAssignments = Array.isArray(currentUser.station_assignments)
+    ? currentUser.station_assignments
+    : []
+
+  if (stationAssignments.includes(99)) return '/pallet-manager'
+
+  const firstAssignedStation = stationAssignments
+    .map((stationId: number) => Number(stationId))
+    .find((stationId: number) => stationId >= 1 && stationId <= 4)
+
+  return firstAssignedStation ? `/station-${firstAssignedStation}` : '/unauthorized'
+}
+
 export default function StationLogin() {
   const [formData, setFormData] = useState({
     username: '',
@@ -28,15 +48,16 @@ export default function StationLogin() {
     }
   }, [])
 
-  const { login, isAuthenticated, user, logout } = useAuth()
+  const { login, isAuthenticated, user } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
   // Redirect if already authenticated - allow admins to access stations too
   if (isAuthenticated && user) {
-    // All authenticated users (including admins) can proceed to station panel
     const from = location.state?.from?.pathname
-    const targetPath = (from && from.startsWith('/station')) ? from : '/station-1'
+    const targetPath = (from && (from.startsWith('/station') || from.startsWith('/admin') || from === '/pallet-manager'))
+      ? from
+      : getDefaultRouteForUser(user)
     return <Navigate to={targetPath} replace />
   }
 
@@ -89,7 +110,10 @@ export default function StationLogin() {
       
       // Redirect to station panel
       const from = location.state?.from?.pathname
-      const targetPath = (from && from.startsWith('/station')) ? from : '/station-1'
+      const loggedInUser = (result as any)?.user || user
+      const targetPath = (from && (from.startsWith('/station') || from.startsWith('/admin') || from === '/pallet-manager'))
+        ? from
+        : getDefaultRouteForUser(loggedInUser)
       console.log('[StationLogin] Redirecting to:', targetPath);
       navigate(targetPath, { replace: true })
     } catch (error: any) {
@@ -230,5 +254,4 @@ export default function StationLogin() {
     </div>
   )
 }
-
 

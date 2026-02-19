@@ -444,16 +444,26 @@ export class User {
 
       // Check if account is locked
       if (user.is_locked) {
-        manufacturingLogger.warn('Authentication attempt on locked account', {
-          userId: user.id,
-          username: user.username,
-          isLocked: user.is_locked,
-          category: 'authentication'
-        });
-        throw new AuthenticationError('Account is temporarily locked', {
-          reason: 'account_locked',
-          isLocked: user.is_locked
-        });
+        const lockoutUntil = user.locked_until ? new Date(user.locked_until) : null;
+        const now = new Date();
+
+        // Auto-unlock if the lockout window has expired.
+        if (lockoutUntil && now >= lockoutUntil) {
+          await user._clearLockoutState();
+        } else {
+          manufacturingLogger.warn('Authentication attempt on locked account', {
+            userId: user.id,
+            username: user.username,
+            isLocked: user.is_locked,
+            lockoutUntil: user.locked_until,
+            category: 'authentication'
+          });
+          throw new AuthenticationError('Account is temporarily locked', {
+            reason: 'account_locked',
+            isLocked: user.is_locked,
+            lockoutUntil: user.locked_until
+          });
+        }
       }
 
       // Verify password
@@ -508,7 +518,7 @@ export class User {
       const now = new Date().toISOString();
       const query = `
         UPDATE users 
-        SET last_login = $1, failed_login_attempts = 0, is_locked = false, updated_at = $2
+        SET last_login = $1, failed_login_attempts = 0, is_locked = false, locked_until = NULL, updated_at = $2
         WHERE id = $3
       `;
       await databaseManager.query(query, [now, now, this.id]);
@@ -516,6 +526,7 @@ export class User {
       this.last_login = now;
       this.failed_login_attempts = 0;
       this.is_locked = false;
+      this.locked_until = null;
       this.updated_at = now;
     } catch (error) {
       manufacturingLogger.error('Failed to update login success', {
@@ -531,24 +542,28 @@ export class User {
    */
   async _handleFailedLogin() {
     try {
-      const maxAttempts = 5;
+      const maxAttempts = 15;
+      const lockoutDurationMinutes = 15;
       const newFailedAttempts = this.failed_login_attempts + 1;
       const now = new Date().toISOString();
 
       let isLocked = false;
+      let lockedUntil = null;
       if (newFailedAttempts >= maxAttempts) {
         isLocked = true;
+        lockedUntil = new Date(Date.now() + lockoutDurationMinutes * 60 * 1000).toISOString();
       }
 
       const query = `
         UPDATE users 
-        SET failed_login_attempts = $1, is_locked = $2, updated_at = $3
-        WHERE id = $4
+        SET failed_login_attempts = $1, is_locked = $2, locked_until = $3, updated_at = $4
+        WHERE id = $5
       `;
-      await databaseManager.query(query, [newFailedAttempts, isLocked, now, this.id]);
+      await databaseManager.query(query, [newFailedAttempts, isLocked, lockedUntil, now, this.id]);
 
       this.failed_login_attempts = newFailedAttempts;
       this.is_locked = isLocked;
+      this.locked_until = lockedUntil;
       this.updated_at = now;
 
       manufacturingLogger.warn('Failed login attempt recorded', {
@@ -556,10 +571,37 @@ export class User {
         username: this.username,
         attempts: newFailedAttempts,
         isLocked: isLocked,
+        lockoutUntil: lockedUntil,
         category: 'authentication'
       });
     } catch (error) {
       manufacturingLogger.error('Failed to update login failure', {
+        userId: this.id,
+        error: error.message,
+        category: 'authentication'
+      });
+    }
+  }
+
+  /**
+   * Clear lockout state without updating last login timestamp
+   */
+  async _clearLockoutState() {
+    try {
+      const now = new Date().toISOString();
+      const query = `
+        UPDATE users
+        SET failed_login_attempts = 0, is_locked = false, locked_until = NULL, updated_at = $1
+        WHERE id = $2
+      `;
+      await databaseManager.query(query, [now, this.id]);
+
+      this.failed_login_attempts = 0;
+      this.is_locked = false;
+      this.locked_until = null;
+      this.updated_at = now;
+    } catch (error) {
+      manufacturingLogger.error('Failed to clear lockout state', {
         userId: this.id,
         error: error.message,
         category: 'authentication'
@@ -1222,4 +1264,3 @@ export class User {
 }
 
 export default User;
-

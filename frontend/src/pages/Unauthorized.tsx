@@ -13,18 +13,38 @@ export default function Unauthorized() {
   const wasAccessingAdmin = location.state?.from?.pathname?.startsWith('/admin') || 
                            location.pathname.includes('admin');
 
-  const handleGoToDashboard = () => {
-    // Send users to appropriate dashboard based on role
-    if (user?.role === 'PRODUCTION_SUPERVISOR' || user?.role === 'QC_MANAGER' || user?.role === 'SYSTEM_ADMIN') {
-      navigate('/admin/dashboard');
-    } else {
-      navigate('/station-1');
+  const getSafeDestination = () => {
+    if (!user) return '/login';
+    if (['PRODUCTION_SUPERVISOR', 'QC_MANAGER', 'SYSTEM_ADMIN'].includes(user.role)) {
+      return '/admin/dashboard';
     }
+
+    const stationAssignments = Array.isArray(user.station_assignments) ? user.station_assignments : [];
+    if (stationAssignments.includes(99)) return '/pallet-manager';
+    const firstAssignedStation = stationAssignments.find((stationId: number) => stationId >= 1 && stationId <= 4);
+    return firstAssignedStation ? `/station-${firstAssignedStation}` : '/login';
+  };
+
+  const handleGoToDashboard = () => {
+    navigate(getSafeDestination(), { replace: true });
+  };
+
+  const handleGoBack = () => {
+    navigate(-1);
+    setTimeout(() => {
+      if (window.location.pathname === '/unauthorized') {
+        navigate(getSafeDestination(), { replace: true });
+      }
+    }, 150);
+  };
+
+  const handleReload = () => {
+    window.location.reload();
   };
 
   const handleLogout = async () => {
     await logout();
-    navigate('/login');
+    navigate('/login', { replace: true });
   };
 
   return (
@@ -83,8 +103,16 @@ export default function Unauthorized() {
               </Button>
             )}
             
+            <Button
+              onClick={handleReload}
+              variant="secondary"
+              className="w-full"
+            >
+              Reload Page
+            </Button>
+            
             <button
-              onClick={() => navigate(-1)}
+              onClick={handleGoBack}
               className="text-sm text-gray-500 hover:text-gray-700 underline w-full"
             >
               Go Back

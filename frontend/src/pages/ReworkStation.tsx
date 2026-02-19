@@ -10,7 +10,6 @@ import {
   QueueListIcon,
   CheckCircleIcon,
   XCircleIcon,
-  ArrowPathIcon,
   ExclamationTriangleIcon
 } from '@heroicons/react/24/outline';
 import { Card } from '../components/ui/Card';
@@ -507,59 +506,8 @@ export default function ReworkStation() {
           </div>
         )}
 
-        {/* Main Content Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Column - Queue Summary */}
-          <div className="lg:col-span-1">
-            <Card>
-              <div className="p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-lg font-semibold text-gray-900 flex items-center">
-                    <QueueListIcon className="h-5 w-5 mr-2" />
-                    Rework Queue
-                  </h2>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => setShowQueueModal(true)}
-                  >
-                    View All
-                  </Button>
-                </div>
-
-                {/* Queue Stats */}
-                  <div className="space-y-3 mb-4">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-600">Total in Queue:</span>
-                      <span className="font-semibold">{reworkQueue.length}</span>
-                    </div>
-                </div>
-
-                {/* Quick Actions */}
-                <div className="space-y-2">
-                  <Button
-                    variant="primary"
-                    fullWidth
-                    onClick={() => setShowScanner(true)}
-                    disabled={!!selectedPanel}
-                  >
-                    Scan Panel Barcode
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    fullWidth
-                    onClick={loadReworkQueue}
-                  >
-                    <ArrowPathIcon className="h-4 w-4 mr-2" />
-                    Refresh Queue
-                  </Button>
-                </div>
-              </div>
-            </Card>
-          </div>
-
-          {/* Right Column - Current Work */}
-          <div className="lg:col-span-2">
+        {/* Main Content */}
+        <div className="max-w-5xl mx-auto">
             {selectedPanel ? (
               <div className="space-y-6">
                 {/* Panel Info Card */}
@@ -626,7 +574,7 @@ export default function ReworkStation() {
                         onClick={() => completeRework('NOT_FIXED', '')}
                       >
                         <XCircleIcon className="h-4 w-4 mr-2" />
-                        Not Repairable - Send to Rework Dashboard
+                        Panel not repairable. Send to QAQC for final review.
                       </Button>
                       <Button
                         variant="secondary"
@@ -651,6 +599,9 @@ export default function ReworkStation() {
                   <p className="text-gray-600 mb-6">
                     Select a panel from the rework queue or scan a barcode to begin
                   </p>
+                  <p className="text-sm text-gray-600 mb-6">
+                    Total in Queue: <span className="font-semibold text-gray-900">{reworkQueue.length}</span>
+                  </p>
                   <div className="flex justify-center space-x-3">
                     <Button
                       variant="primary"
@@ -669,7 +620,6 @@ export default function ReworkStation() {
                 </div>
               </Card>
             )}
-          </div>
         </div>
 
         {/* Modals */}

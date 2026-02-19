@@ -309,11 +309,11 @@ export async function processBarcodeComplete(barcodeString, metadata = {}) {
           
           // Derive power rating from panel type (approximate values)
           const powerRatings = {
-            'TYPE_36': 150,
-            'TYPE_40': 180,
-            'TYPE_60': 300,
-            'TYPE_72': 360,
-            'TYPE_144': 550
+            'TYPE_36': 200,
+            'TYPE_40': 220,
+            'TYPE_60': 330,
+            'TYPE_72': 220,
+            'TYPE_144': 450
           };
           powerRating = powerRatings[row.panel_type] || null;
         }

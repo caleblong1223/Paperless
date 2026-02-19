@@ -23,14 +23,26 @@ export const PANEL_TYPE_INTERNAL_TO_DISPLAY: Record<string, string> = {
   '220M6': '220W M6',
   '330WT': '330W',
   '450WT': '450W',
-  '450BT': '450W' // Both 450WT and 450BT display as 450W
+  '450BT': '450W', // Both 450WT and 450BT display as 450W
+  // Database enum and raw barcode panel type support
+  'TYPE_36': '200W',
+  'TYPE_40': '220W',
+  'TYPE_60': '330W',
+  'TYPE_72': '220W',
+  'TYPE_144': '450W',
+  '36': '200W',
+  '40': '220W',
+  '60': '330W',
+  '72': '220W',
+  '144': '450W'
 };
 
 /**
  * Get display value from internal value
  */
 export function getDisplayValue(internalValue: string): string {
-  return PANEL_TYPE_INTERNAL_TO_DISPLAY[internalValue] || internalValue;
+  const normalizedValue = (internalValue || '').trim().toUpperCase();
+  return PANEL_TYPE_INTERNAL_TO_DISPLAY[normalizedValue] || internalValue.replace(/_/g, '');
 }
 
 /**
@@ -60,4 +72,3 @@ export const PANEL_TYPE_OPTIONS = [
   { value: '330W', label: '330W' },
   { value: '450W', label: '450W' }
 ];
-

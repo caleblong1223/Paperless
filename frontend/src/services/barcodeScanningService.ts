@@ -264,13 +264,13 @@ export class BarcodeScanningService {
 
     // Simple power rating heuristic by panel type (placeholder values)
     const powerByType: Record<string, string> = {
-      '36': '150W',
-      '40': '180W',
-      '60': '300W',
-      '72': '360W',
-      '144': '550W'
+      '36': '200W',
+      '40': '220W',
+      '60': '330W',
+      '72': '220W',
+      '144': '450W'
     };
-    const powerRating = powerByType[panelType] || '300W';
+    const powerRating = powerByType[panelType] || '330W';
 
     return {
       raw: barcode,

@@ -450,13 +450,13 @@ class Station3Service {
    */
   calculateWattage(panelType) {
     const wattageMap = {
-      36: 150,
-      40: 180,
-      60: 250,
-      72: 300,
-      144: 500
+      36: 200,
+      40: 220,
+      60: 330,
+      72: 220,
+      144: 450
     };
-    return wattageMap[panelType] || 250;
+    return wattageMap[panelType] || 330;
   }
 
   /**

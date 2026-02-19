@@ -364,11 +364,11 @@ export class DatabaseService {
    */
   calculateElectricalParameters(panelType) {
     const params = {
-      [PANEL_TYPE.TYPE_36]: { wattagePmax: 36, vmp: 18.0, imp: 2.0 },
-      [PANEL_TYPE.TYPE_40]: { wattagePmax: 40, vmp: 20.0, imp: 2.0 },
-      [PANEL_TYPE.TYPE_60]: { wattagePmax: 60, vmp: 30.0, imp: 2.0 },
-      [PANEL_TYPE.TYPE_72]: { wattagePmax: 72, vmp: 36.0, imp: 2.0 },
-      [PANEL_TYPE.TYPE_144]: { wattagePmax: 144, vmp: 72.0, imp: 2.0 }
+      [PANEL_TYPE.TYPE_36]: { wattagePmax: 200, vmp: 18.0, imp: 2.0 },
+      [PANEL_TYPE.TYPE_40]: { wattagePmax: 220, vmp: 20.0, imp: 2.0 },
+      [PANEL_TYPE.TYPE_60]: { wattagePmax: 330, vmp: 30.0, imp: 2.0 },
+      [PANEL_TYPE.TYPE_72]: { wattagePmax: 220, vmp: 36.0, imp: 2.0 },
+      [PANEL_TYPE.TYPE_144]: { wattagePmax: 450, vmp: 72.0, imp: 2.0 }
     };
 
     return params[panelType] || { wattagePmax: 0, vmp: 0, imp: 0 };

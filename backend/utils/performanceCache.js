@@ -346,10 +346,10 @@ export class PerformanceCache {
   generatePanelSpecs(panelType, constructionType) {
     const wattageMap = {
       '36': { min: 180, max: 220, typical: 200 },
-      '40': { min: 200, max: 240, typical: 220 },
-      '60': { min: 280, max: 320, typical: 300 },
-      '72': { min: 350, max: 400, typical: 375 },
-      '144': { min: 500, max: 600, typical: 550 }
+      '40': { min: 214, max: 227, typical: 220 },
+      '60': { min: 320, max: 340, typical: 330 },
+      '72': { min: 214, max: 227, typical: 220 },
+      '144': { min: 439, max: 463.5, typical: 450 }
     };
 
     const wattage = wattageMap[panelType] || wattageMap['72'];

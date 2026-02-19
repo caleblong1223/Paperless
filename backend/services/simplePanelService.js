@@ -97,14 +97,14 @@ export async function createPanelFromBarcode(barcode, options = {}) {
       // Determine wattage based on panel type.
       // `72M` barcodes (220M6 family) should default to 220W.
       const wattageMap = {
-        'TYPE_36': 150,
-        'TYPE_40': 180,
-        'TYPE_60': 300,
-        'TYPE_72': 360,
-        'TYPE_144': 550
+        'TYPE_36': 200,
+        'TYPE_40': 220,
+        'TYPE_60': 330,
+        'TYPE_72': 220,
+        'TYPE_144': 450
       };
       const is72M = parsed.panel_type === 'TYPE_72' && parsed.raw?.modifier === 'M';
-      const defaultWattage = is72M ? 220 : (wattageMap[parsed.panel_type] || 300);
+      const defaultWattage = is72M ? 220 : (wattageMap[parsed.panel_type] || 330);
       const wattage = overrides.wattage_pmax || defaultWattage;
       
       // Insert panel
